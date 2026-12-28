@@ -1,10 +1,11 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { companionItem, createCompanionMock } from '../fixtures/companionFixtures';
 import { installMockApi } from '../fixtures/mockApi';
 import { openArea, shownPhoneDrawer } from '../fixtures/shell';
 
 // Phone layouts on a touch screen: Scheduled rows, Settings, Explore further,
-// the tap targets under messages and in the sidebar, the drawer's folder rows
-// (ST-36), and hover reveals.
+// the tap targets under messages and in the sidebar, the drawer's one line per
+// conversation (ST-36), and hover reveals.
 
 const questions = [
   'Where in the Michi source is the completion marker in the set_branch_overview result generated?',
@@ -17,10 +18,11 @@ async function phone(browser: Browser, baseURL: string | undefined, width = 390)
   return context.newPage();
 }
 
-/** `threads`: the sidebar's saved thread folds, by tree id. */
-async function boot(page: Page, { threads }: { threads?: Record<string, boolean> } = {}) {
+/** `threads`: the sidebar's saved thread folds, by tree id. `sidebar`: the docked one starts open. `needsYou`: one thing waits in Today, so Home has its "need you" line. */
+async function boot(page: Page, { threads, sidebar = false, needsYou = false }: { threads?: Record<string, boolean>; sidebar?: boolean; needsYou?: boolean } = {}) {
+  const companion = needsYou ? createCompanionMock({ items: [companionItem('cmi-cr', 'CR-123456 needs attention')] }) : null;
   const prefs = {
-    terminalPalette: 'bone', onboardingCompletedAt: 1, enableFollowUps: true, sidebarCollapsed: true, reduceMotion: true,
+    terminalPalette: 'bone', onboardingCompletedAt: 1, enableFollowUps: true, sidebarCollapsed: !sidebar, reduceMotion: true,
     ...(threads ? { sidebarExpanded: { workspaces: {}, threads, branches: {} } } : {}),
   };
   const createdAt = Date.now() - 5 * 60_000;
@@ -93,7 +95,7 @@ async function boot(page: Page, { threads }: { threads?: Record<string, boolean>
       await route.fulfill({ json: { name: originalName, filePath: `.attachments/${originalName}`, size: 5 } });
       return true;
     }
-    return false;
+    return companion ? companion.handle(route) : false;
   } });
   await page.addInitScript(prefs => {
     localStorage.clear();
@@ -134,9 +136,9 @@ async function size(page: Page, selector: string) {
   return box!;
 }
 
-test('Home Today, sidebar view tabs and All workspaces have 40px touch targets', async ({ browser, baseURL }) => {
+test('Home’s need-you line, sidebar view tabs and All workspaces have 40px touch targets', async ({ browser, baseURL }) => {
   const page = await phone(browser, baseURL);
-  await boot(page);
+  await boot(page, { needsYou: true });
   const fingerSized = async (control: Locator) => {
     await expect(control).toBeVisible();
     const box = await control.evaluate((el) => {
@@ -159,7 +161,7 @@ test('Home Today, sidebar view tabs and All workspaces have 40px touch targets',
     expect(box.top).toBe(true);
     expect(box.bottom, `${box.label}: bottom edge hits ${box.below}`).toBe(true);
   };
-  await fingerSized(page.locator('.home-work__open'));
+  await fingerSized(page.locator('.home-now__wait'));
   await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
   const sidebar = page.locator('.terminal-sidebar');
   const tabs = sidebar.locator('.sidebar-view-tabs').getByRole('tab');
@@ -192,11 +194,44 @@ test('message actions, follow-up toggle and sidebar row buttons are finger-sized
     expect(box.width * box.height).toBeLessThanOrEqual(1);
     expect(await clip.evaluate(el => getComputedStyle(el).clipPath)).toBe('inset(50%)');
   }
+});
 
-  // A card row that folds keeps its caret in a finger-sized column of its own:
-  // a tap there folds the card and leaves the drawer open, a tap on the title
-  // opens the conversation and closes the drawer.
-  const row = sidebar.locator('[data-sidebar-row="root"]');
+test('the drawer gives each conversation one line, whatever is unfolded on the desktop; its branches are in the title menu', async ({ browser, baseURL }) => {
+  const page = await phone(browser, baseURL);
+  await boot(page, { threads: { tree: true, 'plan-tree': true } });
+  const sidebar = page.locator('.terminal-sidebar');
+  const row = (id: string) => sidebar.locator(`[data-sidebar-row="${id}"]`);
+  const openDrawer = () => page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+  const onlyRoots = async () => {
+    await expect(row('plan')).toBeVisible();
+    expect(await sidebar.locator('[data-sidebar-row]').evaluateAll((rows) => rows.map((el) => el.getAttribute('data-sidebar-row')))).toEqual(['root', 'plan']);
+    await expect(sidebar.locator('[data-card-caret], [data-sidebar-row][aria-expanded]')).toHaveCount(0);
+  };
+
+  await openDrawer();
+  await onlyRoots();
+  await expect(row('plan')).toHaveAttribute('aria-label', 'Release plan, 3 branches');
+  // A tap opens the conversation at its start and closes the drawer.
+  await row('plan').getByText('Release plan', { exact: true }).tap();
+  await expect(shownPhoneDrawer(page)).toHaveCount(0);
+  await expect(page.locator('.terminal-pane[data-node-id="plan"]')).toBeVisible();
+  // Its branches, however deep, are one tap on the title away.
+  await page.getByRole('button', { name: 'Switch pane' }).tap();
+  await page.getByRole('navigation', { name: 'Branches and panes' }).getByText('Rollback drill', { exact: true }).tap();
+  await expect(page.locator('.terminal-pane[data-node-id="plan-a1"]')).toBeVisible();
+  // On a branch the drawer marks the conversation it belongs to.
+  await openDrawer();
+  await onlyRoots();
+  await expect(row('plan')).toHaveAttribute('aria-current', 'true');
+  await expect(row('root')).not.toHaveAttribute('aria-current');
+});
+
+// A tablet: the docked sidebar, whose threads fold, under a finger.
+test('a thread\'s caret on a tablet is a finger-sized column that folds it; a press fills the column alone and never long-presses the row', async ({ browser, baseURL }) => {
+  const page = await phone(browser, baseURL, 1024);
+  const cdp = await page.context().newCDPSession(page);
+  await boot(page, { sidebar: true });
+  const row = page.locator('.terminal-sidebar [data-sidebar-row="root"]');
   const caret = row.locator('[data-card-caret]');
   const column = (await caret.boundingBox())!;
   expect(Math.min(column.width, column.height)).toBeGreaterThanOrEqual(40);
@@ -204,67 +239,8 @@ test('message actions, follow-up toggle and sidebar row buttons are finger-sized
   const rowBox = (await row.boundingBox())!;
   const rowPaddingRight = await row.evaluate(el => parseFloat(getComputedStyle(el).paddingRight));
   expect(column.x + column.width).toBeCloseTo(rowBox.x + rowBox.width - rowPaddingRight, 0);
-  const title = row.getByText('Tool results', { exact: true });
-  const titleBox = (await title.boundingBox())!;
+  const titleBox = (await row.getByText('Tool results', { exact: true }).boundingBox())!;
   expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(column.x);
-  const expanded = await row.getAttribute('aria-expanded');
-  await caret.tap();
-  await expect(row).toHaveAttribute('aria-expanded', expanded === 'true' ? 'false' : 'true');
-  await expect(sidebar).toBeVisible();
-  await title.tap();
-  await expect(shownPhoneDrawer(page)).toHaveCount(0);
-  await expect(page.locator('.terminal-pane[data-node-id="root"]')).toBeVisible();
-});
-
-test('the drawer opens the conversation on screen; a tap only opens a thread, its caret column alone folds it, and branches sit one level in', async ({ browser, baseURL }) => {
-  const page = await phone(browser, baseURL);
-  // The user folded the conversation on screen last time.
-  await boot(page, { threads: { tree: false } });
-  const sidebar = page.locator('.terminal-sidebar');
-  const row = (id: string) => sidebar.locator(`[data-sidebar-row="${id}"]`);
-  const openDrawer = () => page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
-
-  await openDrawer();
-  await expect(row('root')).toHaveAttribute('aria-expanded', 'true');
-  await expect(row('child')).toBeVisible();
-  await expect(row('plan')).toHaveAttribute('aria-expanded', 'false');
-
-  // The caret column unfolds the other one with the drawer open: every
-  // branch, however deep, one level in, oldest first, with no fold of its own.
-  await row('plan').locator('[data-card-caret]').tap();
-  await expect(row('plan')).toHaveAttribute('aria-expanded', 'true');
-  await expect(sidebar).toBeVisible();
-  const branches = sidebar.locator('[data-sidebar-row^="plan-"]');
-  await expect(branches).toHaveCount(3);
-  expect(await branches.evaluateAll((rows) => rows.map((el) => el.getAttribute('data-sidebar-row')))).toEqual(['plan-a', 'plan-b', 'plan-a1']);
-  expect(new Set(await branches.evaluateAll((rows) => rows.map((el) => getComputedStyle(el).paddingLeft))).size).toBe(1);
-  expect(await branches.evaluateAll((rows) => rows.filter((el) => el.hasAttribute('aria-expanded')).length)).toBe(0);
-
-  // Folded again, a tap on its title opens it; the drawer then shows it
-  // open as the current one, and the one left behind as the user set it.
-  await row('plan').locator('[data-card-caret]').tap();
-  await expect(row('plan')).toHaveAttribute('aria-expanded', 'false');
-  await row('plan').getByText('Release plan', { exact: true }).tap();
-  await expect(shownPhoneDrawer(page)).toHaveCount(0);
-  await expect(page.locator('.terminal-pane[data-node-id="plan"]')).toBeVisible();
-  await openDrawer();
-  await expect(row('plan')).toHaveAttribute('aria-expanded', 'true');
-  await expect(row('root')).toHaveAttribute('aria-expanded', 'false');
-  // Left again, it is still folded: the tap that opened it set nothing.
-  await row('root').getByText('Tool results', { exact: true }).tap();
-  await expect(shownPhoneDrawer(page)).toHaveCount(0);
-  await openDrawer();
-  await expect(row('plan')).toHaveAttribute('aria-expanded', 'false');
-  await expect(row('root')).toHaveAttribute('aria-expanded', 'true');
-});
-
-test('a finger on the caret column fills the column alone and never long-presses its row', async ({ browser, baseURL }) => {
-  const page = await phone(browser, baseURL);
-  const cdp = await page.context().newCDPSession(page);
-  await boot(page);
-  await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
-  const row = page.locator('.terminal-sidebar [data-sidebar-row="root"]');
-  const caret = row.locator('[data-card-caret]');
   const fill = (el: Locator) => el.evaluate((node) => getComputedStyle(node).backgroundColor);
   const rowAtRest = await fill(row);
   const box = (await caret.boundingBox())!;
@@ -279,7 +255,10 @@ test('a finger on the caret column fills the column alone and never long-presses
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect(caret).not.toHaveAttribute('data-press');
   await expect(page.getByRole('menu')).toHaveCount(0);
-  await expect(page.locator('.terminal-sidebar')).toBeVisible();
+  // The tap comes last: it leaves the row in the browser's emulated hover.
+  const expanded = await row.getAttribute('aria-expanded');
+  await caret.tap();
+  await expect(row).toHaveAttribute('aria-expanded', expanded === 'true' ? 'false' : 'true');
 });
 
 test('a pending attachment shows its remove button at rest on a touch screen; a pointer reveals it on hover or focus', async ({ browser, baseURL }) => {

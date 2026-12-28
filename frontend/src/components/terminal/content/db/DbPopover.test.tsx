@@ -1,5 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { AnimatePresence } from 'motion/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DbMenuItem, DbPopover } from './DbPopover';
 
@@ -73,6 +74,36 @@ describe('DbPopover focus', () => {
     await act(async () => {});
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(status);
+  });
+
+  it('takes focus once it is shown: a browser gives a hidden control none', () => {
+    const shown: string[] = [];
+    const focus = HTMLElement.prototype.focus;
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options) {
+      const panel = this.closest<HTMLElement>('.michi-db-pop');
+      if (panel) shown.push(panel.style.visibility);
+      focus.call(this, options);
+    });
+    render(<Menus />);
+    fireEvent.click(screen.getByRole('button', { name: 'Status' }));
+    expect(shown).toEqual(['']);
+  });
+
+  it('gives focus back while the closed panel is still fading out', async () => {
+    // Strict mode sets every effect up twice: the first cleanup is not a close.
+    const panel = (open: boolean) => <React.StrictMode>
+      <button type="button">Sort</button>
+      <AnimatePresence>{open && <DbPopover anchor={screen.getByRole('button', { name: 'Sort' })} label="Sort" onClose={vi.fn()}><input aria-label="Value" /></DbPopover>}</AnimatePresence>
+    </React.StrictMode>;
+    const view = render(panel(false));
+    view.rerender(panel(true));
+    const field = screen.getByRole('textbox', { name: 'Value' });
+    await act(async () => {});
+    expect(document.activeElement).toBe(field);
+    view.rerender(panel(false));
+    expect(field.isConnected).toBe(true);
+    await act(async () => {});
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Sort' }));
   });
 
   it('gives focus back to what had it when a panel opened at a point closes', async () => {

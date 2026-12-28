@@ -3,8 +3,8 @@ import { createContext, useContext } from 'react';
 /**
  * The one way to open the Background work drawer. TerminalShell owns the
  * drawer and listens for this window event; the pane-title badge, the
- * top-bar background work button, the in-chat subagent / workflow cards and
- * the background commands line dispatch it on a user click. Nothing else
+ * top-bar background work button and the in-chat subagent, workflow and
+ * at-work cards dispatch it on a user click. Nothing else
  * may dispatch it: background progress never opens the drawer.
  */
 export const OPEN_BACKGROUND_WORK_EVENT = 'michi:open-background-work';
@@ -25,7 +25,7 @@ export interface OpenBackgroundWorkDetail {
   nodeId: string;
   /** Item to expand and scroll into view. */
   focus?: BackgroundWorkFocus;
-  /** Subagents to list whatever turn they ran in: the transcript's roster line lists its agents. */
+  /** Subagents to list whatever turn they ran in: the answer's meta line counts them. */
   subagentIds?: readonly string[];
 }
 

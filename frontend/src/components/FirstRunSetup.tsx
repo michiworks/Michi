@@ -2,8 +2,7 @@ import { useChoiceEntrance, ChoiceRows, SettingsNote } from './terminal/pages/se
 import { requestSettings } from './terminal/rail/settingsRequests';
 import React, { useEffect, useId, useState } from 'react';
 import { ModalShell } from './ui/ModalShell';
-import { CompanionGlyph } from './terminal/companion/CompanionGlyph';
-import { ICON_PX, WarningIcon } from './terminal/icons';
+import { WarningIcon } from './terminal/icons';
 import { Button } from './ui/controls';
 import { useChatStore } from '../state/chatStore';
 import { usePrefs } from '../state/prefs';
@@ -119,10 +118,10 @@ export default function FirstRunSetup() {
     : needsKey ? `Set up ${activeLabel} key →` : `Start with ${activeLabel} →`;
 
   return (
-    <ModalShell anchor="top" open dismissible={canContinue} onClose={complete} title="Setup" titleGlyph={<CompanionGlyph size={ICON_PX.sm} />} width={480}>
+    <ModalShell anchor="top" open dismissible={canContinue} onClose={complete} title="Setup" width={480}>
       <div
         className="term-scrollbar"
-        style={{ padding: '18px 18px 20px', display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto' }}
+        style={{ padding: '8px 20px 20px', display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto' }}
       >
         <div>
           <div style={{ fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-3xl)', fontWeight: 700, color: 'var(--term-fg)' }}>
@@ -267,7 +266,7 @@ export default function FirstRunSetup() {
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 12,
-          padding: '12px 18px',
+          padding: '12px 20px',
           borderTop: '1px solid var(--term-line)',
           flexShrink: 0,
         }}
@@ -283,7 +282,7 @@ export default function FirstRunSetup() {
   );
 }
 
-/** A field's label is a small heading (index.css .t-small-heading) in the mono face; the phone sets it in caps (mobile.css .gate-field-label). */
+/** A field's label is a small heading (index.css .t-small-heading) in the mono face. */
 const FIELD_LABEL: React.CSSProperties = {
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--fs-xs)',

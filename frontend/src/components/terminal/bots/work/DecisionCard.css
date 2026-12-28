@@ -1,0 +1,74 @@
+/* A question on its step (DecisionCard.tsx). The options share one grid, so
+   their facts line up in columns; in a narrow page (TaskPage.css names the
+   container) the facts go under the label, still in columns. Facts that are
+   words rather than figures run on under the label. The first column holds a
+   card's own 15px padding and 1px edge beside the 14px radio. */
+.decision-card { display: grid; gap: 14px; color: var(--term-fg); font-family: var(--ui-font); }
+.decision-card:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.decision-card__question { margin: 0; font-size: var(--fs-2xl); font-weight: 600; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; }
+.decision-card__why { margin: -11px 0 0; font-size: var(--fs-xl); line-height: 1.6; color: var(--term-mid); overflow-wrap: anywhere; }
+
+.decision-card__options { display: grid; grid-template-columns: 30px minmax(0, 1fr) repeat(var(--facts), auto); gap: 6px 14px; }
+.decision-card__option {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: 4px 14px;
+  align-items: center;
+  padding: 13px 15px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  font-size: var(--fs-xl);
+  line-height: 20px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .decision-card__option:hover { background: var(--term-hover-bg, var(--term-alt)); }
+}
+.decision-card__option:active { background: var(--term-hover-bg, var(--term-alt)); }
+.decision-card__option:has(> input:checked) { border-color: var(--term-fg); background: var(--term-alt); }
+.decision-card__option:has(> input:focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
+.decision-card__options[aria-disabled='true'] > .decision-card__option { cursor: progress; }
+.decision-card__option > input {
+  appearance: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1.5px solid var(--term-line-s);
+  border-radius: var(--ui-radius-pill);
+  background: transparent;
+  cursor: inherit;
+}
+.decision-card__option > input:checked { border: 4.5px solid var(--term-fg); }
+.decision-card__option > input:focus-visible { outline: none; }
+.decision-card__label { grid-column: 2; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.decision-card__facts { display: contents; }
+.decision-card__fact { grid-column: calc(var(--fact) + 3); justify-self: end; color: var(--term-mid); font-variant-numeric: tabular-nums; }
+.decision-card__pick { grid-column: 2 / -1; font-size: var(--fs-md); color: var(--term-muted); }
+
+.decision-card__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.decision-card__actions:empty { display: none; }
+.decision-card__conversation { margin-left: auto; }
+.decision-card__failed { margin: 0; font-size: var(--fs-md); color: var(--term-danger-text); overflow-wrap: anywhere; }
+
+/* Answered, or no longer answerable: the question steps back. */
+.decision-card:is([data-status='answered'], [data-status='expired']) { gap: 4px; }
+.decision-card:is([data-status='answered'], [data-status='expired']) > .decision-card__question { font-size: var(--fs-md); font-weight: 400; color: var(--term-muted); }
+.decision-card:is([data-status='answered'], [data-status='expired']) > .decision-card__why { margin: 0; }
+.decision-card__answer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; font-size: var(--fs-xl); line-height: 20px; }
+.decision-card__given { font-weight: 500; overflow-wrap: anywhere; }
+.decision-card__who { font-size: var(--fs-md); color: var(--term-muted); }
+.decision-card__change { margin-left: auto; }
+
+@container task-page (max-width: 480px) {
+  .decision-card__options { grid-template-columns: 30px repeat(var(--facts), auto) minmax(0, 1fr); }
+  .decision-card__label { grid-column: 2 / -1; }
+  .decision-card__fact { grid-row: 2; grid-column: calc(var(--fact) + 2); justify-self: start; font-size: var(--fs-md); }
+}
+.decision-card__options[data-facts='words'] { grid-template-columns: 30px minmax(0, 1fr); }
+.decision-card__options[data-facts='words'] .decision-card__facts { display: flex; flex-wrap: wrap; grid-column: 2; gap: 0 14px; overflow-wrap: anywhere; }
+.decision-card__options[data-facts='words'] .decision-card__fact { font-size: var(--fs-md); }
+@media (hover: none) and (pointer: coarse) {
+  .decision-card__change { min-height: 44px; }
+}

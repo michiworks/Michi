@@ -123,7 +123,7 @@ function setup(value: WorkflowRunDtoV1, props: Partial<React.ComponentProps<type
   const ui = (next: typeof props) => (
     <WorkflowDomainProvider api={api}>
       <Feed />
-      <MultiModelWorkCard runKey={RUN_KEY} rowKey="row-key" expanded={false} onClose={onClose} {...next} />
+      <MultiModelWorkCard runKey={RUN_KEY} onClose={onClose} {...next} />
     </WorkflowDomainProvider>
   );
   const result = render(ui(props));
@@ -154,12 +154,8 @@ describe('MultiModelWorkCard', () => {
     const value = run(view(), { approvals: [APPROVAL] });
     const { api } = setup(value);
     const card = screen.getByTestId('background-workflow-row');
-    expect(card.dataset.backgroundWorkKey).toBe('row-key');
     expect(card.dataset.runKey).toBe(RUN_KEY);
     expect(card.dataset.active).toBe('true');
-    expect(card.textContent).toContain('Multi-model · 3 branches');
-    expect(screen.getByTestId('background-workflow-status').textContent).toMatch(/^Running/);
-    expect(screen.getByTestId('background-workflow-title').textContent).toBe('Memory extraction timing');
     expect(card.textContent).toContain('Per turn or batched when idle?');
 
     const approvals = screen.getByTestId('workflow-approvals');
@@ -193,12 +189,9 @@ describe('MultiModelWorkCard', () => {
 
   it('opens a running row on its live tail with the caret, and its controls', async () => {
     apiCalls.stopMultiModelThread.mockResolvedValue(run(view()));
-    const { api, onClose } = setup(run(view()));
-    expect(api.get).not.toHaveBeenCalled();
+    const { onClose } = setup(run(view()));
     await act(async () => { fireEvent.click(rowButton('t2', 0)); });
     expect(rowButton('t2', 0).getAttribute('aria-expanded')).toBe('true');
-    // An open row loads the run's full copy (untrimmed excerpts), without expanding the drawer item.
-    expect(api.get).toHaveBeenCalledWith('local', 'wfr_1');
     const detail = within(row('t2', 0)).getByTestId('multi-model-row-detail');
     expect(within(detail).getByTestId('multi-model-excerpt').textContent).toContain('At 1.2k tokens per turn');
     expect(within(detail).getByTestId('multi-model-live-caret')).toBeTruthy();
@@ -355,7 +348,6 @@ describe('MultiModelWorkCard', () => {
 
   it('shows the synthesis once done, with View in chat, Side by side and no Stop all', () => {
     const { onClose } = setup(run(done(), { endedAt: 402_000 }));
-    expect(screen.getByTestId('background-workflow-status').textContent).toBe('Done6m 41s');
     const synthesis = screen.getByTestId('multi-model-synthesis');
     expect(synthesis.textContent).toContain('Synthesis · Opus 5.5');
     expect(synthesis.textContent).toContain('Queue after every turn, run in idle batches.');
@@ -374,14 +366,14 @@ describe('MultiModelWorkCard', () => {
 
   it('expands and scrolls to the focused row on mount, and again for each open request', async () => {
     const nextFrame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
-    const { rerenderWith } = setup(run(reviewing()), { expanded: true, focus: { threadKey: 't1', step: 1, seq: 1 } });
+    const { rerenderWith } = setup(run(reviewing()), { focus: { threadKey: 't1', step: 1, seq: 1 } });
     expect(rowButton('t1', 1).getAttribute('aria-expanded')).toBe('true');
     expect(rowButton('t1', 0).getAttribute('aria-expanded')).toBe('false');
     await nextFrame();
     expect(scrollIntoView.mock.contexts).toContain(rowButton('t1', 1));
 
     // The drawer is opened again on another row while the card stays mounted.
-    rerenderWith({ expanded: true, focus: { threadKey: 't3', step: 1, seq: 2 } });
+    rerenderWith({ focus: { threadKey: 't3', step: 1, seq: 2 } });
     expect(rowButton('t3', 1).getAttribute('aria-expanded')).toBe('true');
     expect(rowButton('t1', 1).getAttribute('aria-expanded')).toBe('false');
     await nextFrame();
@@ -530,7 +522,6 @@ describe('MultiModelWorkCard', () => {
     const lateWork = { ...done(), phase: 'running' as const };
     lateWork.threads = lateWork.threads.map((entry) => (entry.key === 't2' ? lateRow('running') : entry));
     const { push, onClose } = setup(run(lateWork));
-    expect(screen.getByTestId('background-workflow-status').textContent).toMatch(/^Adding 1 late answer/);
     expect(screen.getByTestId('multi-model-synthesis').textContent).toContain('Queue after every turn, run in idle batches.');
     expect(within(screen.getByTestId('multi-model-synthesis')).getByRole('button', { name: 'View in chat' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Stop all' })).toBeTruthy();

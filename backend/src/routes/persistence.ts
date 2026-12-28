@@ -38,6 +38,7 @@ import { domainErrorResponse } from './domainErrorResponse';
 import { ensureRequestedGraphNode } from './graphPrerequisite';
 import { projectMessageRowForDisplay, projectMessageRowForTransport, projectMessagesForTransport } from './toolOutputTransport';
 import { loadProfileActivity } from '../services/profileActivity';
+import { loadThreadLines } from '../services/threadLines';
 import { loadTimeSpent, parseTimeBeat, recordTimeBeat } from '../services/timeSpent';
 import { extractNodeTree, planNodeExtraction } from '../services/extractNodeTree';
 import { acquireSessionRestoreLock } from '../services/nativeResume';
@@ -510,6 +511,21 @@ export function setupPersistenceRoutes(options: {
       res.json({ messages: rows.map(projectMessageRowForTransport) });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/workspaces/:id/thread-lines', requireWorkspaceOwner, async (req, res) => {
+    const nodeIds = parseNodeIdList(req.query.nodes, 100);
+    if (!nodeIds?.length || nodeIds.some((id) => !NODE_ID_SHAPE.test(id))) {
+      return res.status(400).json({ error: 'Invalid thread line parameters' });
+    }
+    try {
+      const result = await loadThreadLines(req.params.id, nodeIds, requestOwnerUserId(req));
+      if (!result) return res.status(404).json({ error: 'Workspace not found' });
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json(result);
+    } catch (err) {
+      return res.status(500).json({ error: (err as Error).message });
     }
   });
 

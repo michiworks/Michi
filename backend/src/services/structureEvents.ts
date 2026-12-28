@@ -73,7 +73,7 @@ function lookupWorkspaceOwner(workspaceId: string): string | null {
 // the route opts in with runWithStructureOrigin(structureOriginOf(req), write).
 // The scope is synchronous. Timers, promise continuations, child processes
 // and agent turns a request starts run after it has ended, untagged, so the
-// window that clicked still hears what they create (continue-as-branch, a
+// window that clicked still hears what they create (open-as-chat, a
 // run started from a request, a spawned agent's threads). Everything else a
 // request does is untagged too: the requesting window then re-reads its own
 // change, which costs a read and never hides one.

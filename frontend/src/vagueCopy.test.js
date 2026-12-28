@@ -38,7 +38,6 @@ const PENDING = {
     'components/terminal/MessageBlock.tsx': 2,
     'components/terminal/TerminalShell.tsx': 1,
     'components/terminal/WarmFailedBanner.tsx': 1,
-    'components/terminal/agentRuns/AgentRunControls.tsx': 4,
     'components/terminal/companion/CompanionGetStarted.tsx': 1,
     'components/terminal/companion/CompanionPanel.tsx': 1,
     'components/terminal/companion/CompanionSettings.tsx': 1,
@@ -46,7 +45,6 @@ const PENDING = {
     'components/terminal/manage/FolderList.tsx': 2,
     'components/terminal/manage/ManageComposer.tsx': 6,
     'components/terminal/pages/WorkspaceManage.tsx': 1,
-    'components/terminal/pages/Workspaces.tsx': 1,
     'components/terminal/pages/settings/BackgroundPane.tsx': 1,
     'components/terminal/pages/settings/BedrockConfigPanel.tsx': 3,
     'components/terminal/pages/settings/DelegationPane.tsx': 3,
@@ -186,7 +184,6 @@ const INTERNAL_COPY = {
 const CODE_COPY = {
   'components/terminal/MessageBlock.tsx': ['" data-mention-kind="node" data-node-id="'],
   'components/terminal/companion/CompanionPanel.tsx': ['.terminal-dashboard > [data-node-id]:not([aria-hidden])'],
-  'components/terminal/backgroundWork/WorkflowWorkCard.tsx': ['bw-node-'],
   'components/terminal/workflows/WorkflowRunPane.tsx': ['workflow-node-'],
   'lib/nodeMentionTokens.ts': ['@node:', '@node:(remote:'],
   'state/assistant/assistantContext.ts': ['(michi://node/', 'michi://node/'],

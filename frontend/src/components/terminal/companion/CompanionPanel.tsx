@@ -19,7 +19,6 @@ import {
   adoptCompanionAssistant,
   loadCompanion,
   loadCompanionAssistant,
-  markCompanionItemsSeen,
   noteCompanionViewed,
   scheduleCompanionRefresh,
   setCompanionPanelVisible,
@@ -45,8 +44,7 @@ import { ActionMenu } from '../../ui/ActionMenu';
 import { ensureCompanionTurnSource } from '../../../state/companion/companionTurnSource';
 import { DUR, EASE } from '../../../motion/tokens';
 import { PANE_DOCK_EVENT, paneEntrance } from '../paneMotion';
-import { companionScheduledRunTarget, companionWaitingItems } from '../../../state/companion/companionToday';
-import { requestOpenScheduledRun } from '../../../state/attentionOpenRequests';
+import { companionWaitingItems } from '../../../state/companion/companionToday';
 import { MetaChatRevealPageContext } from '../spaces/metaChat/metaChatRevealPage';
 import { PAGE_HELPER_DRAFT_EVENT, type PageHelperDraftRequest } from '../../../state/pages/pageHelperDraft';
 import { AssistantApiError, resetAssistant } from '../../../services/api/assistant';
@@ -55,8 +53,10 @@ import { AssistantHistory } from '../spaces/AssistantHistory';
 import { CompanionActivity } from './CompanionActivity';
 import { CompanionChatTab } from './CompanionChatTab';
 import { CompanionToday } from './CompanionToday';
+import { CompanionFace, type CompanionFaceState } from './CompanionGlyph';
 import { openCompanionSettings, useOpenCompanionTarget } from './companionTargets';
-import { showPeerApproval } from '../../../state/peerApprovals';
+import { useOpenCompanionItem } from './useOpenCompanionItem';
+import { needYou } from '../../../lib/needYou';
 import './companion.css';
 
 // What each message to V carries is read when the user sends it, panel shown or not (F1a-review #1).
@@ -101,7 +101,7 @@ const PANEL_OUT: TargetAndTransition = { y: SINK_PX, opacity: 0, transition: { d
 /** Its frame stands at rest: a window widened as the panel rose over the page lands it at once. */
 const DOCKED_AT_REST: TargetAndTransition = { y: 0, opacity: 1, transition: { duration: 0 } };
 
-/** The topbar's room over the docked panel (Topbar), where the header's name and status stand. */
+/** The topbar's room over the docked panel (Topbar), where the header's row stands. */
 function findCaptionHost(): HTMLElement | null {
   return document.querySelector<HTMLElement>('.terminal-topbar [data-companion-caption-host]');
 }
@@ -149,17 +149,15 @@ function statusParts(text: string): [string, string | null] {
   return at < 0 ? [text, null] : [text.slice(0, at), text.slice(at + ' · '.length)];
 }
 
-/** The agent's dot in its status tone; while it works the spinner turns in the dot's place. */
-function CompanionAvatar({ tone = 'off' }: { tone?: string }) {
-  return <span className={tone === 'working' ? 'companion-avatar term-dot-i--run' : 'companion-avatar'} data-tone={tone} aria-hidden="true" />;
-}
+/** The face's state for a status line's tone; with no line yet it is off. */
+const FACE_STATE: Record<string, CompanionFaceState> = { ok: 'idle', working: 'working', warn: 'failed', off: 'off' };
 
 function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose, onHistory, onActivity, chatRef, todayRef, moreRef }: {
   snapshot: CompanionSnapshot | null;
   tab: CompanionTab;
   nodeId: string | null;
   compact: boolean;
-  /** Docked under the topbar: where the name and status stand, over the panel's column (Topbar). */
+  /** Docked under the topbar: where the header's row stands, over the panel's column (Topbar). */
   captionHost: HTMLElement | null;
   onClose(): void;
   onHistory(): void;
@@ -175,9 +173,10 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
   // One status line for the panel, the Topbar and the tray (DESIGN-v2 §3.8, §5.1): "Checking in… ·
   // Stop" for a check-in, "Saying hello…" without Stop for the welcome (F4), "Taking a first look…".
   const line = snapshot ? companionStatusLine(snapshot, clock) : null;
-  // The same items Today's header counts (companionToday.ts), so the pill and the tab never say a different number.
+  // The same items Today's header counts (companionToday.ts), seen or not, so the tab never says a
+  // different number: what was looked at and not yet dealt with still shows from the Chat (owner 2026-12-23).
   const waiting = useMemo(() => (snapshot ? companionWaitingItems(snapshot.items, clock) : []), [snapshot, clock]);
-  const needsYou = waiting.filter((item) => item.status === 'new').length;
+  const needsYou = waiting.length;
   const unread = snapshot?.counts.unreadMessages ?? 0;
   const answering = useStructuralSelector(useCallback(
     (nodes: Record<string, ChatNodeState>) => !!nodeId && nodes[nodeId]?.status === 'streaming', [nodeId]));
@@ -206,7 +205,7 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
       </button>
     )
     : said;
-  // Watching as usual shows no words (UX-ST-01): the dot says it, and a screen reader still hears the state.
+  // Watching as usual shows no words (UX-ST-01): the face says it, and a screen reader still hears the state.
   const quiet = line && (
     <span className="sr-only"><span role="status">{said}</span>{clause && ` · ${clause}`}</span>
   );
@@ -230,23 +229,20 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
     setCompanionPanelTab(COMPANION_TABS[next]);
     (COMPANION_TABS[next] === 'chat' ? chatRef : todayRef).current?.focus();
   };
+  // No underline: the selected tab is the text colour, a step heavier; its label keeps the heavier
+  // width whichever is selected (companion.css), so nothing shifts.
+  const tabButton = (id: CompanionTab, label: string, count: number, counted: string, ref: React.RefObject<HTMLButtonElement | null>) => (
+    <button ref={ref} type="button" role="tab" className="companion-tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1}
+      onClick={() => setCompanionPanelTab(id)} onKeyDown={(event) => onTabKeyDown(event, id)}>
+      <span className="companion-tab__label" data-label={label}>{label}</span>
+      {count > 0 && <span className="companion-tab__count" aria-label={counted}>{count}</span>}
+    </button>
+  );
   const tabs = (
     <div className="companion-tabs" role="tablist" aria-label={`${name} views`}>
-      <button ref={chatRef} type="button" role="tab" className="t-underline-tab companion-tab" aria-selected={tab === 'chat'} tabIndex={tab === 'chat' ? 0 : -1}
-        onClick={() => setCompanionPanelTab('chat')} onKeyDown={(event) => onTabKeyDown(event, 'chat')}>
-        Chat{unread > 0 && <span className="companion-tab__count" aria-label={`${unread} new`}>{unread}</span>}
-      </button>
-      <button ref={todayRef} type="button" role="tab" className="t-underline-tab companion-tab" aria-selected={tab === 'today'} tabIndex={tab === 'today' ? 0 : -1}
-        onClick={() => setCompanionPanelTab('today')} onKeyDown={(event) => onTabKeyDown(event, 'today')}>
-        Today{needsYou > 0 && <span className="companion-tab__count" aria-label={`${needsYou} need you`}>{needsYou}</span>}
-      </button>
+      {tabButton('chat', 'Chat', unread, `${unread} new`, chatRef)}
+      {tabButton('today', 'Today', needsYou, `${needsYou} ${needYou(needsYou)}`, todayRef)}
     </div>
-  );
-  // Beside the tabs rather than a row of its own above the Chat, which a phone has no height for.
-  const needsPill = tab === 'chat' && waiting.length > 0 && (
-    <button type="button" className="companion-needs-pill" onClick={() => setCompanionPanelTab('today')}>
-      Needs you ({waiting.length})
-    </button>
   );
   const actions = (
     <>
@@ -267,60 +263,27 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
       <button type="button" className="t-icon-btn t-rest-ink" aria-label={`Close ${name}`} title="Close" onClick={onClose}><CloseIcon size="sm" /></button>
     </>
   );
-  if (compact) {
-    // A phone: one row, the name then the tabs. The dot keeps the status's tone; its words show,
-    // in the place of Needs you, only when they ask for something or say Michi is off: a check-in's
-    // Stop, Auth expired — refresh your credentials, a source it can't check, Off. While it works the spinner turns alone.
-    const notable = !!line && (!!line.stoppable || line.tone === 'warn' || line.tone === 'off');
-    return (
-      <header className="companion-head" data-compact="">
-        <div className="companion-head__top">
-          <CompanionAvatar tone={line?.tone} />
-          <span className="companion-head__name" title={name}>{name}</span>
-          {tabs}
-          {notable ? status : needsPill}
-          {!notable && quiet}
-          <span className="companion-head__actions">{actions}</span>
-        </div>
-      </header>
-    );
-  }
-  if (captionHost) {
-    // The name and status take the topbar's room over the panel, so the panel starts at its tabs.
-    return (
-      <>
-        {createPortal(
-          <div className="companion-caption" data-companion-caption="">
-            <CompanionAvatar tone={line?.tone} />
-            <span className="companion-head__name" title={name}>{name}</span>
-            {status}
-          </div>,
-          captionHost,
-        )}
-        <header className="companion-head" data-captioned="">
-          <div className="companion-head__bar">
-            {tabs}
-            {needsPill}
-            <span className="companion-head__actions">{actions}</span>
-          </div>
-        </header>
-      </>
-    );
-  }
-  return (
-    <header className="companion-head">
-      <div className="companion-head__top">
-        <CompanionAvatar tone={line?.tone} />
-        <span className="companion-head__name" title={name}>{name}</span>
-        {status}
-        {actions}
-      </div>
-      <div className="companion-head__bar">
-        {tabs}
-        {needsPill}
-      </div>
-    </header>
+  // One row in every layout (owner 2026-12-23, mocks/michi-k #p2): the face, the name, the tabs,
+  // the status's words when it has any, then ⋯ and ×. When the row is short of room the words give
+  // way first, then the name; the tabs never do. A phone puts the words on a line of their own
+  // under the name instead (companion.css).
+  // A phone keeps its words for what asks for something or says Michi is off (owner 2026-12-09): a
+  // check-in's Stop, Auth expired, a source it can't check, Off. While it only works, the face's
+  // eyes say so and a screen reader hears the state.
+  const notable = !!line && (!!line.stoppable || line.tone === 'warn' || line.tone === 'off');
+  const row = (
+    <div className="companion-head__row">
+      <CompanionFace state={FACE_STATE[line?.tone ?? 'off']} />
+      <span className="companion-head__name" title={name}>{name}</span>
+      {tabs}
+      {compact && !notable ? quiet : status}
+      <span className="companion-head__actions">{actions}</span>
+    </div>
   );
+  // Docked, the row takes the topbar's room over the panel, so the panel starts at its body. It is
+  // still the panel's: focus and the pointer in it count as in the panel (data-companion-caption).
+  if (captionHost && !compact) return createPortal(<header className="companion-head companion-caption" data-companion-caption="">{row}</header>, captionHost);
+  return <header className="companion-head" data-compact={compact ? '' : undefined}>{row}</header>;
 }
 
 function CompanionPanel({ narrow, page, covered, settled }: {
@@ -354,7 +317,7 @@ function CompanionPanel({ narrow, page, covered, settled }: {
   // After the commit, once what it held has left AnimatePresence's count of what is still leaving.
   useEffect(() => { if (!present) removeRef.current?.(); }, [present]);
   // Docked, what is in it fades in as it opens, as a new pane's content does. Its frame and its
-  // caption in the topbar are there whole in the first frame.
+  // header in the topbar are there whole in the first frame.
   const fades = useRef(!settled && !narrow);
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
@@ -394,22 +357,18 @@ function CompanionPanel({ narrow, page, covered, settled }: {
     const root = rootRef.current;
     const topbar = root?.closest('.terminal-shell')?.querySelector<HTMLElement>('.terminal-topbar');
     if (narrow || !root || !topbar) return undefined;
-    // The topbar's icons lie over the panel's column too: its caption stops before them.
-    const icons = topbar.querySelector<HTMLElement>('.terminal-topbar-right');
+    // The topbar's icons stand left of the panel's column (Topbar), which is the header's alone.
     const sync = () => {
       topbar.style.setProperty('--companion-dock-width', `${root.getBoundingClientRect().width}px`);
-      topbar.style.setProperty('--companion-caption-actions', `${icons?.getBoundingClientRect().width ?? 0}px`);
     };
     sync();
     // The pane strips take their new widths in this commit, not a frame later.
     window.dispatchEvent(new Event(PANE_DOCK_EVENT));
     const observer = new ResizeObserver(sync);
     observer.observe(root);
-    if (icons) observer.observe(icons);
     return () => {
       observer.disconnect();
       topbar.style.removeProperty('--companion-dock-width');
-      topbar.style.removeProperty('--companion-caption-actions');
       // Closed, it is already out of the row: the strips take its room in the same commit.
       window.dispatchEvent(new Event(PANE_DOCK_EVENT));
     };
@@ -421,38 +380,8 @@ function CompanionPanel({ narrow, page, covered, settled }: {
     if (takeCompanionPanelFocus(panel.panelFocusSeq)) (panel.tab === 'today' ? todayRef : chatRef).current?.focus({ preventScroll: true });
   }, [panel.panelFocusSeq, panel.tab]);
 
-  const onOpenItem = useCallback((item: CompanionItemDto) => {
-    if (item.status === 'new') markCompanionItemsSeen([{ id: item.id, version: item.version }]);
-    // A new thread another machine asks to start: no conversation yet, so the corner card that answers it comes up.
-    if (typeof item.facts.peerApproval === 'string') {
-      if (narrow) closeCompanionPanel();
-      showPeerApproval(item.facts.peerApproval);
-      return;
-    }
-    const scheduled = companionScheduledRunTarget(item);
-    if (scheduled) {
-      if (narrow) closeCompanionPanel();
-      requestOpenScheduledRun(scheduled);
-      return;
-    }
-    if (!item.target) return;
-    const target = item.target;
-    // Over the page in a narrow window an item closes the panel, a link here and a
-    // conversation as it opens (revealNode); Settings opens above it and a tab in it.
-    if (narrow && target.kind === 'url') closeCompanionPanel();
-    // What Michi found for it opens beside it (owner, 2026-11-23, Q6): its conversation first, in its
-    // workspace, then the item's own page, which opens in that workspace's browser pane.
-    const work = item.work;
-    if (!narrow && work && work.state !== 'running' && target.kind !== 'companion' && target.kind !== 'settings') {
-      void (async () => {
-        await openTarget({ kind: 'node', workspaceId: work.workspaceId, nodeId: work.nodeId });
-        await nextFrames(2);
-        await openTarget(target);
-      })();
-      return;
-    }
-    void openTarget(target);
-  }, [narrow, openTarget]);
+  // A row's click and the line over an open item (CompanionTodayLine) open an item the same way.
+  const onOpenItem = useOpenCompanionItem(narrow);
   // The conversation Michi started for an item (Today's work line, its menu's See, a start's toast).
   const onOpenWork = useCallback((item: CompanionItemDto) => {
     if (!item.work) return;
@@ -622,14 +551,6 @@ function usePageHelperDrafts(): void {
     window.addEventListener(PAGE_HELPER_DRAFT_EVENT, onDraft);
     return () => window.removeEventListener(PAGE_HELPER_DRAFT_EVENT, onDraft);
   }, []);
-}
-
-/** After `count` frames: what a reveal set in motion (the workspace it switched to) has rendered. */
-function nextFrames(count: number): Promise<void> {
-  return new Promise((resolve) => {
-    const step = (left: number) => (left <= 0 ? resolve() : requestAnimationFrame(() => step(left - 1)));
-    step(count);
-  });
 }
 
 /**

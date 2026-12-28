@@ -1,7 +1,6 @@
 /**
  * The ⌘K palette without a title bar: an empty query lists the latest
- * threads across workspaces first, then Navigate and Actions, with the keys
- * in a hint row under the list.
+ * threads across workspaces first, then Navigate and Actions. No key hints.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -68,6 +67,10 @@ vi.mock('../../state/chatStore', () => ({
   useChatNodesSnapshot: () => store.nodes,
   selectAllChats: () => [{ id: 'n-b2', title: 'Small talk', projectId: 'ws-b', projectName: 'Michi' }],
 }));
+// The two sets a conversation row's state reads, as the sidebar's rows do.
+const rowStates = vi.hoisted(() => ({ running: new Set<string>(), waiting: new Set<string>() }));
+vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => rowStates.running }));
+vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => rowStates.waiting }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
 vi.mock('../../state/navigateToNode', () => ({ navigateToNode: vi.fn() }));
@@ -78,9 +81,11 @@ beforeEach(() => {
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   store.selectProject.mockReset();
   store.activateTree.mockReset();
+  rowStates.running = new Set();
+  rowStates.waiting = new Set();
 });
 
-const input = () => screen.getByPlaceholderText('Search chats, commands, messages…');
+const input = () => screen.getByPlaceholderText('Find or do anything');
 const groupNames = () => [...document.querySelectorAll('[data-menu="palette"] > ul')].map((ul) => ul.getAttribute('aria-label'));
 const rowsOf = (group: string) => [...screen.getByRole('list', { name: group }).querySelectorAll('.ui-menu-item')];
 const recentRows = () => rowsOf('Recent');
@@ -99,19 +104,40 @@ describe('CommandPalette — no title bar', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('shows the keys in a hint row under the list: move, open, close, and no ⌘↵ it has no action for', () => {
+  it('has no key hints under the list (owner 2026-12-23): the list is the last thing in the panel', () => {
     render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
-    const hints = document.querySelector('.palette-hints')!;
-    expect([...hints.children].map((hint) => hint.textContent)).toEqual(['↑↓move', '↵open', 'escclose']);
-    expect([...hints.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['↑', '↓', '↵', 'esc']);
-    expect(hints.textContent).not.toContain('⌘');
-    // Under the list, last in the panel.
+    expect(document.querySelector('.palette-hints, .ui-key-hints')).toBeNull();
     const dialog = screen.getByRole('dialog', { name: 'Command palette' });
-    expect(dialog.lastElementChild).toBe(hints);
+    expect(dialog.lastElementChild?.querySelector('[data-menu="palette"]') ?? dialog.querySelector('[data-menu="palette"]')).not.toBeNull();
+    expect(dialog.textContent).not.toMatch(/move|esc/);
   });
 });
 
 describe('CommandPalette — Recent', () => {
+  it('ends a thread\'s row with its state in place of its time, as the sidebar\'s folded thread row reads it (owner 2026-12-23)', () => {
+    // A branch of "Pages visibility" has a turn running; a question of "Small talk" waits on the user while its own turn runs.
+    const branch = { source: 'n-b1', target: 'n-b1x', kind: 'branch' };
+    (store.b.edges as unknown[]).push(branch);
+    store.nodes['n-b1x'] = { nodeId: 'n-b1x', title: 'A branch', status: 'streaming' };
+    store.nodes['n-b2'] = { nodeId: 'n-b2', title: 'Small talk', status: 'streaming' };
+    rowStates.waiting = new Set(['n-b2']);
+    try {
+      render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
+      const end = (name: string) => {
+        const row = recentRows().find((r) => r.querySelector('.michi-menu-label')!.textContent === name)!;
+        return [row.querySelector('.michi-menu-where')!.textContent, row.querySelector('.palette-state')!.textContent, row.querySelector('.palette-state')!.getAttribute('data-state')];
+      };
+      expect(end('Pages visibility')).toEqual(['Michi', 'Running', 'running']);
+      // Waiting on the user comes before running.
+      expect(end('Small talk')).toEqual(['Michi', 'Needs you', 'needs-you']);
+      expect(end('Tool tour')[2]).toBeNull();
+    } finally {
+      (store.b.edges as unknown[]).length = 0;
+      delete store.nodes['n-b1x'];
+      store.nodes['n-b2'] = { nodeId: 'n-b2', title: 'Small talk' };
+    }
+  });
+
   it('lists the five latest threads across workspaces first, each with its workspace, then Navigate and Actions', () => {
     render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
     expect(groupNames()).toEqual(['Recent', 'Navigate', 'Actions']);
@@ -123,6 +149,8 @@ describe('CommandPalette — Recent', () => {
       ['Tool tour', 'Michi'],
       ['Fireworks', 'Tokyo trip'],
     ]);
+    // Each ends with when it was last active, after its workspace.
+    expect(recentRows().every((row) => row.querySelector('.palette-time') !== null && row.querySelector('.palette-state[data-state]') === null)).toBe(true);
     // The palette opens on the newest.
     expect(activeRow()).toBe(recentRows()[0]);
   });

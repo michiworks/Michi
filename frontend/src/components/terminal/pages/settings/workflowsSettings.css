@@ -374,7 +374,7 @@
 }
 .wf-lib-review-intro {
   margin: 0;
-  padding: 10px 14px;
+  padding: 10px 20px;
   color: var(--term-mid);
   font-size: var(--fs-md);
 }
@@ -382,14 +382,14 @@
   flex: 1;
   min-height: 100px;
   overflow: auto;
-  padding: 10px 14px;
+  padding: 10px 20px;
   border-block: 1px solid var(--term-line);
 }
 .wf-lib-review-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding: 10px 14px;
+  padding: 10px 20px;
 }
 
 .ui-modal-panel:has(.wf-lib-review) .ui-overlay-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

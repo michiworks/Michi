@@ -9,13 +9,12 @@ import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import ThreadRow from './ThreadRow';
 import { SidebarBranchGroup } from './sidebar/SidebarBranchGroup';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
-import { sidebarRowGeom, spinePadding, activityIndent } from './sidebarRowStyle';
+import { sidebarRowGeom, spinePadding } from './sidebarRowStyle';
 import { flattenBranchIds, useSidebarTreeController, type ThreadRowClick } from './sidebar/useSidebarTreeController';
 import {
   nodeOpenState,
   subtreeOpenState,
   orderPinnedFirst,
-  flattenBranches,
   showsFocusedBranch,
   treeHasUnreadAmong,
   type NodePinnedAt,
@@ -191,7 +190,7 @@ export default function ActivityView({
   onActivate?: () => void;
   /** False on Home and other pages: no row reads as the one on screen. */
   chatViewActive?: boolean;
-  /** The list is the phone drawer's: its folder rows follow ST-36 (useSidebarTreeController). */
+  /** The list is the phone drawer's, which lists no branches (ST-36). */
   phoneDrawer?: boolean;
 }) {
   const { projects: allProjects, activeProjectId, focusedNodeId, heldUnreadTreeId } = useChatProjects();
@@ -223,7 +222,7 @@ export default function ActivityView({
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
   const questions = useWaitingOnYouNodeIds();
-  const geom = sidebarRowGeom(phoneDrawer);
+  const geom = sidebarRowGeom();
 
   // Threads that can reach no unread candidate skip their unread walk.
   const unreadCandidates = useUnreadCandidates();
@@ -317,13 +316,13 @@ export default function ActivityView({
         project.edges,
         isAlive,
         nodePinnedAt,
-        phoneDrawer ? undefined : {
+        {
           nodes: nodesRef.current, focusedNodeId, questions,
           getOpenState: (id) => nodesRef.current[id]?.status === 'streaming' || workRunning.has(id) ? 'streaming' : 'none',
         },
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activityItems, isAlive, nodePinnedAt, phoneDrawer, nodes, focusedNodeId, questions, workRunning],
+    [activityItems, isAlive, nodePinnedAt, nodes, focusedNodeId, questions, workRunning],
   );
   const {
     isThreadOpen,
@@ -445,7 +444,7 @@ export default function ActivityView({
             // On the spine the job rows' clocks and the thread titles share.
             style={{
               padding: geom.isCard
-                ? `0 ${spinePadding(geom, geom.rightGap)} 0 ${spinePadding(geom, geom.titleX + activityIndent(geom))}`
+                ? `0 ${spinePadding(geom, geom.rightGap)} 0 ${spinePadding(geom, geom.titleX)}`
                 : '0 8px 0 25px',
             }}
           >
@@ -667,15 +666,13 @@ function ActivityTreeEntry({
   renamingNodeId: string | null;
   onRenameNode: (nodeId: string, title: string) => void;
   onRenameEnd: () => void;
-  /** In the phone drawer: the thread's branches are drawn at one level (ST-36). */
+  /** In the phone drawer, which lists no branches (ST-36). */
   phoneDrawer: boolean;
 }) {
-  const geom = sidebarRowGeom(phoneDrawer);
+  const geom = sidebarRowGeom();
   const { tree, project } = item;
   const rawRoot = buildTree(tree.rootNodeId, project.edges, isAlive, cachedBranchChildrenOf(project.edges));
-  const root = phoneDrawer
-    ? flattenBranches(rawRoot, project.edges, nodePinnedAt)
-    : orderPinnedFirst(rawRoot, nodePinnedAt);
+  const root = orderPinnedFirst(rawRoot, nodePinnedAt);
   const hasBranches = root.children.length > 0;
   const isActive = tree.id === project.activeTreeId && project.id === activeProjectId;
   // In Activity view, threads default to expanded to show their branches
@@ -699,7 +696,7 @@ function ActivityTreeEntry({
         openState={threadOpenState}
         onActivate={(e?: React.MouseEvent) =>
           onClickThread(tree, project, e, { hasBranches, expanded: threadOpen, isActive, shownTreeIds })}
-        onToggleExpand={() => toggleThread(tree.id)}
+        onToggleExpand={phoneDrawer ? undefined : () => toggleThread(tree.id)}
         onZoom={() => onZoom(tree.rootNodeId)}
         actions={{
           activateTree: (treeId) => {
@@ -718,8 +715,6 @@ function ActivityTreeEntry({
         }}
         moveTargets={moveTargets}
         subtitle={project.name}
-        indent={activityIndent(geom)}
-        phoneDrawer={phoneDrawer}
       />
       {/* Workspace name. Card modes render it INSIDE the row (see ThreadRow's
           `subtitle`) so the focus fill covers both lines; classic keeps it as a
@@ -751,8 +746,6 @@ function ActivityTreeEntry({
               children={root.children}
               focusedNodeId={focusedNodeId}
               onOpenTree={() => onActivateTree(tree, project)}
-              phoneDrawer={phoneDrawer}
-              baseIndent={activityIndent(geom)}
               isFocused={(id) => id === focusedNodeId}
               isSelected={isBranchSelected}
               isExpanded={isBranchExpanded}

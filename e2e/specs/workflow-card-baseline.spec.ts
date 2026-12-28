@@ -3,12 +3,10 @@ import type { WorkflowNodeDto, WorkflowRunDtoV1 } from '../../shared/src';
 import { CALLER, LAYOUTS, RUN_WORKFLOW, RUN_ID, WS, openDrawerCard, openScriptChat, reviewRun, toolOutput, useLayout } from '../fixtures/workflowScriptFixtures';
 
 /**
- * In a Background work card, a line of text in two faces reads as one line:
- * a step row's name and mono time and a log entry's mono clock and its text
- * each sit on one baseline. Centred line boxes put a 12px mono count about 1px
- * above a 15px name; jsdom has no layout. A stage's band, like the drawer's
- * other bands, centres its number box and its name on the band. Opening a
- * stage moves no band, and the open stage's figures end under the band's count.
+ * Inside a workflow in Background work, a line of text in two faces reads as
+ * one line: an agent's name and its time, a log entry's clock and its words
+ * each sit on one baseline (jsdom has no layout). Opening a stage moves no
+ * stage above it.
  */
 
 // A zero-size inline-block's bottom edge sits on its line's baseline. It goes
@@ -61,96 +59,39 @@ for (const layout of LAYOUTS) {
   test.describe(layout, () => {
     useLayout(layout);
 
-    test('opening a stage moves no band; a stage not begun has nothing to open; the open stage\'s figures end under the band\'s count', async ({ page }) => {
+    test('opening a stage moves no stage above it; a stage not begun has nothing to open; times end on one edge', async ({ page }) => {
       const { message } = await openScriptChat(page, phasedRun(), {
         tool: RUN_WORKFLOW, output: toolOutput({ status: 'workflow_started', runId: RUN_ID, revision: 1 }), ask: 'round 7', reply: 'Started.',
       });
       const { card } = await openDrawerCard(page, message);
       await page.evaluate(() => document.fonts.ready);
       const stage = (name: string) => card.locator(`[data-stage-name="${name}"]`);
-      const body = card.getByTestId('background-workflow-agents');
-      const top = async (band: Locator) => (await band.boundingBox())!.y;
-      // From a closed card, the band clicked stays where it was: the plan above it keeps its lines.
-      await card.locator('[data-current]').click();
-      await expect(body).toHaveCount(0);
-      const closed = await top(stage('Expand'));
-      await stage('Expand').click();
-      await expect(body).toBeVisible();
-      expect(await top(stage('Expand'))).toBe(closed);
-
-      // Hunt has not begun: a line, no chevron; a click leaves Expand open.
-      await expect(stage('Hunt')).not.toHaveAttribute('aria-expanded');
-      await stage('Hunt').click();
-      await expect(stage('Expand')).toHaveAttribute('aria-expanded', 'true');
-
-      // The band's count, the stage's time and a row's time end on one edge.
-      await card.getByTestId('workflow-outputs-toggle').click();
-      const edges = await card.evaluate((root) => {
-        const right = (el: Element) => Math.round(el.getBoundingClientRect().right);
-        const band = root.querySelector('[data-current]')!;
-        return { count: right(band.children[2]), time: right(root.querySelector('.wf-stage-time')!), row: right(root.querySelector('.wf-row-tail')!) };
-      });
-      expect(edges.time).toBe(edges.count);
-      expect(edges.row).toBe(edges.count);
+      const row = (name: string) => stage(name).getByTestId('workflow-stage');
+      const top = async (name: string) => (await row(name).boundingBox())!.y;
+      // The stage at work stands open; a click on a done one opens it below its own row.
+      await expect(row('Judge')).toHaveAttribute('aria-expanded', 'true');
+      const closed = await top('Expand');
+      await row('Expand').click();
+      await expect(stage('Expand').getByTestId('workflow-node').first()).toBeVisible();
+      expect(await top('Expand')).toBe(closed);
+      // Hunt has not begun: a line, nothing to open.
+      await expect(row('Hunt')).not.toHaveAttribute('aria-expanded');
     });
 
-    // The agent the phase names shows what it does where its name would be.
-    for (const [title, beside] of [['shell+build tools', '.wf-row-name'], ['shell', '.wf-row-value']] as const) {
-      test(`a stage of one agent, ${title}, shows its time once, at the end of its row, on the line of ${beside}`, async ({ page }) => {
-        const run = phasedRun();
-        const now = Date.now();
-        run.nodes = [
-          { id: 'phase:1', kind: 'phase', title: 'Shell', status: 'running', startedAt: now - 191_000 },
-          { id: 'a0', parentId: 'phase:1', kind: 'agent', title, status: 'running', startedAt: now - 191_000, currentTool: 'Bash npx shiki', statusMessage: 'Test shiki CSS variables theme output' },
-          { id: 'phase:2', kind: 'phase', title: 'Write', status: 'queued' },
-        ];
-        const { message } = await openScriptChat(page, run, {
-          tool: RUN_WORKFLOW, output: toolOutput({ status: 'workflow_started', runId: RUN_ID, revision: 1 }), ask: 'docs build', reply: 'Started.',
-        });
-        const { card } = await openDrawerCard(page, message);
-        await page.evaluate(() => document.fonts.ready);
-        if (!(await card.getByTestId('background-workflow-agents').isVisible())) await card.locator('[data-stage-name="Shell"]').click();
-        await expect(card.locator('.wf-row-tail')).toHaveText(/^3m \d+s$/);
-        await expect(card.locator('.wf-stage-time')).toHaveCount(0);
-        const row = card.getByTestId('workflow-node').locator('.wf-row').first();
-        const [line, time] = await baselines(row, [beside, '.wf-row-tail']);
-        expect(time).toBe(line);
-        // A running row's live time ends where a finished row's mark would.
-        const edges = await row.evaluate((element) => ({
-          end: Math.round(element.getBoundingClientRect().right - parseFloat(getComputedStyle(element).paddingRight)),
-          time: Math.round(element.querySelector('.wf-row-tail')!.getBoundingClientRect().right),
-        }));
-        expect(edges.time).toBe(edges.end);
-      });
-    }
-
-    test('a stage band centres its number and name; a step row and a log entry keep their faces on one baseline', async ({ page }) => {
+    test('an agent\'s name and time, and a log entry\'s clock and words, keep their faces on one baseline', async ({ page }) => {
       const { message } = await openScriptChat(page, reviewRun(), {
         tool: RUN_WORKFLOW, output: toolOutput({ status: 'workflow_started', runId: RUN_ID, revision: 1 }), ask: '/review-loop 支付重试设计', reply: 'Started.',
       });
-      const { card } = await openDrawerCard(page, message);
+      const { card, drawer } = await openDrawerCard(page, message);
       await page.evaluate(() => document.fonts.ready);
+      expect(Math.round((await card.getByTestId('workflow-stage').first().boundingBox())!.height)).toBeGreaterThanOrEqual(layout === 'desktop' ? 32 : 44);
 
-      // Review's band: its number and name centred on it, its 2/3 at the end, as tall as the drawer's other bands.
-      const stage = card.getByTestId('workflow-stage').nth(1);
-      await expect(stage).toHaveAttribute('aria-label', '2. Review, running, 2/3');
-      await expect(stage).toContainText('2/3');
-      expect(Math.round((await stage.boundingBox())!.height)).toBe(layout === 'desktop' ? 36 : 44);
-      const centres = await stage.evaluate((band) => {
-        const mid = (element: Element) => { const box = element.getBoundingClientRect(); return box.top + box.height / 2; };
-        const mark = band.querySelector('.wf-stage-n')!;
-        return { band: mid(band), mark: mid(mark), name: mid(mark.nextElementSibling!) };
-      });
-      expect(Math.abs(centres.mark - centres.band)).toBeLessThanOrEqual(0.5);
-      expect(Math.abs(centres.name - centres.band)).toBeLessThanOrEqual(1);
-
-      // A running step: its name and its live time. Review is a loop, so its rows list without Show outputs.
-      const row = card.getByTestId('workflow-node').filter({ hasText: 'GPT-6.1 sol' }).locator('.wf-row').first();
-      const [name, time] = await baselines(row, ['.wf-row-name', '.wf-row-tail']);
+      const [name, time] = await baselines(card.getByTestId('workflow-node').filter({ hasText: 'GPT-6.1 sol' }), ['.bgw-cell__title', '.bgw-cell__end']);
       expect(time).toBe(name);
 
       // A log entry: its clock and its words.
-      await card.getByRole('button', { name: 'Log 3' }).click();
+      await drawer.getByRole('button', { name: 'More' }).click();
+      await page.getByRole('menuitem', { name: 'Log, 3' }).click();
       const entry = card.getByRole('list', { name: 'Workflow messages' }).locator('li').first();
       const [clock, words] = await baselines(entry, ['span:first-child', 'span:last-child']);
       expect(words).toBe(clock);

@@ -23,8 +23,7 @@ import { MAINTENANCE_CHECKPOINT_PACING, TURN_CHECKPOINT_PACING, TurnCheckpointSc
 import type { ChatObservationSnapshot, HubSubscriber } from './chatHubTypes';
 import type { ChatHubCore } from './chatHubCore';
 import { writeCheckpoint } from './chatTurnPersistence';
-import { bindBotUserInput } from './botUserInput';
-import { bindBotApproval } from './botApprovalEvents';
+import { botTurnEvent } from './botTurnPort';
 
 export interface LoggedEvent {
   seq: number;
@@ -232,8 +231,7 @@ export function append(
 ): void {
   if (log.terminalStamped) return;
   const stamped = stamp(log, ev);
-  bindBotApproval(log, stamped.ev);
-  bindBotUserInput(log, stamped.ev);
+  botTurnEvent(log, stamped.ev);
   log.snapshot = applyTurnEvent(log.snapshot, stamped.ev);
   log.events.push(stamped);
   trackPendingInteraction(log, stamped.ev);

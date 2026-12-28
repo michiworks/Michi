@@ -1,3 +1,4 @@
+import { AgentRunChatSession } from './runs/agentRunChatSession';
 import { clearSessionHandoffReceipt, sessionHandoffReceipt } from '../services/handoffReceipt';
 import { canStartTurn, canSteerTurn, compactionAdmission, type TurnActivity } from 'michi-runtime/internal/core/turnAdmission';
 import { randomUUID } from "node:crypto";
@@ -201,7 +202,6 @@ export class ChatHub {
   }
 
   constructor(opts: {
-    botServices?: import('../services/bots').BotServices;
     retentionMs?: number;
     persistence?: TurnPersistence;
     workspaceIdForNode?: (nodeId: string) => string | null;
@@ -304,7 +304,6 @@ export class ChatHub {
       memoryInjector: this.memoryInjector,
       instructionsInjector: this.instructionsInjector,
       delegationInjector: this.delegationInjector,
-      botServices: opts.botServices,
       isAssistantNode: this.isAssistantNode,
       assistantPurposeOf: this.assistantPurposeOf,
       recordUntrusted: this.recordUntrusted,
@@ -318,6 +317,7 @@ export class ChatHub {
    * errors must retain the restart reason in the durable receipt. */
   prepareForShutdown(): void {
     this.shuttingDown = true;
+    for (const session of this.activeSessions.values()) if (session instanceof AgentRunChatSession) session.detach();
     // A queue held for a person's send goes on as it would without one.
     for (const wake of [...this.personGates.values()]) wake();
     // whenFree answers 'shutdown', and every waiter looks again.
@@ -923,6 +923,8 @@ export class ChatHub {
    * echoes one itself; a duplicate is a no-op downstream (matched by id).
    */
   resolvePermission(chatId: string, requestId: number): void {
+    // Mirrored requests close only when the Run commits InteractionResolved.
+    if (this.activeSessions.get(chatId) instanceof AgentRunChatSession) return;
     const log = this.turns.get(chatId);
     const pending = log?.pendingPermission;
     if (!log || pending?.event !== CHAT_STREAM_EVENTS.permissionRequest || pending.data.requestId !== requestId) return;
@@ -941,6 +943,7 @@ export class ChatHub {
   }
 
   resolveUserInput(chatId: string, requestId: number, answers: UserInputAnswer[] = [], skipped = answers.length === 0): void {
+    if (this.activeSessions.get(chatId) instanceof AgentRunChatSession) return;
     const log = this.turns.get(chatId);
     const pending = log?.pendingUserInput;
     if (!log || pending?.event !== CHAT_STREAM_EVENTS.userInputRequest || pending.data.requestId !== requestId) return;

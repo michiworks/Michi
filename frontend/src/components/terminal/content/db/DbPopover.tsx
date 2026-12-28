@@ -73,8 +73,7 @@ export function DbPopover({
     const top = () => stack[stack.length - 1] === entry;
     const anchorElement = anchor instanceof HTMLElement ? anchor : null;
     const returnTo = anchorElement ?? (focusedBefore instanceof HTMLElement && focusedBefore !== document.body ? focusedBefore : null);
-    const focusable = ref.current?.querySelector<HTMLElement>('[data-autofocus], input, select, textarea, button, [tabindex="0"], [role="menuitem"], [role="menuitemradio"]');
-    (focusable ?? ref.current)?.focus({ preventScroll: true });
+    const surface = ref.current;
 
     const onKey = (event: KeyboardEvent) => {
       if (!top() || isImeComposing(event)) return;
@@ -101,15 +100,27 @@ export function DbPopover({
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('pointerdown', onPointer, true);
       // A choice or Enter closes the panel with focus inside it, which drops
-      // focus to <body> (ST-10). Once the commit is done, give it back,
-      // unless it went somewhere on purpose, such as a panel opened next.
-      if (restoreFocus && returnTo) queueMicrotask(() => {
-        if (returnTo.isConnected && (!document.activeElement || document.activeElement === document.body)) returnTo.focus({ preventScroll: true });
+      // focus to <body> (ST-10), at once or when the fading panel goes. Once the
+      // commit is done, give it back, unless it went somewhere on purpose, such
+      // as a panel opened next.
+      if (restoreFocus && returnTo && surface) queueMicrotask(() => {
+        if (stack.some((open) => open.surface() === surface)) return;
+        const focused = document.activeElement;
+        if (returnTo.isConnected && (!focused || focused === document.body || surface.contains(focused))) returnTo.focus({ preventScroll: true });
       });
     };
     // Armed while present: the anchor of an open panel does not change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [present]);
+
+  // Once it is placed: until then it is hidden, and a hidden control takes no focus.
+  const placed = pos !== null;
+  useEffect(() => {
+    if (!present || !placed) return;
+    const focusable = ref.current?.querySelector<HTMLElement>('[data-autofocus]')
+      ?? ref.current?.querySelector<HTMLElement>('input, select, textarea, button, [tabindex="0"], [role="menuitem"], [role="menuitemradio"]');
+    (focusable ?? ref.current)?.focus({ preventScroll: true });
+  }, [present, placed]);
 
   return (
     <PopoverSurface

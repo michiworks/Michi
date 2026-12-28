@@ -341,7 +341,7 @@
                 ],
                 "additionalProperties": {}
               },
-              "description": "1–50 operations. column.add: {column:{name,type,options?},after?}, no supplied id. column.update: {id,patch:{name?,type?,options?,editable?,width?}}. option.add: {id,option:{value,label?,color?}}. view.save: {view:{id?,name,type,config:{filters:[],match:\"all\",sorts:[],group?,date?,planDate?,cover?,visible?}}}; type table/board/list/calendar/gallery/timeline. Omit view.id to create, use an existing ID to update. Config column references use IDs from read_database; add columns in a prior call before referencing their returned IDs. No source, ownership or permission fields."
+              "description": "1–50 operations. column.add: {column:{name,type,options?},after?}, no supplied id. column.update: {id,patch:{name?,type?,options?,editable?,width?,lines?}} (width 40–1000 px; lines 1, 2 or \"all\": how much of a text cell a table shows). option.add: {id,option:{value,label?,color?}}. view.save: {view:{id?,name,type,config:{filters:[],match:\"all\",sorts:[],group?,date?,planDate?,cover?,visible?}}}; type table/board/list/calendar/gallery/timeline/plan. plan suits an itinerary or a week's schedule, anything placed by day and time of day: a row per day (date: a date column), a column per option of group (a select such as Morning/Afternoon/Evening, options in that order). Omit view.id to create, use an existing ID to update. Config column references use IDs from read_database; add columns in a prior call before referencing their returned IDs. No source, ownership or permission fields."
             }
           },
           "required": [
@@ -645,7 +645,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -685,6 +685,7 @@
                       "claudePromptCacheTtl",
                       "claudeSubagentModel",
                       "claudeSubagentEffort",
+                      "enableSteps",
                       "dictationLanguage",
                       "runtime",
                       "model",
@@ -1261,7 +1262,7 @@
       },
       {
         "name": "report_conversation_no_change",
-        "description": "Confirm specific source turns in an active scheduled conversation batch need no page change. Requires its batch token and a reason. This cannot confirm writes or modify a cursor directly. Ordinary chats have no active batch.",
+        "description": "Report to an active scheduled run with its batch token. For a conversation batch, confirm turnIds need no page change, with a reason. For a Bot routine, report outcome: spoke, nothing (read successfully, no news), or could_not_read (a failure; include reason and any machine error code and source). This cannot confirm writes or modify a cursor. Ordinary chats have no active batch.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1276,12 +1277,24 @@
             },
             "reason": {
               "type": "string"
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "spoke",
+                "nothing",
+                "could_not_read"
+              ]
+            },
+            "code": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
             }
           },
           "required": [
-            "batchToken",
-            "turnIds",
-            "reason"
+            "batchToken"
           ],
           "$schema": "http://json-schema.org/draft-07/schema#"
         }
@@ -3336,7 +3349,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3376,6 +3389,7 @@
                       "claudePromptCacheTtl",
                       "claudeSubagentModel",
                       "claudeSubagentEffort",
+                      "enableSteps",
                       "dictationLanguage",
                       "runtime",
                       "model",
@@ -4267,7 +4281,7 @@
                 ],
                 "additionalProperties": {}
               },
-              "description": "1–50 operations. column.add: {column:{name,type,options?},after?}, no supplied id. column.update: {id,patch:{name?,type?,options?,editable?,width?}}. option.add: {id,option:{value,label?,color?}}. view.save: {view:{id?,name,type,config:{filters:[],match:\"all\",sorts:[],group?,date?,planDate?,cover?,visible?}}}; type table/board/list/calendar/gallery/timeline. Omit view.id to create, use an existing ID to update. Config column references use IDs from read_database; add columns in a prior call before referencing their returned IDs. No source, ownership or permission fields."
+              "description": "1–50 operations. column.add: {column:{name,type,options?},after?}, no supplied id. column.update: {id,patch:{name?,type?,options?,editable?,width?,lines?}} (width 40–1000 px; lines 1, 2 or \"all\": how much of a text cell a table shows). option.add: {id,option:{value,label?,color?}}. view.save: {view:{id?,name,type,config:{filters:[],match:\"all\",sorts:[],group?,date?,planDate?,cover?,visible?}}}; type table/board/list/calendar/gallery/timeline/plan. plan suits an itinerary or a week's schedule, anything placed by day and time of day: a row per day (date: a date column), a column per option of group (a select such as Morning/Afternoon/Evening, options in that order). Omit view.id to create, use an existing ID to update. Config column references use IDs from read_database; add columns in a prior call before referencing their returned IDs. No source, ownership or permission fields."
             }
           },
           "required": [
@@ -6012,7 +6026,7 @@
                 ],
                 "additionalProperties": {}
               },
-              "description": "1–50 operations. column.add: {column:{name,type,options?},after?}, no supplied id. column.update: {id,patch:{name?,type?,options?,editable?,width?}}. option.add: {id,option:{value,label?,color?}}. view.save: {view:{id?,name,type,config:{filters:[],match:\"all\",sorts:[],group?,date?,planDate?,cover?,visible?}}}; type table/board/list/calendar/gallery/timeline. Omit view.id to create, use an existing ID to update. Config column references use IDs from read_database; add columns in a prior call before referencing their returned IDs. No source, ownership or permission fields."
+              "description": "1–50 operations. column.add: {column:{name,type,options?},after?}, no supplied id. column.update: {id,patch:{name?,type?,options?,editable?,width?,lines?}} (width 40–1000 px; lines 1, 2 or \"all\": how much of a text cell a table shows). option.add: {id,option:{value,label?,color?}}. view.save: {view:{id?,name,type,config:{filters:[],match:\"all\",sorts:[],group?,date?,planDate?,cover?,visible?}}}; type table/board/list/calendar/gallery/timeline/plan. plan suits an itinerary or a week's schedule, anything placed by day and time of day: a row per day (date: a date column), a column per option of group (a select such as Morning/Afternoon/Evening, options in that order). Omit view.id to create, use an existing ID to update. Config column references use IDs from read_database; add columns in a prior call before referencing their returned IDs. No source, ownership or permission fields."
             },
             "session_id": {
               "type": "string",
@@ -6386,7 +6400,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6426,6 +6440,7 @@
                       "claudePromptCacheTtl",
                       "claudeSubagentModel",
                       "claudeSubagentEffort",
+                      "enableSteps",
                       "dictationLanguage",
                       "runtime",
                       "model",
@@ -7604,7 +7619,7 @@
       },
       {
         "name": "report_conversation_no_change",
-        "description": "Confirm specific source turns in an active scheduled conversation batch need no page change. Requires its batch token and a reason. This cannot confirm writes or modify a cursor directly. Ordinary chats have no active batch.",
+        "description": "Report to an active scheduled run with its batch token. For a conversation batch, confirm turnIds need no page change, with a reason. For a Bot routine, report outcome: spoke, nothing (read successfully, no news), or could_not_read (a failure; include reason and any machine error code and source). This cannot confirm writes or modify a cursor. Ordinary chats have no active batch.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7620,6 +7635,20 @@
             "reason": {
               "type": "string"
             },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "spoke",
+                "nothing",
+                "could_not_read"
+              ]
+            },
+            "code": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
             "session_id": {
               "type": "string",
               "minLength": 1,
@@ -7628,8 +7657,6 @@
           },
           "required": [
             "batchToken",
-            "turnIds",
-            "reason",
             "session_id"
           ],
           "$schema": "http://json-schema.org/draft-07/schema#"
@@ -9294,7 +9321,7 @@
                 ],
                 "additionalProperties": {}
               },
-              "description": "1–50 operations. column.add: {column:{name,type,options?},after?}, no supplied id. column.update: {id,patch:{name?,type?,options?,editable?,width?}}. option.add: {id,option:{value,label?,color?}}. view.save: {view:{id?,name,type,config:{filters:[],match:\"all\",sorts:[],group?,date?,planDate?,cover?,visible?}}}; type table/board/list/calendar/gallery/timeline. Omit view.id to create, use an existing ID to update. Config column references use IDs from read_database; add columns in a prior call before referencing their returned IDs. No source, ownership or permission fields."
+              "description": "1–50 operations. column.add: {column:{name,type,options?},after?}, no supplied id. column.update: {id,patch:{name?,type?,options?,editable?,width?,lines?}} (width 40–1000 px; lines 1, 2 or \"all\": how much of a text cell a table shows). option.add: {id,option:{value,label?,color?}}. view.save: {view:{id?,name,type,config:{filters:[],match:\"all\",sorts:[],group?,date?,planDate?,cover?,visible?}}}; type table/board/list/calendar/gallery/timeline/plan. plan suits an itinerary or a week's schedule, anything placed by day and time of day: a row per day (date: a date column), a column per option of group (a select such as Morning/Afternoon/Evening, options in that order). Omit view.id to create, use an existing ID to update. Config column references use IDs from read_database; add columns in a prior call before referencing their returned IDs. No source, ownership or permission fields."
             }
           },
           "required": [
@@ -9598,7 +9625,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -9638,6 +9665,7 @@
                       "claudePromptCacheTtl",
                       "claudeSubagentModel",
                       "claudeSubagentEffort",
+                      "enableSteps",
                       "dictationLanguage",
                       "runtime",
                       "model",
@@ -10192,7 +10220,7 @@
       },
       {
         "name": "report_conversation_no_change",
-        "description": "Confirm specific source turns in an active scheduled conversation batch need no page change. Requires its batch token and a reason. This cannot confirm writes or modify a cursor directly. Ordinary chats have no active batch.",
+        "description": "Report to an active scheduled run with its batch token. For a conversation batch, confirm turnIds need no page change, with a reason. For a Bot routine, report outcome: spoke, nothing (read successfully, no news), or could_not_read (a failure; include reason and any machine error code and source). This cannot confirm writes or modify a cursor. Ordinary chats have no active batch.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -10207,12 +10235,24 @@
             },
             "reason": {
               "type": "string"
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "spoke",
+                "nothing",
+                "could_not_read"
+              ]
+            },
+            "code": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
             }
           },
           "required": [
-            "batchToken",
-            "turnIds",
-            "reason"
+            "batchToken"
           ],
           "$schema": "http://json-schema.org/draft-07/schema#"
         }

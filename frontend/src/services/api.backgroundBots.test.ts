@@ -19,11 +19,11 @@ describe('background SSE: bots_changed', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("hands this backend's Bot invalidations to the Bot stores, once the feed has opened, and skips malformed ones", async () => {
-    const task = { change: 'task', botId: 'builder', workspaceId: 'w1', rowId: 'r1', at: 1 };
+    const work = { change: 'work', botId: 'builder', workspaceId: 'w1', at: 1 };
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => sseResponse([
       frame('not json'),
       frame({ change: 'nope', botId: 'builder', workspaceId: 'w1' }),
-      frame(task),
+      frame(work),
     ])));
     const changed = vi.fn();
     const reopened = vi.fn();
@@ -34,7 +34,7 @@ describe('background SSE: bots_changed', () => {
       await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
       expect(reopened).toHaveBeenCalledTimes(1);
       expect(changed).toHaveBeenCalledTimes(1);
-      expect(changed).toHaveBeenCalledWith(task);
+      expect(changed).toHaveBeenCalledWith(work);
     } finally {
       stop();
       off();

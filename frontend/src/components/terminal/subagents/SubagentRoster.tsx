@@ -13,6 +13,7 @@ import { StateGlyph } from '../backgroundWork/workCardParts';
 import {
   SUBAGENT_TONE_COLOR,
   SUBAGENT_TONE_LABEL,
+  rosterAllDone,
   shownSubagent,
   subagentDurationMs,
   subagentMissionSummary,
@@ -23,8 +24,6 @@ import {
   type SubagentSummaryTone,
   type SubagentTone,
 } from './subagentPresentation';
-// MessageSubagents takes the line chrome's classes.
-import '../AgentLineBlocks.css';
 
 const MONO = 'var(--font-mono)';
 const OPENS_ASIDE_STYLE: React.CSSProperties = {
@@ -125,8 +124,8 @@ const buttonReset: React.CSSProperties = {
  * In a conversation the line shows the agent as the conversation knows it,
  * like the drawer. A background agent's line records its launch instead
  * (`launched`): the turn did not wait for it, so the line is not a turn
- * signal (UX-AG-03); the conversation's Subagents line (MessageSubagents)
- * and the drawer say how it is doing (owner 2026-12-09).
+ * signal (UX-AG-03); the conversation's card (AtWorkCard) and the drawer say
+ * how it is doing (owner 2026-12-09).
  */
 export function SubagentSummaryLine({
   subagent: ownCopy,
@@ -228,110 +227,13 @@ export function SubagentSummaryLine({
   return subagent?.eventsClearedAt === undefined ? line : <>{line}<ClearedSteps /></>;
 }
 
-/** The count line's groups, in order: each tone the line counts under one word. */
-const COUNT_GROUPS: ReadonlyArray<{ label: string; tones: readonly SubagentTone[]; color?: string }> = [
-  // `in background` still runs: its turn ended, its outcome has not landed.
-  { label: SUBAGENT_TONE_LABEL.running, tones: ['running', 'background'], color: 'var(--term-run)' },
-  { label: SUBAGENT_TONE_LABEL.completed, tones: ['completed', 'ended'] },
-  { label: SUBAGENT_TONE_LABEL.failed, tones: ['failed'], color: 'var(--term-danger-text)' },
-  // Cancelled, or interrupted: no live process tracks it any more.
-  { label: SUBAGENT_TONE_LABEL.cancelled, tones: ['cancelled'] },
-];
-
-/** "1 Running", "6 Done", "2 Stopped": the groups that hold any agent. */
-function subagentCountParts(counts: Readonly<Record<SubagentTone, number>>) {
-  return COUNT_GROUPS
-    .map((group) => ({ ...group, count: group.tones.reduce((sum, tone) => sum + counts[tone], 0) }))
-    .filter((group) => group.count > 0);
-}
-
 /**
- * Every agent counts as Done: nothing runs, failed or stopped. A stopped one
- * keeps the line, as the roster cannot tell a stop the person made from an
- * agent that was interrupted (owner 2026-12-15).
- */
-function rosterAllDone(counts: Readonly<Record<SubagentTone, number>>): boolean {
-  return counts.completed + counts.ended > 0
-    && counts.running + counts.background + counts.failed + counts.cancelled === 0;
-}
-
-/**
- * The conversation's inline roster (inlineSubagentRoster) as one line of
- * counts: "Subagents  1 Running · 2 Done · 1 Failed  Details". It takes
- * the line chrome's grid and type (AgentLineBlocks.css), so its words start
- * where a run's words do. The line opens the Background work drawer on
- * these agents, which lists each; the transcript does not repeat their
- * results. Once all are Done the answer's meta line counts them instead
- * (MessageSubagentsMeta) and this line is gone.
- */
-export function MessageSubagents({ subagents }: { subagents: readonly SubagentInfo[] }) {
-  const nodeId = useBackgroundWorkNodeId();
-  const hintId = useId();
-  const phone = usePhoneLayout();
-  // Counted as the drawer's rows show them, not by each copy's own status.
-  const counts = useSubagentToneCounts(nodeId, subagents);
-  if (subagents.length === 0 || rosterAllDone(counts)) return null;
-  const parts = subagentCountParts(counts);
-  const content = (
-    <>
-      <span className="agent-line__ico">
-        {/* The line chrome's glyph for a delegation (AgentLineBlocks ICONS.agent). */}
-        <SubagentIcon size="lg" />
-      </span>
-      <span className="agent-line__txt">
-        <span className="agent-line__lead"><span className="agent-line__layer">Subagents</span></span>
-        <span className="agent-line__rest">
-          <span className="agent-line__layer">
-            {parts.map((part, index) => (
-              <React.Fragment key={part.label}>
-                {index > 0 && <span aria-hidden style={{ margin: '0 8px', color: 'var(--term-faint)' }}>·</span>}
-                <span
-                  style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6, color: part.color }}
-                >
-                  {part.tones.includes('running') && <span aria-hidden className="term-dot-i term-dot-i--run" style={{ alignSelf: 'center' }} />}
-                  <span>{part.count}</span> {part.label}
-                </span>
-              </React.Fragment>
-            ))}
-          </span>
-        </span>
-      </span>
-    </>
-  );
-  if (!nodeId) {
-    return (
-      <section aria-label={`${subagents.length} subagents`} data-testid="message-subagents" className="agent-line-run agent-line-run--roster">
-        <div className="agent-line">{content}</div>
-      </section>
-    );
-  }
-  return (
-    <section aria-label={`${subagents.length} subagents`} className="agent-line-run agent-line-run--roster">
-      <HoverTip label="Show in background work">
-        <button
-          type="button"
-          data-testid="message-subagents"
-          aria-haspopup="dialog"
-          aria-describedby={hintId}
-          className="agent-line"
-          onClick={() => openBackgroundWork({ nodeId, subagentIds: subagents.map((subagent) => subagent.sessionId) })}
-        >
-          {content}
-          <span aria-hidden className="agent-line__meta">{phone ? null : 'Details'}</span>
-          <PanelRightOpenIcon size={13} style={OPENS_ASIDE_STYLE} />
-          <span id={hintId} hidden>Show in background work</span>
-        </button>
-      </HoverTip>
-    </section>
-  );
-}
-
-/**
- * The same roster once every agent is Done: one part of the answer's meta
+ * The conversation's inline roster (inlineSubagentRoster) once every agent is
+ * Done, when its card (AtWorkCard) is gone: one part of the answer's meta
  * line, "◇ 3 agents" ("◇ 3" on a phone, where the words do not fit beside
  * Explore further). It shows when the meta line does: at rest under the
  * latest answer, on hover or a tap under an earlier one. It opens the
- * Background work drawer on these agents, as the line does.
+ * Background work drawer on these agents.
  */
 export function MessageSubagentsMeta({ subagents }: { subagents: readonly SubagentInfo[] }) {
   const nodeId = useBackgroundWorkNodeId();

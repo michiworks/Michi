@@ -10,8 +10,9 @@ export const VERB_PAST = {
   inspect: 'inspected', install: 'installed', lint: 'linted', list: 'listed', load: 'loaded', merge: 'merged',
   open: 'opened', pull: 'pulled', push: 'pushed', read: 'read', rebase: 'rebased', remove: 'removed',
   report: 'reported', review: 'reviewed', route: 'routed', run: 'ran', save: 'saved', search: 'searched',
-  send: 'sent', show: 'showed', stage: 'staged', start: 'started', stash: 'stashed', stop: 'stopped',
+  send: 'sent', show: 'showed', stage: 'staged', start: 'started', stash: 'stashed', stop: 'stopped', suggest: 'suggested',
   switch: 'switched', typecheck: 'typechecked', update: 'updated', view: 'viewed', wait: 'waited', watch: 'watched',
+  write: 'wrote',
 } as const satisfies Record<string, string>;
 export type PhraseVerb = keyof typeof VERB_PAST;
 

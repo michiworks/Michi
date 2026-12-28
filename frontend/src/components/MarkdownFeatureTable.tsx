@@ -4,6 +4,7 @@ import { AnimatePresence } from 'motion/react';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { CheckIcon, CopyIcon, ExportIcon, MaximizeIcon, MoreIcon } from './terminal/icons';
 import { ModalShell, type ZoomFrom } from './ui/ModalShell';
+import { HoverTip } from './ui/Popover';
 import { useMarkdownCopyFeedback } from './useMarkdownCopyFeedback';
 import { GlyphSwap, LabelSwap } from './terminal/agentBlockMotion';
 import { downloadText } from '../lib/download';
@@ -62,6 +63,7 @@ interface TableLightboxProps {
   onClose: () => void;
   onCopy: React.MouseEventHandler<HTMLButtonElement>;
   swapKey: string;
+  copied: boolean;
   copyLabel: string;
   status: string;
   onDownload: () => void;
@@ -69,7 +71,7 @@ interface TableLightboxProps {
   zoomFrom: ZoomFrom;
 }
 
-function TableLightbox({ sourceTable, onClose, onCopy, swapKey, copyLabel, status, onDownload, zoomFrom }: TableLightboxProps) {
+function TableLightbox({ sourceTable, onClose, onCopy, swapKey, copied, copyLabel, status, onDownload, zoomFrom }: TableLightboxProps) {
   // A notification's click opens its target over the pane this sits on.
   useEffect(() => leaveOverlaysEvent.subscribe(() => onClose()), [onClose]);
   // Escape is captured so TerminalShell's own Escape (clear selection / leave
@@ -79,7 +81,6 @@ function TableLightbox({ sourceTable, onClose, onCopy, swapKey, copyLabel, statu
       open
       onClose={onClose}
       title="Table"
-      titleGlyph="▦"
       aria-label="Table fullscreen"
       width={1200}
       maxHeight="84vh"
@@ -88,9 +89,17 @@ function TableLightbox({ sourceTable, onClose, onCopy, swapKey, copyLabel, statu
       zoomFrom={zoomFrom}
       headerTrailing={
         <span className="michi-table-lightbox-controls">
-          <button aria-label="Copy table" onClick={onCopy} type="button"><LabelSwap key={swapKey} k={copyLabel}>{copyLabel}</LabelSwap></button>
+          <HoverTip label={copyLabel}>
+            <button className="ui-overlay-close" aria-label="Copy table" onClick={onCopy} type="button">
+              <GlyphSwap key={swapKey} glyph={copied ? 'check' : 'copy'} justify="center">
+                {copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+              </GlyphSwap>
+            </button>
+          </HoverTip>
           <span className="sr-only" role="status">{status}</span>
-          <button aria-label="Download table" onClick={onDownload} type="button">Download</button>
+          <HoverTip label="Download">
+            <button className="ui-overlay-close" aria-label="Download table" onClick={onDownload} type="button"><ExportIcon aria-hidden /></button>
+          </HoverTip>
         </span>
       }
     >
@@ -249,6 +258,7 @@ export default function MarkdownFeatureTable({
             onClose={() => setFullscreen(false)}
             onCopy={copy}
             swapKey={swapKey}
+            copied={result === 'copied'}
             copyLabel={copyLabel}
             status={status}
             onDownload={download}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const H = vi.hoisted(() => ({
@@ -20,6 +20,7 @@ vi.mock('../../MarkdownContent', () => ({
 }));
 
 import { ArtifactReadError } from '../../../services/api/artifacts';
+import { notifyPageChanged } from '../../../state/pages/pageEvents';
 import { ResourceBody } from './ResourceBody';
 
 const read = (content: string) => ({ content, path: 'x', basename: 'x', extension: 'md', size: content.length, modifiedAt: 1 });
@@ -43,6 +44,31 @@ describe('ResourceBody', () => {
     view.rerender(<ResourceBody workspaceId="ws" source={{ kind: 'file', path: 'docs/plan.md' }} mode="full" markdownSource />);
     expect(screen.queryByTestId('markdown')).toBeNull();
     expect(document.querySelector('pre.pv-source')?.textContent).toBe('# Plan\n\nShip it.');
+  });
+
+  it('reads the file again when the workspace’s pages change, keeping what it shows until the new text is there', async () => {
+    const changed = () => act(() => notifyPageChanged({ backendConnectionId: 'local', workspaceId: 'ws' }));
+    H.fetch.mockResolvedValueOnce(read('One'));
+    render(<ResourceBody workspaceId="ws" source={{ kind: 'file', path: 'docs/plan.md' }} mode="full" />);
+    expect((await screen.findByTestId('markdown')).textContent).toBe('One');
+
+    let answer: (file: ReturnType<typeof read>) => void = () => {};
+    H.fetch.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    H.fetch.mockResolvedValueOnce(read('Three'));
+    changed();
+    expect(screen.getByTestId('markdown').textContent).toBe('One');
+    // Changed again while that read is out: one more read follows it, not two at once.
+    changed();
+    changed();
+    expect(H.fetch).toHaveBeenCalledTimes(2);
+    await act(async () => { answer(read('Two')); });
+    await waitFor(() => expect(screen.getByTestId('markdown').textContent).toBe('Three'));
+    expect(H.fetch).toHaveBeenCalledTimes(3);
+
+    H.fetch.mockRejectedValueOnce(new Error('offline'));
+    changed();
+    await waitFor(() => expect(H.fetch).toHaveBeenCalledTimes(4));
+    expect(screen.getByTestId('markdown').textContent).toBe('Three');
   });
 
   it('runs an HTML file in the preview sandbox, full pane or embedded, and as a still thumbnail', async () => {

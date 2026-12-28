@@ -81,7 +81,7 @@ runs in it, and when Native Resume is off. Archiving or deleting a Claude,
 Codex or Kiro chat, its thread or its workspace gives back its session at once, unless
 something still runs in it or idle release is off.
 
-A Claude chat can turn on **Ultracode** in the composer's model picker, under
+A Claude chat can turn on **Ultracode** in the composer's model picker, above
 the effort slider: Claude Code's multi-agent mode, which runs a workflow for
 each substantive task and uses many more tokens. It is per chat and off for new
 and branched chats; the switch says when the model or setup cannot run it.

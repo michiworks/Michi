@@ -57,22 +57,19 @@ function commands(start: WorkflowPlanCommands['start'] = vi.fn(async () => 'sent
 const IDENTITY = { backendConnectionId: 'local', id: 'wfr_plan' };
 
 describe('WorkflowPlanCard', () => {
-  it('numbers meta.phases as the steps, each role a model button the first time, ✎ on the one that writes', () => {
+  const viewScript = () => fireEvent.click(screen.getByRole('button', { name: 'View script' }));
+
+  it('is a row per phase: what it does, and each role\'s model as a button at its end', () => {
     render(<WorkflowPlanCard run={run(plan())} identity={IDENTITY} commands={commands()} />);
     const card = screen.getByTestId('workflow-plan-card');
     const steps = within(card).getAllByTestId('workflow-plan-step');
-    expect(steps.map((step) => step.textContent)).toEqual([
-      '1Opus 5.5✎ drafts the design',
-      '2GPT-6.1 sol and Sonnet 5 review it',
-      '3If either wants changes, Opus 5.5 revises and goes back to 2, up to 3 times',
-      '4You decide whether to take it',
+    expect(steps.map((step) => [step.querySelector('.work-row__text')?.textContent, step.querySelector('.work-row__end')?.textContent])).toEqual([
+      ['Drafts the design', 'Opus 5.5'], ['Review it', 'GPT-6.1 sol,Sonnet 5'],
+      ['If either wants changes, revises and goes back to 2, up to 3 times', 'Opus 5.5'], ['You decide whether to take it', ''],
     ]);
-    // Opus is a button in step 1 only; step 3 names it.
-    expect(within(card).getAllByTestId('workflow-plan-model').map((button) => button.getAttribute('data-role'))).toEqual(['author', 'codexRev', 'kiroRev']);
-    expect(within(steps[0]).getByTitle('Edits files')).toBeTruthy();
-    expect(screen.getByTestId('workflow-plan-origin').textContent).toBe('not saved');
-    expect(within(card).getByRole('button', { name: 'Start' })).toBeTruthy();
-    expect(within(card).getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(within(card).getAllByTestId('workflow-plan-model').map((button) => button.getAttribute('data-role'))).toEqual(['author', 'codexRev', 'kiroRev', 'author']);
+    expect(within(steps[0]).getByRole('button', { name: 'author: Claude · Opus 5.5, edits files. Change model' })).toBeTruthy();
+    expect(within(card).getAllByRole('button').slice(-3)).toEqual(['Start', 'Cancel', 'View script'].map((name) => within(card).getByRole('button', { name })));
   });
 
   it('a model button opens the ready models under its step, and a pick edits meta for that role', async () => {
@@ -88,7 +85,6 @@ describe('WorkflowPlanCard', () => {
     const onRefresh = vi.fn();
     const controls = commands(async () => 'revision_mismatch');
     render(<WorkflowPlanCard run={run(plan({ planRevision: 2 }))} identity={IDENTITY} commands={controls} onRefresh={onRefresh} />);
-    expect(screen.getByTestId('workflow-plan-origin').textContent).toBe('version 2 · not saved');
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     expect(controls.start).toHaveBeenCalledWith(2);
     await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
@@ -124,9 +120,10 @@ describe('WorkflowPlanCard', () => {
 
   it('View script shows the script read-only and marks the lines Michi changed in meta', () => {
     render(<WorkflowPlanCard run={run(plan({ proposedScript: PROPOSED, template: { name: 'compare', source: 'builtin', trusted: false } }))} identity={IDENTITY} commands={commands()} />);
+    expect(screen.queryByTestId('workflow-plan-origin')).toBeNull();
+    viewScript();
     expect(screen.getByTestId('workflow-plan-origin').textContent).toBe('built-in /compare · edited for this run');
-    fireEvent.click(screen.getByRole('button', { name: 'View script' }));
-    expect(screen.getByTestId('workflow-plan-script-changes').textContent).toBe('Edited before Start · +1 −1 lines');
+    expect(screen.getByTestId('workflow-plan-script-changes').textContent).toBe('Edited before Start +1 −1');
     const marked = screen.getByTestId('workflow-plan-script').querySelectorAll('mark');
     expect([...marked].map((line) => line.textContent)).toEqual(["  agents: { author: { runtime: 'claude', model: 'opus' }, kiroRev: { runtime: 'pi', model: 'gemini' } },"]);
     fireEvent.click(screen.getByRole('button', { name: 'Hide script' }));
@@ -136,8 +133,9 @@ describe('WorkflowPlanCard', () => {
   it('a saved recipe that waits for Start says why', () => {
     render(<WorkflowPlanCard run={run(plan({ template: { name: 'compare-abc', source: 'personal', trusted: true }, needsStart: 'Needs your Start: this turn read a web page, so /compare-abc won’t start on its own.' }))}
       identity={IDENTITY} commands={commands()} />);
-    expect(screen.getByTestId('workflow-plan-origin').textContent).toBe('your recipe /compare-abc · trusted');
     expect(screen.getByTestId('workflow-plan-why').textContent).toMatch(/read a web page/);
+    viewScript();
+    expect(screen.getByTestId('workflow-plan-origin').textContent).toBe('your recipe /compare-abc · trusted');
   });
 
   it('a model that cannot run now holds Start until another is picked', () => {
@@ -153,7 +151,7 @@ describe('WorkflowPlanCard', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
     expect(screen.queryAllByTestId('workflow-plan-model')).toHaveLength(0);
     rerender(<WorkflowPlanCard run={run(plan({ phase: 'cancelled' }), { status: 'cancelled', statusDetail: 'Replaced by a newer plan' })} identity={IDENTITY} commands={commands()} />);
-    expect(screen.getByTestId('workflow-plan-card').textContent).toContain('Replaced by a newer plan');
+    expect(screen.getByTestId('workflow-plan-card').textContent).toContain('replaced by a newer plan');
   });
 
   it('scriptChanges counts lines added and removed against the proposed script', () => {
@@ -164,7 +162,7 @@ describe('WorkflowPlanCard', () => {
 
 it('closes the picker on Escape and gives the focus back to the model button', async () => {
   render(<WorkflowPlanCard run={run(plan())} identity={IDENTITY} commands={commands()} />);
-  const button = screen.getByRole('button', { name: /^author: Claude · Opus 5\.5/ });
+  const [button] = screen.getAllByRole('button', { name: /^author: Claude · Opus 5\.5/ });
   button.focus();
   fireEvent.click(button);
   await screen.findByRole('dialog', { name: /Replace Claude · Opus 5\.5/ });

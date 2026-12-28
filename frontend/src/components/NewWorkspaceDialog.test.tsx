@@ -22,7 +22,7 @@ vi.mock('../services/api/backendConnections', () => ({ connectRemoteDesktop }));
 /** Picks a machine from the machine row's menu. */
 function pickMachine(label: string) {
   fireEvent.click(screen.getByRole('button', { name: /^Machine / }));
-  fireEvent.click(screen.getByText(label, { selector: '[role^="menuitem"]' }));
+  fireEvent.click(screen.getByText(label, { selector: '[role^="menuitem"], [role^="menuitem"] *' }));
 }
 
 function renderDialog(overrides: Partial<React.ComponentProps<typeof NewWorkspaceDialog>> = {}) {
@@ -35,16 +35,6 @@ function renderDialog(overrides: Partial<React.ComponentProps<typeof NewWorkspac
   const view = render(<NewWorkspaceDialog {...props} />);
   return { ...props, rerender: (next: Partial<typeof props>) => view.rerender(<NewWorkspaceDialog {...props} {...next} />) };
 }
-
-describe('NewWorkspaceDialog key hints', () => {
-  it('leads its footer with the shared key-hint row: ↵ create, esc close', () => {
-    renderDialog();
-    const hints = document.querySelector('.new-workspace-footer > .ui-key-hints')!;
-    expect(hints.getAttribute('aria-hidden')).toBe('true');
-    expect([...hints.children].map((hint) => hint.textContent)).toEqual(['↵create', 'escclose']);
-    expect([...hints.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual(['↵', 'esc']);
-  });
-});
 
 describe('NewWorkspaceDialog closing', () => {
   afterEach(() => setKnownBackendConnections([]));
@@ -92,10 +82,10 @@ describe('NewWorkspaceDialog multi-folder', () => {
     renderDialog();
 
     await act(async () => {
-      fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'add folder' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
     });
 
     expect(screen.getByRole('alert').textContent).toMatch(/overlaps with an existing folder/i);
@@ -115,15 +105,15 @@ describe('NewWorkspaceDialog multi-folder', () => {
     const props = renderDialog();
 
     await act(async () => {
-      fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'add folder' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
     });
 
     expect(screen.getByText(/overlaps with an existing folder/i)).toBeTruthy();
     expect(screen.queryByText('sub')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(props.onCreate).toHaveBeenCalledWith('proj', 'C:\\Users\\me\\proj', [expect.objectContaining({ path: 'C:\\Users\\me\\proj' })]);
   });
 
@@ -139,10 +129,10 @@ describe('NewWorkspaceDialog multi-folder', () => {
     renderDialog();
 
     await act(async () => {
-      fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'add folder' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
     });
 
     expect(screen.getByText('second')).toBeTruthy();
@@ -168,10 +158,10 @@ describe('NewWorkspaceDialog multi-folder', () => {
     };
     renderDialog();
     await act(async () => {
-      fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'add folder' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
     });
     // Never hovered: set cwd is in the document, revealed by focus; × always shows.
     const setCwd = screen.getByRole('button', { name: 'set cwd' });
@@ -187,7 +177,7 @@ describe('NewWorkspaceDialog multi-folder', () => {
 
   it('creates without folders when none are added', () => {
     const props = renderDialog();
-    fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(props.onCreate).toHaveBeenCalledWith(undefined, undefined, undefined);
   });
 
@@ -204,7 +194,7 @@ describe('NewWorkspaceDialog multi-folder', () => {
     const props = renderDialog();
     pickMachine('Build server');
     fireEvent.change(screen.getByPlaceholderText('/home/you/project'), { target: { value: '/srv/project' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(props.onCreate).toHaveBeenCalledWith(
       'project',
       '/srv/project',
@@ -221,7 +211,7 @@ describe('NewWorkspaceDialog multi-folder', () => {
     renderDialog();
 
     await act(async () => {
-      fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
+      fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
     });
 
     expect(screen.getByRole('status').textContent).toContain('cannot link absolute local folders');

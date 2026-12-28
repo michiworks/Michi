@@ -46,6 +46,7 @@ vi.mock('./MaintenanceStatus', () => ({ MaintenanceStatus: () => null }));
 vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null, PageProgressCards: () => null }));
 
 import SpaceView, { spaceMetaLine } from './SpaceView';
+import { SpaceTopbarActions } from './SpaceTopbarActions';
 
 const route = { type: 'space' as const, pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'local' };
 const summary = (extra: Partial<SpaceSummaryDto>): SpaceSummaryDto => ({
@@ -59,7 +60,8 @@ const agentChange = (): PageChangeDto => ({
   baseRev: 3, appliedRev: 4, previousHeadId: null, source: { kind: 'chat', nodeId: 'n-chat', turnId: 't1', assistantId: 'a1' },
   proposalState: null, applicationState: 'applied', createdAt: NOW - 5 * MIN, resolvedAt: null,
 });
-const show = () => render(<SpaceView route={route} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+// The page's ⋯ (Page actions) is the top bar's button (owner 2026-12-23).
+const show = () => render(<><SpaceTopbarActions page="space" /><SpaceView route={route} onBack={vi.fn()} onOpenPage={vi.fn()} /></>);
 
 describe('A Space page laid out like the workspace homes', () => {
   afterEach(() => {

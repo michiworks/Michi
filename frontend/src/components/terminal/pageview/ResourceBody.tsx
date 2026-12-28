@@ -12,6 +12,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { fileKindForPath, type PageKind } from 'michi-shared';
 import { ArtifactReadError, artifactImageUrl, downloadArtifactFile, fetchArtifactContent } from '../../../services/api/artifacts';
+import { backendConnectionIdForWorkspace } from '../../../config/backendConnections';
+import { subscribePageChanges } from '../../../state/pages/pageEvents';
 import { openPreferredUrl } from '../../../services/openUrl';
 import { artifactPreviewSrcdoc } from '../artifacts/artifactPreviewDocument';
 import { filePreviewKind } from '../../../lib/filePreviewKind';
@@ -19,6 +21,7 @@ import { FilePdfPreview } from '../FileDocumentPreview';
 import FileMarkdownView from '../FileMarkdownView';
 import { Button } from '../../ui/controls';
 import { NOTE_BRIDGE_SCRIPT } from './noteBridge';
+import { SteadyFrame } from './SteadyFrame';
 import './pageview.css';
 
 export type ResourceSource = { kind: 'file'; path: string } | { kind: 'link'; url: string };
@@ -26,23 +29,40 @@ export type ResourceMode = 'full' | 'thumb' | 'embed';
 
 type Text = { kind: 'loading' } | { kind: 'ready'; text: string } | { kind: 'missing' } | { kind: 'failed'; message: string };
 
-/** The file's text through the workspace read route; images and other files are not read here. */
+/**
+ * The file's text through the workspace read route; images and other files are not read here. It is read again when
+ * the workspace's pages change (pageEvents.ts), and stands as it was meanwhile, or when that read fails.
+ */
 export function useResourceText(workspaceId: string, path: string, wanted: boolean, attempt = 0, pdf = false): Text {
   const [text, setText] = useState<Text>({ kind: 'loading' });
   useEffect(() => {
     if (!wanted || !path) return;
     const controller = new AbortController();
+    const { signal } = controller;
     setText({ kind: 'loading' });
-    fetchArtifactContent(workspaceId, path, pdf ? 'contained' : false, controller.signal).then(
-      (file) => { if (!controller.signal.aborted) setText({ kind: 'ready', text: file.content }); },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        setText(error instanceof ArtifactReadError && error.status === 404
+    let reading = false;
+    /** It changed while a read was out: that one may not have it. */
+    let again = false;
+    const settle = (next: Text) => {
+      if (signal.aborted) return;
+      setText((shown) => (shown.kind === 'ready' && (next.kind === 'failed' || (next.kind === 'ready' && next.text === shown.text)) ? shown : next));
+      reading = false;
+      if (again) read();
+    };
+    const read = () => {
+      again = reading;
+      if (reading) return;
+      reading = true;
+      fetchArtifactContent(workspaceId, path, pdf ? 'contained' : false, signal).then(
+        (file) => settle({ kind: 'ready', text: file.content }),
+        (error: unknown) => settle(error instanceof ArtifactReadError && error.status === 404
           ? { kind: 'missing' }
-          : { kind: 'failed', message: error instanceof Error ? error.message : String(error) });
-      },
-    );
-    return () => controller.abort();
+          : { kind: 'failed', message: error instanceof Error ? error.message : String(error) }),
+      );
+    };
+    read();
+    const stop = subscribePageChanges({ backendConnectionId: backendConnectionIdForWorkspace(workspaceId), workspaceId }, read);
+    return () => { stop(); controller.abort(); };
   }, [workspaceId, path, wanted, attempt, pdf]);
   return text;
 }
@@ -88,6 +108,8 @@ export function ResourceBody({ workspaceId, source, mode, markdownSource = false
     imageRef: Ref<HTMLImageElement>;
     onText: (text: string) => void;
     onFrameLoad: () => void;
+    /** What is drawn in place of the file's text: a version being tried (useEditPreview.ts). */
+    draw?: (text: string) => string;
   };
 }) {
   const [attempt, setAttempt] = useState(0);
@@ -99,7 +121,9 @@ export function ResourceBody({ workspaceId, source, mode, markdownSource = false
   const showFile = kind === 'file' && mode !== 'thumb' && (preview === 'pdf' || preview === 'text');
   const text = useResourceText(workspaceId, path, kind === 'html' || kind === 'markdown' || showFile, attempt, preview === 'pdf');
   const bridged = !!notes && mode === 'full';
-  const srcdoc = useMemo(() => (text.kind === 'ready' && kind === 'html' ? artifactPreviewSrcdoc(text.text, bridged ? NOTE_BRIDGE_SCRIPT : '') : null), [text, kind, bridged]);
+  const draw = notes?.draw;
+  const drawn = useMemo(() => (text.kind !== 'ready' ? '' : draw ? draw(text.text) : text.text), [text, draw]);
+  const srcdoc = useMemo(() => (text.kind === 'ready' && kind === 'html' ? artifactPreviewSrcdoc(drawn, bridged ? NOTE_BRIDGE_SCRIPT : '') : null), [text.kind, drawn, kind, bridged]);
   const missing = text.kind === 'missing' || imageGone;
   useEffect(() => { onMissing?.(missing); }, [missing, onMissing]);
   const onText = notes?.onText;
@@ -146,12 +170,10 @@ export function ResourceBody({ workspaceId, source, mode, markdownSource = false
   }
   if (srcdoc) {
     if (mode === 'thumb') return <ScaledFrame srcdoc={srcdoc} title={name} />;
-    return (
-      <iframe ref={bridged ? notes.frameRef : undefined} className="pv-frame" data-mode={mode} title={name} sandbox="allow-scripts" referrerPolicy="no-referrer"
-        srcDoc={srcdoc} onLoad={bridged ? notes.onFrameLoad : undefined} />
-    );
+    if (bridged) return <SteadyFrame key={path} srcdoc={srcdoc} title={name} frameRef={notes.frameRef} onLoad={notes.onFrameLoad} />;
+    return <iframe className="pv-frame" data-mode={mode} title={name} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcdoc} />;
   }
-  const body = text.kind === 'ready' ? text.text : '';
+  const body = drawn;
   if (mode === 'thumb') {
     return <div className="pv-thumb-doc" aria-hidden="true"><FileMarkdownView text={body.slice(0, 900)} /></div>;
   }

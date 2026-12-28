@@ -59,6 +59,7 @@ import {
   type WorkspaceStructureChangedEvent,
 } from "michi-shared";
 import { chatTargetUnavailable, type ChatTargetUnavailable } from "../services/chatTarget";
+import { isBotNode } from "../services/bots/nodeRows";
 import { getNode } from "../services/dbRepository";
 import { log } from "../services/logger";
 import { authorizeCaller, type PaneInspectionCaller } from "../services/paneInspection";
@@ -241,6 +242,7 @@ export function renderThreadReply(record: ThreadWakeRecord): ThreadReplyTurn | s
     outcome,
     text: reply?.text ?? "",
     truncated: reply?.truncated,
+    bot: isBotNode(record.callerNodeId),
   });
   return {
     text,

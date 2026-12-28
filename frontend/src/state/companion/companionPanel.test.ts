@@ -14,6 +14,7 @@ import {
   takeCompanionFocusMessage,
   takeCompanionPanelFocus,
   takeCompanionRequests,
+  takeCompanionButtonFocus,
   takeCompanionReturnFocus,
   toggleCompanionPanel,
   closeCompanionPanel,
@@ -147,6 +148,37 @@ describe('⌘J and ⇧⌘J (DESIGN-v2 §1.2)', () => {
     composer.focus();
     closeCompanionPanel();
     expect(document.activeElement).toBe(button);
+  });
+
+  it('closing a docked panel leaves the focus for the Topbar button to take when it is back, once (owner 2026-12-23)', () => {
+    // Docked, the button is not in the top bar: the panel's × stands in its place, in the header's row there.
+    const { panel } = mountPanel();
+    const head = document.createElement('header');
+    head.setAttribute('data-companion-caption', '');
+    const close = document.createElement('button');
+    head.append(close);
+    document.body.append(head);
+    openCompanionPanel();
+    // The row in the top bar is the panel's: focus on its × counts as in the panel.
+    close.focus();
+    closeCompanionPanel();
+    expect(panel.isConnected).toBe(true);
+    expect(takeCompanionButtonFocus()).toBe(true);
+    expect(takeCompanionButtonFocus()).toBe(false);
+    // An open in between drops it: the next close decides again.
+    openCompanionPanel();
+    close.focus();
+    closeCompanionPanel();
+    openCompanionPanel();
+    expect(takeCompanionButtonFocus()).toBe(false);
+    // With the button there (a narrow window), it takes focus at once and nothing is left pending.
+    const button = document.createElement('button');
+    button.setAttribute('data-companion-button', '');
+    document.body.append(button);
+    close.focus();
+    closeCompanionPanel();
+    expect(document.activeElement).toBe(button);
+    expect(takeCompanionButtonFocus()).toBe(false);
   });
 
   it('closing keeps focus for a page made inert until the shell takes it, once', () => {

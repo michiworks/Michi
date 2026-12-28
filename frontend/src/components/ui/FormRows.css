@@ -1,0 +1,167 @@
+/* The form inside a titled dialog (New workspace, New page, a page's name and
+   place): label, field, label, field, then its buttons (owner 2026-12-23).
+   One field alone has no label column: the dialog's title names it.
+   The form has no ground of its own, and its fills are a little of the text
+   colour over nothing, so the dialog's glass shows through both (owner
+   2026-12-23). Words on a fill are --term-mid or stronger: --term-muted drops
+   under 4.5:1 there once dark text lies behind the glass (tokens.test.ts). */
+.ui-form {
+  --form-fill: color-mix(in srgb, var(--term-fg) 6%, transparent);
+  --form-fill-hover: color-mix(in srgb, var(--term-fg) 10%, transparent);
+  --form-fill-press: color-mix(in srgb, var(--term-fg) 14%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 20px 20px;
+  color: var(--term-fg);
+  font-family: var(--ui-font);
+}
+.ui-form-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: center;
+}
+/* A value taller than one field: the label keeps to its first line. */
+.ui-form-row[data-top] { align-items: start; }
+.ui-form-row[data-top] > .ui-form-label { line-height: 36px; }
+/* A value with no label of its own (a switch, a note) starts where the fields do. */
+.ui-form-row > :only-child { grid-column: 2; }
+.ui-form-label {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--term-muted);
+}
+
+/* The field: a text input, a menu's button, or a frame around an input and
+   what sits beside it. Filled, no border. */
+.ui-form input.ui-input,
+.ui-form .ui-form-field {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--form-fill);
+  color: var(--term-fg);
+  font-family: var(--ui-font);
+  font-size: var(--fs-xl);
+  text-align: left;
+}
+.ui-form textarea.ui-form-field {
+  height: auto;
+  padding: 8px 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.ui-form :is(input.ui-input, .ui-form-field)::placeholder { color: var(--term-mid); }
+.ui-form .ui-form-field[data-mono] { font-family: var(--font-mono); }
+.ui-form .ui-form-field:disabled { opacity: 0.5; cursor: not-allowed; }
+.ui-form input.ui-input:focus,
+.ui-form .ui-form-field:is(input, textarea):focus,
+.ui-form .ui-form-frame:has(> input:focus) {
+  box-shadow: inset 0 0 0 1px var(--term-faint);
+  /* Forced colours drop the box-shadow and draw this as a ring. */
+  outline: 2px solid transparent;
+}
+.ui-form input.ui-input[aria-invalid='true'],
+.ui-form .ui-form-field[aria-invalid='true'],
+.ui-form .ui-form-frame:has(> input[aria-invalid='true']) {
+  box-shadow: inset 0 0 0 1px var(--term-danger);
+}
+
+.ui-form .ui-form-frame {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ui-form-frame > input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  /* The frame draws the ring. */
+  outline: 2px solid transparent;
+}
+.ui-form-frame > input::placeholder { color: var(--term-mid); }
+
+/* A choice: the whole field opens its menu (MenuField). */
+.ui-form .ui-form-menu {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background var(--t-quick) var(--t-ease);
+}
+@media (hover: hover) {
+  .ui-form .ui-form-menu:hover:not(:disabled) { background: var(--form-fill-hover); }
+}
+.ui-form .ui-form-menu[aria-expanded='true'] { background: var(--form-fill-hover); }
+.ui-form .ui-form-menu:not(:disabled):active { background: var(--form-fill-press); }
+.ui-form-menu__value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-form-menu > svg { flex-shrink: 0; color: var(--term-muted); }
+/* The menu's leading slot: the current choice's check, or an entry's own icon. */
+.ui-form-menu-mark {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--term-mid);
+}
+
+/* A switch and its words, the row's whole width to press. */
+.ui-form-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  font-size: var(--fs-xl);
+  cursor: pointer;
+}
+.ui-form-switch:has(:disabled) { cursor: not-allowed; }
+
+.ui-form-message {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--term-mid);
+  overflow-wrap: anywhere;
+}
+.ui-form-message[role='alert'] { color: var(--term-danger-text); }
+
+/* A dialog's buttons: at its end, no line above them. */
+.ui-dialog-footer {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 20px;
+}
+.ui-form > .ui-dialog-footer { padding: 10px 0 0; }
+.ui-dialog-footer > .ui-btn {
+  min-height: 34px;
+  padding-inline: 14px;
+}
+
+/* A phone: finger-sized, and 16px text so iOS does not zoom the page. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .ui-form input.ui-input,
+  .ui-form .ui-form-field {
+    height: 44px;
+    font-size: var(--fs-2xl);
+  }
+  .ui-form textarea.ui-form-field { height: auto; }
+  .ui-form-row[data-top] > .ui-form-label { line-height: 44px; }
+  .ui-form-switch,
+  .ui-dialog-footer > .ui-btn { min-height: 44px; }
+}

@@ -69,11 +69,11 @@ Changes apply from the next turn. Saving Ask or Approve for me clears applicable
 
 ## Approval cards
 
-A tool approval reads the same on every runtime: the agent's stated purpose, or **Approve <tool>?** (for example **Approve bash?**), then the command and the folder it runs in. While it waits, the work line says **Waiting for you**. A call you declined ends quietly as **denied**, not as a failure. Above the buttons, **Always allow covers this tool in this chat only.** and **Trust covers all tools until this session is recreated or its permissions change.**
+A tool approval reads the same on every runtime: the agent's stated purpose, or **Approve <tool>?** (for example **Approve bash?**), then the command and the folder it runs in. While it waits, the work line says **Waiting for you**. A call you declined ends quietly as **denied**, not as a failure. The buttons come in one order on the desktop and the phone: **Allow once** first, **Deny** beside it, then the choices that last in smaller words (on a phone, on the line under them). When Trust is offered, **Trust covers all tools until this session is recreated or its permissions change.** shows above the buttons.
 
-- Deny rejects this request without saving a grant.
 - Allow once approves only this request.
-- Always allow this tool saves a grant for that tool in the current Michi chat and can survive resume. It is disabled when the runtime cannot identify the tool reliably.
+- Deny rejects this request without saving a grant.
+- Always allow this tool in this chat saves a grant for that tool in the current Michi chat and can survive resume. It is disabled when the runtime cannot identify the tool reliably.
 - Trust all tools for this session trusts tools in the current runtime session. This grant is temporary, is not saved to the database and expires when the session is recreated or permission settings are explicitly changed.
 
 Choose Ask or Approve for me to clear applicable chat grants. Treat session-wide trust as temporary; a resumed native session may be recreated. A visible button or a saved mode does not prove that an upstream runtime produced a pending request.

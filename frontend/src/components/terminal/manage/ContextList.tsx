@@ -6,12 +6,17 @@ import { manageFileType, MANAGE_LINK_TYPE } from './tokens';
 import { Button } from '../../ui/controls';
 import { HoverTip } from '../../ui/Popover';
 import { formatBytes } from '../../../lib/formatBytes';
-import { FolderOpenIcon, StarIcon, TrashIcon } from '../icons';
+import { MenuPresence } from '../../ContextMenu';
+import { ActionMenu } from '../../ui/ActionMenu';
+import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
+import { FolderOpenIcon, MoreIcon, StarIcon, TrashIcon } from '../icons';
 import ManageListEmpty from './ManageListEmpty';
 import './manage.css';
 
 interface Props {
   artifacts: ArtifactEntry[];
+  /** What an empty list says: it is Pages where the backend keeps them so. */
+  empty?: string;
   filter: string;
   onClearFilter?: () => void;
   selectedContextId: string | null;
@@ -32,6 +37,7 @@ const TYPE_GROUPS: Array<{ key: 'doc' | 'file' | 'image' | 'link'; title: string
 
 export default function ContextList({
   artifacts,
+  empty = 'No artifacts yet',
   filter,
   onClearFilter,
   selectedContextId,
@@ -70,16 +76,20 @@ export default function ContextList({
   }
 
   return (
-    <div>
-      <Strip filter={norm} totalBytes={totalBytes} favoriteCount={favoriteCount} onAdd={onAdd} />
-      {filtered.length === 0 && <ManageListEmpty query={filter.trim()} empty="no artifacts yet — add one above" onClearFilter={onClearFilter} />}
-      {TYPE_GROUPS.map((g) => (
+    <>
+      <div className="wm-strip">
+        <span className="wm-strip__meta">
+          <RollingCount key={norm} value={favoriteCount} /> {favoriteCount === 1 ? 'favorite' : 'favorites'} · {formatBytes(totalBytes, { empty: '—' })}
+        </span>
+        <Button className="ws-fill-btn" onClick={onAdd}>Add source</Button>
+      </div>
+      {filtered.length === 0 && <ManageListEmpty query={filter.trim()} empty={empty} onClearFilter={onClearFilter} />}
+      {TYPE_GROUPS.map((group) => (
         <Section
-          key={g.key}
+          key={group.key}
           filter={norm}
-          title={g.title}
-          count={(byType.get(g.key) ?? []).length}
-          rows={byType.get(g.key) ?? []}
+          title={group.title}
+          rows={byType.get(group.key) ?? []}
           selectedId={selectedContextId}
           onSelect={onSelect}
           onPin={onPin}
@@ -87,281 +97,97 @@ export default function ContextList({
           onOpen={onOpen}
         />
       ))}
-    </div>
+    </>
   );
 }
 
-function Strip({
-  filter,
-  totalBytes,
-  favoriteCount,
-  onAdd,
-}: {
-  filter: string;
-  totalBytes: number;
-  favoriteCount: number;
-  onAdd: () => void;
-}) {
-  return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        marginBottom: 14,
-        padding: '0 14px',
-        color: 'var(--term-muted)',
-        fontFamily: 'var(--ui-font)',
-        fontSize: 'var(--fs-lg)',
-      }}
-    >
-      <span>Drag &amp; drop files anywhere, or</span>
-      <Button variant="primary" onClick={onAdd}>
-        + Add source
-      </Button>
-      <span style={{ flex: 1 }} />
-      <span style={{ color: 'var(--term-muted)', fontSize: 'var(--fs-md)' }}>
-        <RollingCount key={filter} value={favoriteCount} /> favorite{favoriteCount === 1 ? '' : 's'} · {formatBytes(totalBytes, { empty: '—' })} total
-      </span>
-    </div>
-  );
-}
-
-function Section({
-  filter,
-  title,
-  count,
-  rows,
-  selectedId,
-  onSelect,
-  onPin,
-  onDelete,
-  onOpen,
-}: {
-  filter: string;
-  title: string;
-  count: number;
-  rows: ArtifactEntry[];
-  selectedId: string | null;
+interface RowActions {
   onSelect: (id: string) => void;
   onPin: (id: string) => void;
   onDelete: (id: string) => void;
   onOpen: (artifact: ArtifactEntry) => void;
-}) {
+}
+
+function Section({ filter, title, rows, selectedId, ...actions }: {
+  filter: string;
+  title: string;
+  rows: ArtifactEntry[];
+  selectedId: string | null;
+} & RowActions) {
   if (rows.length === 0) return null;
   return (
-    <section style={{ marginBottom: 28 }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'baseline',
-          gap: 10,
-          padding: '0 14px 8px 14px',
-          borderBottom: '1px solid var(--term-line)',
-          marginBottom: 4,
-        }}
-      >
-        <span
-          style={{
-            fontFamily: 'var(--ui-font)',
-            fontSize: 'var(--fs-lg)',
-            lineHeight: 1.3,
-            fontWeight: 500,
-            color: 'var(--term-fg)',
-          }}
-        >
-          {title}
-        </span>
-        <span
-          style={{
-            fontSize: 'var(--fs-md)',
-            color: 'var(--term-muted)',
-            fontFamily: 'var(--ui-font)',
-          }}
-        >
-          · <RollingCount key={filter} value={count} />
-        </span>
-        <span style={{ flex: 1 }} />
-      </div>
-      {rows.map((c) => {
-        const isLink = artifactType(c) === 'link';
-        const ft = isLink ? MANAGE_LINK_TYPE : manageFileType(c.filePath || c.name);
-        const metaLine = isLink ? c.url ?? '' : `${c.kind === 'reference' ? '↗ ' : c.kind === 'symlink' ? '⇄ ' : ''}${c.filePath}`;
-        const selected = selectedId === c.id;
-        return (
-          <div
-            key={c.id}
-            className="manage-row"
-            data-selected={selected}
-            style={{
-              display: 'flex',
-              gap: 14,
-              alignItems: 'center',
-              padding: '12px 14px',
-            }}
-          >
-            {selected && (
-              <span
-                aria-hidden
-                style={{
-                  position: 'absolute',
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 2,
-                  background: 'var(--term-accent)',
-                }}
-              />
-            )}
-            <div
-              style={{
-                width: 30,
-                height: 36,
-                background: ft.fill,
-                color: ft.text,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 'var(--fs-xs)',
-                fontWeight: 700,
-                letterSpacing: 'var(--ls-wide)',
-                flexShrink: 0,
-                fontFamily: 'var(--ui-font)',
-                textTransform: 'uppercase',
-              }}
-            >
-              {ft.label}
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <button
-                type="button"
-                className="manage-row__open"
-                aria-current={selected || undefined}
-                onClick={() => onSelect(c.id)}
-                style={{
-                  display: 'block',
-                  width: '100%',
-                  fontFamily: 'var(--ui-font)',
-                  fontSize: 'var(--fs-xl)',
-                  lineHeight: 1.3,
-                  fontWeight: 500,
-                  color: 'var(--term-fg)',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {c.name}
-              </button>
-              <div
-                style={{
-                  fontSize: 'var(--fs-md)',
-                  color: 'var(--term-muted)',
-                  marginTop: 2,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  fontFamily: 'var(--ui-font)',
-                }}
-              >
-                {metaLine}
-              </div>
-            </div>
-            <div className="manage-row__above manage-artifact__end">
-              <RowMeta size={c.size} />
-              <RowActions
-                favorite={!!c.pinnedAt}
-                onPreview={() => onOpen(c)}
-                onPin={() => onPin(c.id)}
-                onDelete={() => onDelete(c.id)}
-                contextName={c.name}
-              />
-            </div>
-          </div>
-        );
-      })}
+    <section aria-label={title}>
+      <h2 className="t-small-heading wm-heading">
+        <span>{title}</span> <span className="wm-heading__count"><RollingCount key={filter} value={rows.length} /></span>
+      </h2>
+      <ul className="wm-rows">
+        {rows.map((artifact) => <ArtifactRow key={artifact.id} artifact={artifact} selected={selectedId === artifact.id} {...actions} />)}
+      </ul>
     </section>
   );
 }
 
-function RowMeta({ size }: { size: number | undefined }) {
+function ArtifactRow({ artifact, selected, onSelect, onPin, onDelete, onOpen }: { artifact: ArtifactEntry; selected: boolean } & RowActions) {
+  // A phone's row has no room for three finger-sized buttons: they are its ⋯ menu.
+  const phone = usePhoneLayout();
+  const [menu, setMenu] = React.useState<HTMLButtonElement | null>(null);
+  const isLink = artifactType(artifact) === 'link';
+  const type = isLink ? MANAGE_LINK_TYPE : manageFileType(artifact.filePath || artifact.name);
+  const mark = artifact.kind === 'reference' ? '↗ ' : artifact.kind === 'symlink' ? '⇄ ' : '';
+  const place = isLink ? artifact.url ?? '' : `${mark}${artifact.filePath}`;
+  const favorite = !!artifact.pinnedAt;
+  const favoriteLabel = favorite ? 'Remove from favorites' : 'Add to favorites';
   return (
-    <span
-      className="manage-artifact__size"
-      style={{
-        display: 'inline-flex',
-        gap: 12,
-        color: 'var(--term-muted)',
-        whiteSpace: 'nowrap',
-        fontFamily: 'var(--ui-font)',
-        fontSize: 'var(--fs-md)',
-        fontVariantNumeric: 'tabular-nums',
-      }}
-    >
-      <span style={{ width: 60, textAlign: 'right' }}>{formatBytes(size, { empty: '—' })}</span>
-    </span>
+    <li className="wm-row wm-row--file" data-selected={selected || undefined} data-one-line={!place || undefined}>
+      <span className="wm-row__type" aria-hidden="true" style={{ background: type.fill, color: type.text }}>{type.label}</span>
+      <button
+        type="button"
+        className="wm-row__open wm-row__title"
+        title={artifact.name}
+        aria-current={selected || undefined}
+        onClick={() => onSelect(artifact.id)}
+      >
+        {artifact.name}
+      </button>
+      <span className="wm-row__line" title={place}>{place}</span>
+      <span className="wm-row__end wm-artifact__end">
+        <span className="wm-artifact__size">{formatBytes(artifact.size, { empty: '—' })}</span>
+        {phone ? (
+          <button type="button" className="t-icon-btn wm-row__more" aria-label={`Actions for ${artifact.name}`} aria-haspopup="menu" aria-expanded={!!menu}
+            onClick={(event) => { const button = event.currentTarget; setMenu((open) => (open ? null : button)); }}>
+            <MoreIcon aria-hidden="true" />
+          </button>
+        ) : (
+          <span className="wm-artifact__actions">
+            <IconBtn ariaLabel={`Preview ${artifact.name}`} title="Open or download file" onClick={() => onOpen(artifact)}><FolderOpenIcon /></IconBtn>
+            <IconBtn ariaLabel={favorite ? `Remove ${artifact.name} from favorites` : `Add ${artifact.name} to favorites`}
+              title={favoriteLabel} pressed={favorite} onClick={() => onPin(artifact.id)}>
+              <StarIcon fill={favorite ? 'currentColor' : 'none'} />
+            </IconBtn>
+            <IconBtn ariaLabel={`Delete ${artifact.name}`} title="Delete" danger onClick={() => onDelete(artifact.id)}><TrashIcon /></IconBtn>
+          </span>
+        )}
+      </span>
+      <MenuPresence>
+        {menu && (
+          <ActionMenu
+            anchor={menu}
+            liftTarget={menu.closest('li')}
+            label={`Actions for ${artifact.name}`}
+            onClose={() => setMenu(null)}
+            items={[
+              { id: 'open', label: 'Open', onSelect: () => onOpen(artifact) },
+              { id: 'favorite', label: favoriteLabel, onSelect: () => onPin(artifact.id) },
+              { id: 'delete', label: 'Delete', danger: true, dividerBefore: true, onSelect: () => onDelete(artifact.id) },
+            ]}
+          />
+        )}
+      </MenuPresence>
+    </li>
   );
 }
 
-function RowActions({
-  favorite,
-  onPreview,
-  onPin,
-  onDelete,
-  contextName,
-}: {
-  favorite: boolean;
-  onPreview: () => void;
-  onPin: () => void;
-  onDelete: () => void;
-  contextName: string;
-}) {
-  return (
-    <span
-      className="manage-artifact__actions"
-      style={{
-        display: 'inline-flex',
-        gap: 4,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      <IconBtn
-        ariaLabel={`Preview ${contextName}`}
-        title="Open or download file"
-        onClick={onPreview}
-      >
-        <FolderOpenIcon />
-      </IconBtn>
-      <IconBtn
-        ariaLabel={favorite
-          ? `Remove ${contextName} from favorites`
-          : `Add ${contextName} to favorites`}
-        title={favorite ? 'Remove from favorites' : 'Add to favorites'}
-        pressed={favorite}
-        onClick={onPin}
-      >
-        <StarIcon fill={favorite ? 'currentColor' : 'none'} />
-      </IconBtn>
-      <IconBtn
-        ariaLabel={`Delete ${contextName}`}
-        title="Delete"
-        danger
-        onClick={onDelete}
-      >
-        <TrashIcon />
-      </IconBtn>
-    </span>
-  );
-}
-
-function IconBtn({
-  children,
-  onClick,
-  ariaLabel,
-  title,
-  pressed,
-  danger,
-}: {
+function IconBtn({ children, onClick, ariaLabel, title, pressed, danger }: {
   children: React.ReactNode;
   onClick: () => void;
   ariaLabel: string;
@@ -371,14 +197,7 @@ function IconBtn({
 }) {
   return (
     <HoverTip label={title}>
-      <button
-        type="button"
-        className="t-icon-btn manage-icon-btn"
-        aria-label={ariaLabel}
-        aria-pressed={pressed}
-        data-danger={danger || undefined}
-        onClick={onClick}
-      >
+      <button type="button" className="t-icon-btn wm-icon-btn" aria-label={ariaLabel} aria-pressed={pressed} data-danger={danger || undefined} onClick={onClick}>
         {children}
       </button>
     </HoverTip>

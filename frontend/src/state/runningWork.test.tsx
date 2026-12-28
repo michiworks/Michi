@@ -191,6 +191,30 @@ describe('useRunningWorkNodeIds', () => {
     expect(waiting.size).toBe(0);
   });
 
+  it('marks the chat whose workflow waits on an approval, until it is answered', () => {
+    const { api, handlers } = feedApi();
+    let waiting: ReadonlySet<string> = new Set();
+    let domain: ReturnType<typeof useOptionalWorkflowDomain> = null;
+    function Probe() {
+      domain = useOptionalWorkflowDomain();
+      waiting = useWaitingOnYouNodeIds();
+      return null;
+    }
+    render(
+      <ChatNodeStoreContext.Provider value={nodeStore({}).value}>
+        <WorkflowDomainProvider api={api}><Probe /></WorkflowDomainProvider>
+      </ChatNodeStoreContext.Provider>,
+    );
+    act(() => { domain!.subscribeWorkspace('ws'); });
+    act(() => handlers.get('ws')!.onRun(run()));
+    expect(waiting.size).toBe(0);
+    const approval = { id: 'ap', title: 'Run npm test', requestedAt: 1, options: [] };
+    act(() => handlers.get('ws')!.onRun(run({ revision: 2, approvals: [approval] })));
+    expect([...waiting]).toEqual([run().nodeId]);
+    act(() => handlers.get('ws')!.onRun(run({ revision: 3, approvals: [] })));
+    expect(waiting.size).toBe(0);
+  });
+
   it('leaves out deleted conversations', () => {
     const store = nodeStore({ n1: { ...chat('n1', [inBackground('bg1')]), deletedAt: 5 } as ChatNodeState });
     const { api } = feedApi();

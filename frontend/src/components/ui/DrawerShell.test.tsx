@@ -16,6 +16,21 @@ function finishTransform(target: HTMLElement) {
   fireEvent(target, event);
 }
 
+describe('DrawerShell levels', () => {
+  it('names where Back leads in place of the title, and still closes from the ×', () => {
+    const back = vi.fn();
+    const close = vi.fn();
+    render(<DrawerShell open onClose={close} onBack={back} backLabel="All" title="Background work">Content</DrawerShell>);
+    expect(screen.getByRole('dialog', { name: 'Background work' })).toBeTruthy();
+    expect(screen.queryByText('Background work')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to All' }));
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('DrawerShell presence', () => {
   it('retains a closed panel until its own transform finishes, then releases native surfaces', () => {
     const presence = vi.fn();
@@ -287,6 +302,12 @@ describe('DrawerShell on a phone', () => {
     render(<DrawerShell open onClose={vi.fn()} title="Background work">Content</DrawerShell>);
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+  });
+
+  it('keeps a × at the top level when asked to', () => {
+    render(<DrawerShell open onClose={vi.fn()} phoneClose title="Background work">Content</DrawerShell>);
+    expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
   });
 
   it('follows a back swipe from the left edge, then closes, or settles back when released short', () => {

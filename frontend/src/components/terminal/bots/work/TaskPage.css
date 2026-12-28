@@ -1,0 +1,93 @@
+/* A task's page (TaskPage.tsx): 560px beside the conversation, the whole
+   window on a phone. Its parts lay themselves out by this container's width. */
+.task-page { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; container: task-page / inline-size; background: var(--term-surface); color: var(--term-fg); font-family: var(--ui-font); }
+.task-page__head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px 0 16px; font-size: var(--fs-md); color: var(--term-muted); }
+.task-page__bot,
+.task-page__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-page__name { margin: 0; font-size: var(--fs-xl); font-weight: 600; color: var(--term-fg); }
+.task-page__actions { display: flex; flex: none; gap: 6px; margin-left: auto; }
+.task-page__action { min-width: 30px; min-height: 30px; }
+
+.task-page__scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.task-page__body { display: grid; gap: 18px; max-width: 676px; margin: 0 auto; padding: 20px 24px 28px; }
+.task-page__title { margin: 0 0 -12px; font-size: var(--fs-4xl); font-weight: 600; line-height: 1.3; text-wrap: balance; overflow-wrap: anywhere; }
+.task-page__standing { display: flex; gap: 10px; margin: 0 0 -12px; font-size: var(--fs-md); line-height: 20px; color: var(--term-mid); }
+.task-page__result { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; font-size: var(--fs-xl); font-weight: 500; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The conversation's text, a step smaller for the narrower column. */
+.task-page__answer { padding-top: 12px; }
+.task-page__answer > .prose { color: var(--term-fg); font-family: var(--message-latin-font), var(--message-cjk-font); font-size: max(14px, calc(var(--message-body-size-base) * 0.9375)); line-height: 1.65; }
+/* Its headings stay under the task's name, whatever level they are written at. */
+.task-page__answer .prose :is(h1, h2, h3, h4) { margin: 1.3em 0 0.5em; font-size: max(14px, 1.0667em); font-weight: 600; line-height: 1.4; }
+.task-page__answer .prose > :first-child { margin-top: 0; }
+.task-page__answer .prose table { width: 100%; font-size: max(13px, 0.9333em); line-height: 1.45; }
+.task-page__made { display: grid; gap: 6px; }
+.task-page__course { margin: 0 -10px; }
+.task-page__count { color: var(--term-muted); }
+.task-page__course-body { display: grid; gap: 14px; padding: 6px 10px 0; }
+.task-goal[data-quiet] { display: contents; }
+.task-page__own { display: grid; gap: 14px; scroll-margin-block: 12px; }
+.task-page__own > :not(.task-page__result) { margin-left: 26px; }
+.task-page__composer { flex: none; width: 100%; max-width: 676px; margin: 0 auto; padding: 0 20px 12px; }
+.task-page__composer:empty { display: none; }
+.task-page__problem { margin: 0 0 8px; font-size: var(--fs-md); color: var(--term-danger-text); }
+.task-page__state { display: grid; justify-items: start; gap: 12px; padding: 20px 24px; font-size: var(--fs-xl); color: var(--term-mid); }
+.task-page__state > p { margin: 0; }
+.task-page__state > .ui-skeleton { width: 100%; }
+
+.task-goal__text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  gap: 12px;
+  align-items: start;
+  width: calc(100% + 20px);
+  margin: 0 -10px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-mid);
+  font: inherit;
+  font-size: var(--fs-xl);
+  line-height: 1.6;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+p.task-goal__text { display: block; }
+button.task-goal__text { cursor: pointer; transition: background var(--t-quick) var(--t-ease); }
+@media (hover: hover) {
+  button.task-goal__text:hover { background: var(--term-hover-bg, var(--term-alt)); }
+}
+button.task-goal__text:active { background: var(--term-hover-bg, var(--term-alt)); }
+.task-goal__text:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.task-goal__text mark { --task-flash: color-mix(in srgb, var(--term-run) 30%, transparent); margin: 0 -2px; padding: 1px 2px; border-radius: var(--ui-radius-sm); background: none; color: inherit; animation: task-flash calc(2 * var(--t-slow) + var(--t-enter)) var(--t-ease); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* What was just asked for on this page, held and then gone (TaskPage.tsx FLASH_MS). */
+@keyframes task-flash {
+  from, 60% { background-color: var(--task-flash); }
+}
+.task-goal__chev { margin-top: 3px; color: var(--term-faint); }
+.task-goal__chev-g { transform-box: fill-box; transform-origin: center; transition: transform var(--t-soft) var(--t-ease); }
+.task-goal__text[aria-expanded='true'] .task-goal__chev-g { transform: rotate(90deg); }
+
+.task-goal__words { display: grid; gap: 10px; margin: 8px 0 0; padding: 10px 14px; border-radius: var(--ui-radius); background: var(--term-alt); list-style: none; font-size: var(--fs-xl); line-height: 20px; }
+.task-goal__words > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; }
+.task-goal__you { font-weight: 500; }
+.task-goal__said { color: var(--term-mid); white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-goal__when,
+.task-goal__reads { font-size: var(--fs-md); color: var(--term-muted); }
+.task-goal__reads,
+.task-goal__reply { grid-column: 2 / -1; }
+.task-goal__reply { white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-goal__on { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: var(--term-muted); font: inherit; font-size: var(--fs-md); line-height: 20px; text-align: start; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; cursor: pointer; }
+@media (hover: hover) { .task-goal__on:hover { color: var(--term-fg); } }
+.task-goal__on:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.task-goal__said > .t-att-chips { margin: 6px 0 0 !important; }
+
+@container task-page (max-width: 480px) {
+  .task-page__body { padding: 14px 14px 22px; }
+  .task-page__composer { padding-inline: 12px; }
+}
+@media (hover: none) and (pointer: coarse) {
+  .task-page__action { min-width: 44px; min-height: 44px; }
+  .task-page__actions { gap: 0; }
+  button.task-goal__text, .task-goal__on { min-height: 44px; }
+}

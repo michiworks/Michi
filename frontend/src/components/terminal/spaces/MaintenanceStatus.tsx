@@ -10,15 +10,16 @@ import { MaintenanceWatches } from './MaintenanceWatches';
 import { useCompanionName } from '../../../state/companion/companionName';
 import { BusyLabel, Switch } from '../../ui/controls';
 
-export function MaintenanceEnrollmentCheckbox({ checked, onChange, disabled = false }: {
+/** New page's choice, saved with the page; Page settings changes it later. */
+export function MaintenanceEnrollmentSwitch({ checked, onChange, disabled = false }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
 }) {
   return (
-    <label className="spaces-maintenance-enrollment" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, color: 'var(--term-fg)', fontSize: 'var(--fs-sm)' }}>
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
-      <span><strong>Keep up to date from this workspace’s threads</strong><br /><span style={{ color: 'var(--term-muted)' }}>You can change this later.</span></span>
+    <label className="ui-form-switch">
+      <Switch on={checked} disabled={disabled} onChange={onChange} />
+      <span>Keep up to date from threads</span>
     </label>
   );
 }

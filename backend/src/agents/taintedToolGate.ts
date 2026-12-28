@@ -28,7 +28,7 @@
  * (readOnlyRunRefusal).
  */
 
-import type { FormFieldValue, UserInputApproval } from 'michi-shared';
+import { WORK_TOOL, type FormFieldValue, type UserInputApproval } from 'michi-shared';
 import { isRunExternalTool } from 'michi-runtime/internal/contract/tools';
 import type { RuntimeSessionOwner } from './types';
 import { readOnlyRunOwner } from './ownerMapping';
@@ -40,6 +40,7 @@ import { log } from '../services/logger';
 import { approvalMark } from './singleUseApproval';
 import { runningTurnAgentRuns, SCHEDULED_SUBAGENT_ASK_REASON } from '../services/scheduledJobs/agentRuns';
 import { callConsequence } from './callConsequence';
+import { getNode } from '../services/dbRepository';
 import { isBotNode } from '../services/bots/nodeRows';
 
 /**
@@ -80,7 +81,7 @@ function gatedName(toolName: string): string | null {
   const bare = typeof toolName === 'string' ? michiBareToolName(toolName) : null;
   if (!bare || SELF_ASKING.has(bare)) return null;
   const effect = michiToolEffect(bare);
-  return effect === 'egress' || (effect === 'indirect' && !MARK_CARRYING.has(bare)) ? bare : null;
+  return bare === WORK_TOOL.edit || effect === 'egress' || (effect === 'indirect' && !MARK_CARRYING.has(bare)) ? bare : null;
 }
 
 /**
@@ -232,6 +233,12 @@ const RUN: TaintedToolGate = Object.freeze({ kind: 'run' });
  */
 export function taintedMichiToolGate(nodeId: string | null | undefined, toolName: string, input?: unknown, botNode?: boolean): TaintedToolGate {
   const bot = botNode ?? !!(nodeId && isBotNode(nodeId));
+  if (bot && nodeId && michiBareToolName(toolName) === WORK_TOOL.edit) {
+    const mode = getNode(nodeId)?.permission_mode;
+    if (mode === 'trust' || mode === 'yolo' || takeRuntimeToolApproval(nodeId, WORK_TOOL.edit)) return RUN;
+    // Codex MCP calls and pre-approved Kiro tools otherwise never reach a file-write prompt.
+    return { kind: 'ask', reason: 'This changes the file of a page comment.' };
+  }
   if (bot && callConsequence({ toolName, input, hostTool: true }).consequence === 'egress') {
     // This must precede mode, session grants, and the ordinary guarded-turn
     // exception for egress. The host dispatch also runs on Codex.

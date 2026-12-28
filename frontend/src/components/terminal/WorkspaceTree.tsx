@@ -19,7 +19,7 @@ import { rowKeyDown } from './sidebar/rowKeyboard';
 import { isRowBodyDoubleClick } from './sidebar/rowDoubleClick';
 import { Row } from './primitives';
 import { Chevron } from './ThreadRow';
-import { sidebarRowGeom, rowPadding, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
+import { sidebarRowGeom, rowPadding, WORKSPACE_ICON_GAP, type RowGeom } from './sidebarRowStyle';
 import type { Project, ChatNodeState, Tree } from '../../state/chatTypes';
 import { SidebarScroller } from './SidebarScroller';
 import { CheckCheckIcon } from './icons';
@@ -71,7 +71,7 @@ export default function WorkspaceTree({
   onOpenWorkspaces?: () => void;
   /** The Workspaces page is on screen: the phone drawer's "All N ›" reads as current. */
   workspacesPageOpen?: boolean;
-  /** The tree is the phone drawer's: its folder rows follow ST-36 (useSidebarTreeController). */
+  /** The tree is the phone drawer's, which lists no branches (ST-36). */
   phoneDrawer?: boolean;
 }) {
   const {
@@ -107,7 +107,7 @@ export default function WorkspaceTree({
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
   const questions = useWaitingOnYouNodeIds();
-  const geom = sidebarRowGeom(phoneDrawer);
+  const geom = sidebarRowGeom();
   const earlierGroupId = `sidebar-earlier-${useId().replace(/[^\w-]/g, '')}`;
 
   const liveProjects = useMemo(
@@ -241,12 +241,12 @@ export default function WorkspaceTree({
   );
 
   const branchIdsForProject = useCallback(
-    (project: Project) => flattenBranchIds(project.trees, project.edges, isAlive, nodePinnedAt, phoneDrawer ? undefined : {
+    (project: Project) => flattenBranchIds(project.trees, project.edges, isAlive, nodePinnedAt, {
       nodes: structuralNodesRef.current, focusedNodeId, questions,
       getOpenState: (id) => structuralNodesRef.current[id]?.status === 'streaming' || workRunning.has(id) ? 'streaming' : 'none',
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isAlive, nodePinnedAt, phoneDrawer, structuralNodes, focusedNodeId, questions, workRunning],
+    [isAlive, nodePinnedAt, structuralNodes, focusedNodeId, questions, workRunning],
   );
   const {
     isThreadOpen,
@@ -569,7 +569,7 @@ export default function WorkspaceTree({
 
 /** Section header for the Structure sidebar (Pinned / Projects / Chats).
  *  Style matches ActivityView's time-label: sentence case, small, muted,
- *  aligned to WorkspaceRow folder-icon left edge (6 + inset from sidebar).
+ *  on the spine the rows' labels share.
  *  `action` sits at the header's right end. */
 function SectionLabel({ label, action }: { label: string; action?: React.ReactNode }) {
   return (
@@ -601,9 +601,8 @@ function AllWorkspacesLink({ count, current, onOpen }: { count: number; current:
 /**
  * Earlier · N: workspaces nobody touched for a month, folded at the end of
  * Projects. Closed by default; its open state is remembered with the rest of
- * the sidebar's (`sidebarExpanded.groups`). Shaped like a workspace header,
- * but quieter: in the phone drawer with a chevron where a workspace has its
- * folder, on the desktop with the word on the spine and the chevron after it.
+ * the sidebar's (`sidebarExpanded.groups`). Shaped like a workspace header:
+ * the word on the spine and the chevron after it.
  */
 function EarlierGroup({ id, count, open, geom, onToggle, children }: {
   id: string;
@@ -643,10 +642,9 @@ function EarlierGroup({ id, count, open, geom, onToggle, children }: {
           color: 'var(--term-muted)',
         }}
       >
-        {!geom.flush && <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined} style={{ width: WORKSPACE_ICON_SIZE }}>›</span>}
         <span>Earlier</span>
         <span className="sidebar-earlier__count">· {count}</span>
-        {geom.flush && <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined}>›</span>}
+        <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined}>›</span>
       </Row>
       {open && (
         <div id={id} role="group" aria-label="Earlier workspaces">

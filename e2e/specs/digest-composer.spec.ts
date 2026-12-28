@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pickEffort } from '../fixtures/composerModels';
 import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
 import { COMPOSER_EDITOR, CONVERSATION_COMPOSER, openThreadView } from '../fixtures/shell';
 
@@ -98,7 +99,7 @@ test('Digest uses the Home editor, uploads files, selects an Agent/model and sen
   await modelSettings.click();
   await page.getByRole('menuitemradio', { name: 'Deep', exact: true }).click();
   await expect(modelSettings).toContainText('Deep');
-  await page.getByRole('menuitemradio', { name: 'High', exact: true }).click();
+  await pickEffort(page.getByRole('dialog', { name: 'Model settings' }), 'High');
   await expect(modelSettings).toHaveAttribute('aria-label', /High effort/);
   await page.keyboard.press('Escape');
 

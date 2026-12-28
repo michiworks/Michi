@@ -19,7 +19,7 @@ import { NoticeHeader, NoticeMotion, NoticeTab, shrinkOnEscape, useAnnounceNew, 
 import { useStillLayer } from '../../motion/reducedMotion';
 import { DUR, TRANSITION } from '../../motion/tokens';
 import { useHeightSettle } from '../../motion/useHeightSettle';
-import { approvalDesktopChoices, permissionChoices, permissionCopy, permissionDecisionLook, permissionDesktopChoices, permissionOptionLabel, permissionTool, permissionWeightLook, type PermissionCopy } from './permissionCopy';
+import { approvalChoices, permissionChoices, permissionCopy, permissionDecisionLook, permissionOptionLabel, permissionTool, permissionWeightLook, type PermissionCopy } from './permissionCopy';
 import { useAgentRunPermissionWaits, useAnswerAgentRunPermission, RUN_PERMISSION_OPTIONS, type AgentRunPermissionWait } from './agentRuns/agentRunPermissionWaits';
 import { HelpIcon, LaptopIcon, ShieldIcon } from './icons';
 import { ApprovalFact } from './chatBlocks/ApprovalBody';
@@ -385,7 +385,6 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
   // A phone shows the head alone, so the page under the card keeps its room; +N more lists the rest.
   const phoneCard = usePhoneLayout();
   const shown = phoneCard ? 0 : REST_ROWS;
-  const deskChoices = !phoneCard;
   const rows = showAll ? rest : rest.slice(0, shown);
   const label = labelFor(head);
 
@@ -421,19 +420,14 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
   }, [shownKeys, cardRef]);
   const outside = (node: EventTarget | null): node is HTMLElement => node instanceof HTMLElement && !cardRef.current?.contains(node);
 
-  // Deny and Allow once, in the slot's order whatever order the runtime sent them in: Allow once first on the desktop
-  // (owner 2026-12-23), the declines first on the phone.
-  const { reject, allow } = permissionChoices(head.options ?? []);
+  // Allow once and Deny, in the slot's order whatever order the runtime sent them in: Allow once first, on the
+  // desktop and the phone (owner 2026-12-23, permissionChoices).
   const once = (option: PermissionOption) => option.kind === 'reject_once' || option.kind === 'allow_once';
-  const choices = head.kind === 'approval'
-    ? (deskChoices ? permissionDesktopChoices(head.options ?? []) : [...reject, ...allow]).filter(once)
-    : [];
-  // Michi's own approval: its approving choice and its decline, in the slot's order and weights (the desktop:
-  // approve first and primary, approvalDesktopChoices; the phone: decline first, alike). What it risks shows as chips.
+  const choices = head.kind === 'approval' ? permissionChoices(head.options ?? []).filter(once) : [];
+  // Michi's own approval: its approving choice and its decline, in the slot's order and weights (approve first
+  // and primary, approvalChoices). What it risks shows as chips.
   const asked = head.approval?.approval;
-  const askedChoices = !asked ? []
-    : deskChoices ? approvalDesktopChoices(asked).map(({ label, weight }) => ({ label, look: permissionWeightLook(weight) }))
-    : [asked.decline, asked.approve].map((label) => ({ label, look: null }));
+  const askedChoices = asked ? approvalChoices(asked).map(({ label, weight }) => ({ label, look: permissionWeightLook(weight) })) : [];
   const askedRisks = asked?.facts?.filter((fact) => fact.tone) ?? [];
   // A long question leads with what it asks, as its card in the conversation does; its context follows.
   // An approval's line is an action, never split.
@@ -503,9 +497,9 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
           {asked ? askedChoices.map(({ label: choice, look }) => (
             <Button
               key={choice}
-              variant={look?.variant ?? 'secondary'}
+              variant={look.variant}
               size="decision"
-              className={look ? `ask-notice-cta ${look.className}` : 'ask-notice-cta'}
+              className={`ask-notice-cta ${look.className}`}
               danger={choice === asked.approve && asked.danger}
               busy={sending === choice}
               busyLabel={`${choice}…`}
@@ -533,9 +527,9 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
           ) : choices.map((option) => (
             <Button
               key={option.optionId}
-              variant={deskChoices ? permissionDecisionLook(option.kind).variant : head.peer && option.kind === 'allow_once' ? 'primary' : 'secondary'}
+              variant={permissionDecisionLook(option.kind).variant}
               size="decision"
-              className={deskChoices ? `ask-notice-cta ${permissionDecisionLook(option.kind).className}` : 'ask-notice-cta'}
+              className={`ask-notice-cta ${permissionDecisionLook(option.kind).className}`}
               disabled={option.disabled}
               busy={sending === option.optionId}
               busyLabel={`${permissionOptionLabel(head, option)}…`}

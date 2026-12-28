@@ -1,0 +1,37 @@
+/* Several Bots on one task (TaskRoom.tsx). A row's mark sits NODE_Y (20px,
+   taskRoomGraph.ts) under its top edge, on the middle of its first line; each
+   row draws its own piece of every line, so an open row only stretches it. */
+.task-room { font-family: var(--ui-font); }
+.task-room .task-steps { margin: 0; }
+.task-room .task-step,
+.task-room__bots { display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr); gap: 2px; }
+.task-room__bots { height: 40px; }
+.task-room__gutter { position: relative; min-width: 0; }
+.task-room__names { display: flex; align-items: center; gap: 14px; min-width: 0; padding-left: 10px; overflow: hidden; white-space: nowrap; font-size: var(--fs-md); color: var(--term-muted); }
+
+.task-room__lines { position: absolute; inset: 0; overflow: visible; fill: none; stroke: var(--term-line-s); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.task-room__lines > [data-passed] { stroke: var(--term-faint); stroke-dasharray: none; }
+.task-room__node { position: absolute; top: 20px; display: grid; padding: 3px; background: var(--term-surface); transform: translate(-50%, -50%); }
+.task-room__node > .work-glyph { height: 16px; }
+.task-room__node:is([data-state='done'], [data-state='failed']) > .work-glyph { width: 16px; height: 16px; border-radius: var(--ui-radius-pill); background: var(--term-alt2); }
+
+.task-room .task-step__head { grid-template-columns: minmax(0, 1fr) 16px; min-height: 40px; padding-block: 10px; }
+.task-room .task-step__text { grid-template-columns: auto minmax(0, 1fr); gap: 14px; }
+.task-room .task-step__line { overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
+.task-room .task-step__head[aria-expanded='true'] .task-step__line { white-space: normal; }
+.task-room .task-step__body { padding-left: 10px; }
+.task-room .task-step[data-state='waiting'] .task-step__head .task-step__text { color: var(--term-muted); }
+
+.task-room__talk { display: grid; gap: 12px; margin: 16px 0 0; padding: 16px 0 0; border-top: 1px solid var(--term-line); list-style: none; }
+.task-room__talk > li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: start; }
+.task-room__who { display: flex; align-items: center; justify-content: flex-end; gap: 2px; color: var(--term-faint); }
+.task-room__said { padding-top: 2px; font-size: var(--fs-xl); line-height: 20px; color: var(--term-fg); overflow-wrap: anywhere; }
+
+/* The page at its usual 560px and on a phone: the line goes under the name, whole. */
+@container task-page (max-width: 640px) {
+  .task-room .task-step__text { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .task-room .task-step__line { text-align: start; white-space: normal; }
+}
+@container task-page (max-width: 480px) {
+  .task-room__names > :not(:first-child) { display: none; }
+}

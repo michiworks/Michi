@@ -1,7 +1,7 @@
-import type { MichiDatabase, MichiDbColumn, MichiDbRow, MichiDbView, MichiDbViewConfig } from 'michi-shared';
-import { BOT_TASK_COLUMN_ID, isTaskDb, TASK_COLUMN } from 'michi-shared';
+import type { MichiDatabase, MichiDbColumn, MichiDbView, MichiDbViewConfig } from 'michi-shared';
+import { isTaskDb, TASK_COLUMN } from 'michi-shared';
 import { michiOneLine } from '../michiPlainText';
-import { applyView as applySharedView, cellEditable, isAgentOneLiner, type ConversationLookup } from '../../../../../../shared/src/database/viewModel';
+import { applyView as applySharedView, isAgentOneLiner, type ConversationLookup } from '../../../../../../shared/src/database/viewModel';
 
 // The calculations live in the browser-safe shared model. Michi keeps its
 // one-line summary presentation rule at this adapter boundary.
@@ -18,23 +18,6 @@ export function applyView(
     ...extra,
   });
 }
-
-/** A Bot's task: a task row whose Bot cell is set (only the server sets it). */
-export function isBotTaskRow(db: Pick<MichiDatabase, 'role'>, row: Pick<MichiDbRow, 'values'>): boolean {
-  return isTaskDb(db) && (row.values[BOT_TASK_COLUMN_ID] ?? null) !== null;
-}
-
-/**
- * Whether a person can change this cell of `row`: its column takes edits
- * (cellEditable), and it is not a Bot task's Status, which the server writes
- * from the task's state (D14) and writes again at the task's next change.
- */
-export function rowCellEditable(db: Pick<MichiDatabase, 'role'>, row: Pick<MichiDbRow, 'values'>, column: MichiDbColumn): boolean {
-  return cellEditable(column) && !(column.id === TASK_COLUMN.status && isBotTaskRow(db, row));
-}
-
-/** Why a Bot task's Status does not change here. */
-export const BOT_STATUS_REFUSAL = 'Its Bot sets Status';
 
 /**
  * The group a view draws as its heading alone until it is opened: Done on a

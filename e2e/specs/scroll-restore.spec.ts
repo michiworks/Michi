@@ -345,14 +345,15 @@ test.describe('pane scroll restore with server unread', () => {
     await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
     const question = paneC.locator('[data-msg-id]', { hasText: 'A question asked before switching' });
     await expect(question).toHaveCount(1);
-    const switcher = page.getByRole('button', { name: 'Switch pane' });
+    const switcher = page.getByRole('button', { name: /^Switch pane or view,/ });
     const list = page.getByRole('navigation', { name: 'Branches and panes' });
     await switcher.click();
     await list.getByRole('button', { name: 'Chat A', exact: true }).click();
     await expect(page.locator('.terminal-dashboard > [data-node-id="nA"]')).toBeVisible();
     await page.waitForTimeout(2_500);
     await switcher.click();
-    await list.getByRole('button', { name: 'Chat C', exact: true }).click();
+    // The reply completed while C was hidden, so its row also says unread.
+    await list.getByRole('button', { name: 'Chat C, unread', exact: true }).click();
     await expect(paneC).toBeVisible();
     await page.waitForTimeout(900);
     const p = await probe(page, 'nC');

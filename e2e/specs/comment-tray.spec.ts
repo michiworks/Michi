@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
+import { openThreadFromSidebar } from '../fixtures/shell';
 
 /**
  * The composer's context tray (ContextTray.tsx): what travels with the next
@@ -52,7 +53,7 @@ async function boot(page: Page, extra: object[] = []) {
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'tray-ws::tray-tree': 'target' }));
   }, { paras: PARAS, extra });
   await page.goto('/');
-  await page.getByText('Build cache', { exact: true }).first().click();
+  await openThreadFromSidebar(page, 'Build cache');
   await expect(page.locator('[data-msg-id="a1"] p').first()).toContainText(PARAS[0]);
 }
 

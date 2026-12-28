@@ -14,6 +14,7 @@ import type { ComposerModelPickerProps, ComposerUltracode } from './ComposerMode
 import './PhoneModelPicker.css';
 import { resolveComposerModel, resolveComposerReasoning } from './composerReasoning';
 import { nearestModelEffort } from './modelPickerState';
+import { useEffortSlider } from './useEffortSlider';
 import { modelDisplayLabel } from '../../lib/modelLabel';
 import { filterAvailableRuntimes } from '../../lib/runtimeVisibility';
 import { isImeComposing } from '../../lib/ime';
@@ -508,36 +509,7 @@ function EffortControl({ levels, value, disabled, onSelect }: {
   levels: AgentReasoning[]; value?: AgentReasoning; disabled: boolean;
   onSelect: (value: AgentReasoning) => Promise<boolean>;
 }) {
-  const [preview, setPreview] = useState<AgentReasoning | null>(null);
-  const dragging = useRef(false);
-  // The newest pick until the value shows it, and every pick made here.
-  const awaiting = useRef<AgentReasoning | null>(null);
-  const picked = useRef(new Set<AgentReasoning>());
-  const current = preview ?? value;
-  const index = Math.max(0, levels.findIndex((level) => level === current));
-  const label = current ? REASONING_LABELS[current] ?? current : 'Default';
-  // A save can settle before the caller's binding catches up (Home reloads
-  // agent status afterwards), so a saved pick stays shown until the value
-  // arrives, through an earlier pick's value on the way; only a failed save
-  // returns the slider to the saved value.
-  useLayoutEffect(() => {
-    if (dragging.current) return;
-    if (awaiting.current !== null && value !== awaiting.current && value !== undefined && picked.current.has(value)) return;
-    awaiting.current = null;
-    setPreview(null);
-  }, [value]);
-  const commit = (next: AgentReasoning) => {
-    if (next === value && awaiting.current === null) { setPreview(null); return; }
-    awaiting.current = next;
-    picked.current.add(next);
-    setPreview(next);
-    void onSelect(next).then((saved) => {
-      if (saved || awaiting.current !== next) return;
-      awaiting.current = null;
-      setPreview(null);
-    });
-  };
-  const progress = levels.length > 1 ? index / (levels.length - 1) : 0;
+  const { current, label, progress, rangeProps } = useEffortSlider({ levels, value, onSelect });
   return (
     <div className="phone-picker-effort">
       {/* The dial the model button draws for the effort; its needle springs with the slider, as the button's does. */}
@@ -545,12 +517,8 @@ function EffortControl({ levels, value, disabled, onSelect }: {
         <span className="phone-picker-effort-title"><EffortGauge value={progress} />Thinking effort</span>
         <span aria-live="polite">{label}</span>
       </div>
-      <input type="range" className="phone-picker-range" aria-label="Thinking effort" aria-valuetext={label} min={0} max={levels.length - 1} step={1} value={index}
-        disabled={disabled || levels.length < 2} style={{ '--effort-progress': `${progress * 100}%` } as React.CSSProperties}
-        onPointerDown={(event) => { dragging.current = true; event.currentTarget.setPointerCapture?.(event.pointerId); }}
-        onChange={(event) => { const next = levels[Number(event.target.value)]; setPreview(next); if (!dragging.current) commit(next); }}
-        onPointerUp={(event) => { dragging.current = false; commit(levels[Number(event.currentTarget.value)]); }}
-        onPointerCancel={() => { dragging.current = false; setPreview(null); }} />
+      <input {...rangeProps} className="phone-picker-range" disabled={disabled || levels.length < 2}
+        style={{ '--effort-progress': `${progress * 100}%` } as React.CSSProperties} />
       <div className="phone-picker-effort-stops" aria-hidden="true">
         {levels.map((level) => <span key={level} title={REASONING_LABELS[level] ?? level} data-selected={current === level || undefined} />)}
       </div>

@@ -49,13 +49,8 @@ type WakeOutcome =
   | { kind: 'began'; detail: string | null }
   | { kind: 'withdrawn' | 'undeliverable'; detail: string };
 
-const owedListeners = new Set<(wake: WakeRecord) => void>();
 const settledListeners = new Set<(wake: WakeRecord, outcome: WakeOutcome) => void>();
 /** Synchronous hooks share the source/outbox transaction, including rollback. */
-export function onWakeOwed(listener: (wake: WakeRecord) => void): () => void {
-  owedListeners.add(listener);
-  return () => { owedListeners.delete(listener); };
-}
 export function onWakeSettled(listener: (wake: WakeRecord, outcome: WakeOutcome) => void): () => void {
   settledListeners.add(listener);
   return () => { settledListeners.delete(listener); };
@@ -171,8 +166,6 @@ export function oweWake(wake: NewWake, now = Date.now()): boolean {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`)
       .run(wake.id, wake.ownerUserId, wake.workspaceId, wake.targetNodeId, wake.sourceKind, wake.sourceRef,
         wake.callerTurnId, state, detail, now, now).changes === 1;
-    const owed = getWake(wake.id);
-    if (owed) for (const listener of owedListeners) listener(owed);
     if (inserted && state === 'undeliverable') {
       const record = getWake(wake.id);
       if (record) dualWrite(record, { kind: 'undeliverable', detail: detail ?? 'undeliverable' }, now);

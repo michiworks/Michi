@@ -88,30 +88,18 @@ describe('button states', () => {
     );
   });
 
-  it('keeps the accent button on the phone layout: its condition restores the accent pair for the primary Button and Send', () => {
-    // Owner 2026-12-23: desktop only, until the phone is decided. The condition is the phone layout's own
-    // (mobile.css, hooks/usePhoneLayout.ts), so nothing between a phone and the desktop is left without a rule.
-    const PHONE = '@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {';
-    expect(css('mobile.css')).toContain(`\n${PHONE}\n`);
+  it('draws the same primary button on the phone layout: no sheet puts the accent pair back', () => {
+    // Owner 2026-12-23: the phone follows the desktop. This replaces the rule that restored the accent pair under
+    // the phone layout's condition (2026-12-13 "the phone's primary button wears the accent").
+    const SET = /--term-primary-btn-(?:bg|fg|hover):/g;
     const index = css('../../index.css');
-    const restored = [...index.matchAll(/\n(@media [^{]+\{)\n([^{}]+)\{([^{}]*)\}\n\}/g)]
-      .filter(([, , , body]) => body.includes('--term-primary-btn-bg:'));
-    // One rule, and it sits under the phone condition.
-    expect(restored).toHaveLength(1);
-    const [, condition, selectors, body] = restored[0];
-    expect(condition).toBe(PHONE);
-    const restoredFor = selectors.split(',').map((selector) => selector.trim());
-    for (const selector of ['.ui-btn--primary', '.t-action-btn.is-primary']) expect(restoredFor).toContain(selector);
-    // The three copies above read the same tokens, so they are restored with it.
-    for (const selector of ['.page-change-primary', '.pv-field__send', '.appearance-preview__send']) expect(restoredFor).toContain(selector);
-    expect(body.trim().split(/\s*\n\s*/)).toEqual([
-      '--term-primary-btn-bg: var(--term-accent-btn-bg);',
-      '--term-primary-btn-fg: var(--term-accent-btn-fg);',
-      '--term-primary-btn-hover: var(--term-accent-btn-hover);',
-    ]);
-    // Nothing else sets them in a sheet: the per-palette values come from tokens.ts, the fallbacks from :root.
-    const elsewhere = [...index.matchAll(/--term-primary-btn-(?:bg|fg|hover):/g)];
-    expect(elsewhere).toHaveLength(6);
+    // Only :root's three fallbacks set them in a sheet; the per-palette values come from tokens.ts.
+    expect([...index.matchAll(SET)]).toHaveLength(3);
+    for (const fallback of ['--term-primary-btn-bg: var(--term-fg);', '--term-primary-btn-fg: var(--term-bg);']) expect(index).toContain(fallback);
+    // Neither the phone's sheet nor the sheets of the three copies above set them.
+    for (const sheet of ['mobile.css', 'spaces/pageChanges.css', 'pageview/pageview.css', 'pages/Settings.css']) {
+      expect([...css(sheet).matchAll(SET)], sheet).toHaveLength(0);
+    }
   });
 
   it('rests the top bar\'s Michi brand at full ink and gives it the sidebar toggle\'s hover ground and pressed step', () => {

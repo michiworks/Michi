@@ -13,7 +13,6 @@ import type { TurnFinalizedEvent } from './chatHubTypes';
 import type { ChatHubCore } from './chatHubCore';
 import { append, broadcast, logInfo, markSettled, rawAnswer, stamp, trackPendingInteraction, type TurnLog } from './chatTurnLog';
 import { persistenceSnapshot, withCompletionFacts } from './chatTurnPersistence';
-import { endBotApprovalTurn } from './botApprovalEvents';
 
 type FinishCore = Pick<ChatHubCore, 'persistence' | 'cancelledTurnIds' | 'turnFinalizedListeners' | 'backgroundSubscribers' | 'subscribers'>;
 
@@ -21,8 +20,6 @@ export function notifyTurnFinalized(hub: Pick<ChatHubCore, 'turnFinalizedListene
   if (log.finalizedNotified) return;
   log.finalizedNotified = true;
   releaseTypedText(log.nodeId, log.turnId);
-  try { endBotApprovalTurn(log); }
-  catch (error) { appLog.warn('chat', 'Bot approval finalization failed', { nodeId: log.nodeId, turnId: log.turnId, error: String(error) }); }
   if (hub.turnFinalizedListeners.size === 0) return;
   const { snapshot } = log;
   const user = snapshot.userMessage;

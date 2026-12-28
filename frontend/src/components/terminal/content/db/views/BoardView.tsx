@@ -15,7 +15,7 @@ import { formatMichiAge } from '../../michiFormat';
 import { michiOneLine, michiSameText } from '../../michiPlainText';
 import { threadItemProps, type ThreadItemHandlers } from '../../threads/threadItem';
 import { AppTag } from '../CellView';
-import { applyView, cellOf, isDateValue, isThreadsDb, rowCellEditable, shownColumns, startValues, titleColumn, type CellValue, type DbGroup } from '../dbModel';
+import { applyView, cellEditable, cellOf, isDateValue, isThreadsDb, shownColumns, startValues, titleColumn, type CellValue, type DbGroup } from '../dbModel';
 import { groupName, optionName, viewName } from '../dbLabels';
 import { linkedConversationWaits, useLiveThreads } from '../liveThreads';
 import { isImeComposing } from '../../../../../lib/ime';
@@ -32,16 +32,14 @@ export const BOARD_PAGE = 200;
 // As dragging page blocks feels: under 6px a press is a click, which opens the
 // card. Space picks a card up, so Enter still opens it; Space or Enter puts it
 // down and Esc puts it back.
-const POINTER = { activationConstraint: { distance: 6 } };
-const KEYBOARD = {
-  coordinateGetter: sortableKeyboardCoordinates,
-  keyboardCodes: { start: [KeyboardCode.Space], cancel: [KeyboardCode.Esc], end: [KeyboardCode.Space, KeyboardCode.Enter] },
-};
+export const POINTER = { activationConstraint: { distance: 6 } };
+export const KEYBOARD_CODES = { start: [KeyboardCode.Space], cancel: [KeyboardCode.Esc], end: [KeyboardCode.Space, KeyboardCode.Enter] };
+const KEYBOARD = { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: KEYBOARD_CODES };
 const INSTRUCTIONS = {
   draggable: 'Press Space to pick up this card, the arrow keys to move it to another column or place, Space again to drop it, and Esc to cancel. Press Enter to open it.',
 };
 
-const CARRIED_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+export const CARRIED_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const slot = (key: string | null) => key ?? '\u0000';
 // A column and a card are told apart by their ids' first word, whatever the values.
 const columnId = (key: string | null) => `column:${slot(key)}`;
@@ -67,7 +65,7 @@ export function eachRowOnce(groups: readonly Pick<DbGroup, 'rows'>[]): boolean {
 const still: SortingStrategy = () => null;
 
 /** The carried card settling into its place: as a sheet put down, not a spring. */
-const DROP = { duration: 180, easing: `cubic-bezier(${EASE.drawer.join(',')})` };
+export const DROP = { duration: 180, easing: `cubic-bezier(${EASE.drawer.join(',')})` };
 /** Cards that change column travel there; the rest of each column closes up or makes room. */
 const CARD_MOTION = { layout: TRANSITION.travel };
 /** A card travelling to another column passes over the ones it leaves. */
@@ -300,8 +298,7 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
   );
   // A thread is a conversation, not a line to put in order; a sorted view orders its cards itself; All tasks keeps each workspace's order.
   const reorder = !isThreadsDb(db) && !db.merged && !config.sorts.some((s) => db.columns.some((c) => c.id === s.column));
-  // A card moves when it can go in order or to another column: a Bot's task keeps its Status (rowCellEditable).
-  const movable = (row: MichiDbRow) => reorder || (!!by && rowCellEditable(db, row, by));
+  const movable = reorder || (!!by && cellEditable(by));
   const [drag, setDrag] = useState<{ row: MichiDbRow; from: string | null; over?: { column: string | null } } | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
   // A card moved to another column by keyboard is drawn anew under that column; focus follows it.
@@ -412,8 +409,7 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
       const to = columnOf(over);
       if (!to) return null;
       const from = columnOf(active)?.column ?? null;
-      const row = db.rows.find((r) => r.id === dataOf(active)?.row);
-      return { name: label(to.column), no: to.column === from ? null : boardDropRefusal(db, by, to.column, row) };
+      return { name: label(to.column), no: to.column === from ? null : boardDropRefusal(db, by, to.column) };
     };
     const announcements: Announcements = {
       onDragStart: ({ active }) => `Picked up “${name(active)}”`,
@@ -451,7 +447,7 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
         <div key={scope} ref={boardRef} className="michi-db-board" role="region" aria-label={viewName(db, view)}>
           {groups.map((g, i) => {
             const here = !!drag?.over && drag.over.column === g.key && drag.from !== g.key;
-            const refused = here ? boardDropRefusal(db, by, g.key, drag?.row) : null;
+            const refused = here ? boardDropRefusal(db, by, g.key) : null;
             // Grouped by its own title column, a new card could not land in the column it was added to.
             const addable = !!title && !isThreadsDb(db) && !db.merged && (!by || (by.id !== title.id && boardColumnTakes(db, by, g.key)));
             // A card just put down counts in its new column at once.
@@ -476,7 +472,7 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
                 thread={threadOf(row.id)}
                 now={now}
                 handlers={handlers}
-                movable={movable(row)}
+                movable={movable}
               />
             ));
             return (
@@ -566,7 +562,7 @@ function BoardColumn({ columnKey, name, head, fold, over, refused, rest, onMore,
 }
 
 /** A new card's title, typed at the foot of its column: Enter adds it, Esc gives up, leaving the field adds what was typed. */
-function NewCardField({ label, onDone }: { label: string; onDone: (text: string | null, refocus: boolean) => void }) {
+export function NewCardField({ label, onDone }: { label: string; onDone: (text: string | null, refocus: boolean) => void }) {
   const [text, setText] = useState('');
   const done = useRef(false);
   // Enter and Esc hand focus back to the column's + button; leaving by blur keeps focus where it went.

@@ -6,13 +6,13 @@ import { agentResourceKey } from '../../../state/agentIdentity';
 
 const api = vi.hoisted(() => ({
   getAgentRunChanges: vi.fn(),
-  continueAgentRunAsBranch: vi.fn(),
+  openAgentRunAsChat: vi.fn(),
   respondAgentRunInteraction: vi.fn(async () => undefined),
 }));
 vi.mock('../../../services/api/agentRunActions', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../services/api/agentRunActions')>(),
   getAgentRunChanges: api.getAgentRunChanges,
-  continueAgentRunAsBranch: api.continueAgentRunAsBranch,
+  openAgentRunAsChat: api.openAgentRunAsChat,
 }));
 vi.mock('../../../services/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../services/api')>(),
@@ -64,7 +64,7 @@ describe('Agent Run controls', () => {
     const sessionId = withRun('read-failure', { status: AgentRunStatus.Completed, completedAt: 20 });
     const { container } = render(<AgentRunDetailChanges sessionId={sessionId} />);
     const alert = await screen.findByRole('alert');
-    expect(alert.firstChild?.textContent).toBe('Changes could not be read');
+    expect(alert.firstChild?.textContent).toBe('Couldn’t read the changes');
     // Said outright, not behind a fold.
     expect(screen.queryByRole('button', { name: /Changes/ })).toBeNull();
     expect(container.querySelector('details')?.open).toBe(false);
@@ -72,14 +72,14 @@ describe('Agent Run controls', () => {
   });
 
   it('folds a branch failure under a plain headline', async () => {
-    api.continueAgentRunAsBranch.mockRejectedValueOnce(new Error('private branch diagnostic'));
+    api.openAgentRunAsChat.mockRejectedValueOnce(new Error('private branch diagnostic'));
     const sessionId = withRun('branch-failure', { status: AgentRunStatus.Completed, executionEnvironment: {
       version: 1, kind: 'shared_workspace', cwd: '/work', sourceWorkspaceId: 'ws', snapshotHash: 'h', createdAt: 1,
     } });
     const { container } = render(<AgentRunDetailFoot sessionId={sessionId} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue as branch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open as chat' }));
     const alert = await screen.findByRole('alert');
-    expect(alert.firstChild?.textContent).toBe('Couldn’t create branch');
+    expect(alert.firstChild?.textContent).toBe('Couldn’t open it as a chat');
     expect(container.querySelector('details')?.open).toBe(false);
     expect(container.querySelector('details pre')?.textContent).toBe('private branch diagnostic');
   });
@@ -176,7 +176,7 @@ describe('Agent Run controls', () => {
     expect(within(card).getByText('The spawning chat was archived.')).toBeTruthy();
     expect(screen.queryByText('Earlier reason')).toBeNull();
     expect(screen.queryByRole('button', { name: /^(Allow|Deny)$/ })).toBeNull();
-    expect(screen.getByRole('button', { name: status === AgentRunStatus.Running ? 'Stop' : 'Continue as branch' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: status === AgentRunStatus.Running ? 'Stop' : 'Open as chat' })).toBeTruthy();
   });
 
   it('says the tier it ran on first, then the runtime and model and the speed, on the footer line, not at the head', () => {
@@ -257,16 +257,16 @@ describe('Agent Run controls', () => {
     const sessionId = agentRunSessionId({ backendConnectionId: 'local', id: 'unread' });
     render(<SubagentDetail subagent={runSubagent(sessionId, { model: 'gpt-6.2-astra', source: 'codex', usage: { totalTokens: 12_400 } })} />);
     expect(screen.getByTestId('subagent-meta').textContent).toBe('gpt-6.2-astra · 12k tokens · codex');
-    expect(screen.queryByRole('button', { name: /Stop|Continue as branch/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Stop|Open as chat/ })).toBeNull();
   });
 
-  it('ends a running Run’s detail with its runtime and Stop', () => {
+  it('ends a running Run’s detail with its runtime, Stop and Open as chat', () => {
     const sessionId = withRun('run-live', { status: AgentRunStatus.Running });
     render(<SubagentDetail subagent={runSubagent(sessionId, { usage: { totalTokens: 12_400 } })} />);
     const detail = screen.getByTestId('subagent-detail');
     expect(within(detail).getByTestId('subagent-meta').textContent).toBe('Git worktree · Codex gpt-6.2-astra · 12k tokens');
     expect(within(detail).getByRole('button', { name: 'Stop' })).toBeTruthy();
-    expect(within(detail).queryByRole('button', { name: 'Continue as branch' })).toBeNull();
+    expect(within(detail).getByRole('button', { name: 'Open as chat' })).toBeTruthy();
     // It still runs: no changes to list yet.
     expect(within(detail).queryByRole('button', { name: /Changes/ })).toBeNull();
     expect(api.getAgentRunChanges).not.toHaveBeenCalled();
@@ -274,7 +274,7 @@ describe('Agent Run controls', () => {
     expect(detail.lastElementChild).toBe(screen.getByTestId('agent-run-detail-foot'));
   });
 
-  it('ends a completed Run’s detail with Continue as branch, its changes behind their row above the task', async () => {
+  it('ends a completed Run’s detail with Open as chat, its changes behind their row above the task', async () => {
     api.getAgentRunChanges.mockResolvedValue({ version: 1, runId: 'run-done', status: 'pending', files: [
       { path: 'a.ts', added: 1, removed: 0 }, { path: 'b.ts', added: 2, removed: 1 }, { path: 'c.ts', added: 0, removed: 3 },
     ], conflicts: [] });
@@ -289,7 +289,7 @@ describe('Agent Run controls', () => {
     expect(after(within(detail).getByTestId('subagent-result'))).toBe(0);
     expect(after(within(detail).getByTestId('subagent-task'))).toBeTruthy();
     expect(within(detail).getByTestId('subagent-meta').textContent).toBe('Git worktree · Codex gpt-6.2-astra');
-    const branch = within(detail).getByRole('button', { name: 'Continue as branch' });
+    const branch = within(detail).getByRole('button', { name: 'Open as chat' });
     // The bordered button, as Stop is.
     expect(branch.className).not.toContain('ui-btn--ghost');
     expect(within(detail).queryByRole('button', { name: 'Stop' })).toBeNull();

@@ -7,9 +7,8 @@
   flex-direction: column;
   gap: 12px;
 }
-/* Small headings (owner 2026-12-23): 13px, 500, muted. --fs-xs is the desktop's
-   13px and stays the phone's 12px in every preset, which --fs-md and --fs-lg
-   would not. */
+/* Small headings (owner 2026-12-23): 13px, 500, muted. --fs-xs is 13px on the
+   desktop and in every phone preset, which --fs-md and --fs-lg are not. */
 .michi-home-eyebrow,
 .michi-home-caption {
   color: var(--term-muted);

@@ -5,8 +5,8 @@ import { openThreadFromSidebar } from '../fixtures/shell';
 
 // A phone's meta line under an answer never cuts a part to "3…": a part that
 // does not fit whole is dropped with the parts after it, the number of tokens
-// stands without its word (which a screen reader still reads), and the
-// Subagents line keeps no room for the Details it leaves out there.
+// stands without its word (which a screen reader still reads), and an agent at
+// work under the answer keeps its name and time on the screen.
 
 const NODE = 'meta-node';
 const done: SubagentInfo = {
@@ -107,11 +107,17 @@ for (const width of [390, 360]) {
     });
   }
 
-  test(`the Subagents line on a ${width}px phone holds no room for its Details`, async ({ page }) => {
-    const message = await boot(page, width, { totalTokens: 1_200 }, running);
-    const meta = message.locator('.agent-line-run--roster .agent-line__meta');
-    await expect(meta).toBeEmpty();
-    expect((await meta.boundingBox())?.width ?? 0).toBeLessThanOrEqual(0.5);
+  test(`an agent at work on a ${width}px phone keeps its name and time on its row`, async ({ page }) => {
+    await boot(page, width, { totalTokens: 1_200 }, running);
+    const row = page.getByTestId('at-work-row');
+    const time = row.locator('.at-work__time');
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('Review the diff');
+    await expect(time).toHaveText(/\d/);
+    const box = (await row.boundingBox())!, end = (await time.boundingBox())!;
+    expect(end.x + end.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(await row.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
   });
 }
 

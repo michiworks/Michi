@@ -885,7 +885,9 @@ let backendDataDirPath: string | null = null;
 async function whileStartingShowStartupTask(win: BrowserWindow): Promise<void> {
   let shown = false;
   const check = () => {
-    if (shown || win.isDestroyed() || backendBoot !== 'starting' || !startupTask()) return;
+    // Boot can outlast the window; its timer goes with it.
+    if (win.isDestroyed()) { clearInterval(timer); return; }
+    if (shown || backendBoot !== 'starting' || !startupTask()) return;
     shown = true;
     win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(STARTUP_TASK_HTML)}`).catch(() => { /* superseded by the UI */ });
   };

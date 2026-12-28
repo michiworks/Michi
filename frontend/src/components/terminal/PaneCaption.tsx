@@ -12,6 +12,7 @@ import { runningWorkTotal, type BackgroundWorkIndicator } from '../../state/back
 import { openBackgroundWork } from './backgroundWork/backgroundWorkEvents';
 import { HoverTip } from '../ui/Popover';
 import { backgroundWorkFace, WorkGlyph } from './backgroundWork/BackgroundWorkButton';
+import { AgentFace } from './backgroundWork/WorkFace';
 import { LoadAgentRunHistory } from './agentRuns/useConversationAgentRuns';
 import { TOPBAR_TIP_DELAY_MS } from './TopbarIconButton';
 import type { PaneItemKind } from '../../state/paneItems';
@@ -43,6 +44,8 @@ interface Props {
   kind?: PaneItemKind | 'chat' | 'digest';
   /** A temporary chat (ChatNodeState.temporary): a ghost before its title. */
   temporary?: boolean;
+  /** The Run this chat was opened from: its face stands for the dot. */
+  agentRun?: string;
   onFocus: (id: string) => void;
   onClose: (id: string) => void;
   onCloseOthers: (keepId: string) => void;
@@ -67,6 +70,7 @@ export default function PaneCaption({
   backgroundWork,
   kind = 'chat',
   temporary = false,
+  agentRun,
   onFocus,
   onClose,
   onCloseOthers,
@@ -159,7 +163,7 @@ export default function PaneCaption({
           WebkitAppRegion: 'no-drag',
         } as React.CSSProperties}
       >
-        <Dot color={dotColor} size={6} pulse={streaming && !isDigest} extraStyle={{ ...dotStyle, transition: statusChange.instant ? 'none' : 'background-color var(--t-brief) var(--t-ease), box-shadow var(--t-brief) var(--t-ease)' }} />
+        {agentRun ? <AgentFace seed={agentRun} size={18} mood={streaming ? 'working' : error ? 'failed' : 'idle'} /> : <Dot color={dotColor} size={6} pulse={streaming && !isDigest} extraStyle={{ ...dotStyle, transition: statusChange.instant ? 'none' : 'background-color var(--t-brief) var(--t-ease), box-shadow var(--t-brief) var(--t-ease)' }} />}
         {kindGlyph ? (
           <span aria-hidden style={{ color: dotColor, fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-sm)', fontWeight: 700, flexShrink: 0 }}>{kindGlyph}</span>
         ) : null}
@@ -193,7 +197,7 @@ export default function PaneCaption({
         </span>
         <AnimatePresence key={`work-${workChange.key}`} initial={false}>
           {hasWork && (
-            <BackgroundWorkBadge key={nodeId} nodeId={nodeId} work={backgroundWork} />
+            <BackgroundWorkBadge key={nodeId} nodeId={nodeId} work={backgroundWork} titleSpins={streaming} />
           )}
         </AnimatePresence>
         {extra}
@@ -310,11 +314,14 @@ export default function PaneCaption({
  * a delegated Run was refused a permission. It is the only place the desktop
  * states a pane's background work, so it says what the top-bar button says on
  * a phone (backgroundWorkFace); the words it leaves out are in its tooltip.
+ * A caption has one spinner: the title's while the conversation answers (the
+ * badge then shows the still diamond), the badge's once only its work runs.
  * Opens the Background work drawer on this conversation; the click never
  * reaches the caption (no pane focus) and never starts a pane drag.
  */
-function BackgroundWorkBadge({ nodeId, work }: { nodeId: string; work: BackgroundWorkIndicator }) {
+function BackgroundWorkBadge({ nodeId, work, titleSpins }: { nodeId: string; work: BackgroundWorkIndicator; titleSpins: boolean }) {
   const { state, word, count, label } = backgroundWorkFace(work);
+  const glyph = state === 'running' || state === 'active' ? (titleSpins ? 'active' : 'running') : state;
   const restricted = work.restrictedCount;
   const present = useIsPresent();
   const reduced = useReducedMotion();
@@ -367,7 +374,7 @@ function BackgroundWorkBadge({ nodeId, work }: { nodeId: string; work: Backgroun
         } as React.CSSProperties}
       >
         <span aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0, color: waiting ? 'inherit' : 'var(--term-mauve)' }}>
-          <WorkGlyph state={state} />
+          <WorkGlyph state={glyph} />
         </span>
         <span style={{ display: 'inline-flex', whiteSpace: 'pre' }}>
           {count}

@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import TerminalWorkspaces, { buildCard } from './Workspaces';
-import { selectWorkspaceLive } from './WorkspacesPhone';
+import { selectWorkspaceLive } from './workspaceLive';
 import type { ChatNodeState, Project } from '../../../state/chatTypes';
-import { displayPath, formatAgo } from './workspaceList';
+import { displayPath } from './workspaceList';
 import { _resetForTest, getManageWorkspaceId } from '../../../state/manageRoute';
 import { setKnownBackendConnections } from '../../../config/backendConnections';
 import { installTouchContextMenu, LONG_PRESS_MS } from '../../../lib/touchContextMenu';
@@ -55,41 +55,57 @@ vi.mock('../../../state/chatStore', async () => {
 /** Workspace ids in the order the table renders them. */
 function rowOrder(): string[] {
   return screen
-    .getAllByTestId(/^workspace-table-row-/)
-    .map((row) => row.getAttribute('data-testid')!.replace('workspace-table-row-', ''));
+    .getAllByTestId(/^workspace-list-row-/)
+    .map((row) => row.getAttribute('data-testid')!.replace('workspace-list-row-', ''));
 }
 
-const cellsOf = (id: string) => within(screen.getByTestId(`workspace-table-row-${id}`)).getAllByRole('cell');
+const rowEl = (id: string) => screen.getByTestId(`workspace-list-row-${id}`);
+const openSearch = () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Search workspaces' }));
+  return screen.getByRole('searchbox', { name: 'Filter workspaces' }) as HTMLInputElement;
+};
 
-it('shows workspace machines, filters by host or remote, and updates renamed connection labels', () => {
+it('names another machine beside its workspaces, filters by host or remote, and follows a renamed connection', () => {
   const connection = { id: 'remote-z', name: 'Build box', transport: 'ssh' as const, sshHost: 'build+', hasToken: true, createdAt: 1, updatedAt: 1 };
   setKnownBackendConnections([connection]);
   const view = render(<TerminalWorkspaces onNav={vi.fn()} />);
   try {
-    expect(within(cellsOf('ws-z')[2]).getByText('Remote - Build box')).toBeTruthy();
-    expect(within(cellsOf('ws-x')[2]).getByText('Local')).toBeTruthy();
-    const filter = screen.getByRole('searchbox', { name: 'Filter workspaces' });
+    expect(within(rowEl('ws-z')).getByText('Build box').title).toBe('build+');
+    expect(rowEl('ws-x').textContent).not.toMatch(/Local|This computer/);
+    const filter = openSearch();
     for (const value of ['build+', 'Remote', 'Build box', 'Remote - Build box']) {
       fireEvent.change(filter, { target: { value } }); expect(rowOrder()).toEqual(['ws-z']);
     }
+    // A host is on no row at rest: the second line says it was the reason.
+    fireEvent.change(filter, { target: { value: 'build+' } });
+    expect(rowEl('ws-z').querySelector('.ws-row__line2 mark')?.textContent).toBe('build+');
+    fireEvent.change(filter, { target: { value: 'Remote - Build box' } });
     act(() => setKnownBackendConnections([{ ...connection, name: 'Build machine' }]));
     expect(screen.getByText(/No workspaces match/)).toBeTruthy();
     fireEvent.change(filter, { target: { value: 'Build machine' } });
-    expect(within(cellsOf('ws-z')[2]).getByText('Remote - Build machine')).toBeTruthy();
+    expect(rowEl('ws-z').querySelector('.ws-row__machine')?.textContent).toBe('Build machine');
     act(() => setKnownBackendConnections([]));
     fireEvent.change(filter, { target: { value: 'Remote' } });
-    expect(within(cellsOf('ws-z')[2]).getByText('Remote - Unavailable connection')).toBeTruthy();
+    expect(within(rowEl('ws-z')).getByText('Unavailable connection')).toBeTruthy();
   } finally { view.unmount(); setKnownBackendConnections([]); }
 });
 
-it('labels a running workspace LIVE in the running colour, not waiting on you’s', () => {
-  const running: ChatNodeState = { nodeId: 'a-run', projectId: 'ws-a', kind: 'chat', chatId: null, title: 'Run', status: 'streaming', followUps: [], messages: [] };
-  store.projects = projects.map((p) => (p.id === 'ws-a' ? { ...p, chatIds: ['a-run'] } : p)) as Project[];
-  store.nodes = { 'a-run': running };
+it('says what a workspace does now as a dot and a word: needs you over running, then failed', () => {
+  const node = (id: string, projectId: string, extra: Partial<ChatNodeState>): ChatNodeState => ({
+    nodeId: id, projectId, kind: 'chat', chatId: null, title: id, status: 'idle', followUps: [], messages: [{ id: `${id}-m`, role: 'user', text: id, toolCalls: [], createdAt: 5 }], ...extra,
+  });
+  const chats: Record<string, string[]> = { 'ws-a': ['a-run', 'a-ask'], 'ws-x': ['x-run'], 'ws-z': ['z-err'] };
+  store.projects = projects.map((p) => ({ ...p, chatIds: chats[p.id] ?? [] })) as Project[];
+  store.nodes = {
+    'a-run': node('a-run', 'ws-a', { status: 'streaming' }),
+    'a-ask': node('a-ask', 'ws-a', { status: 'streaming', pendingPermission: { requestId: 1, title: 'Run', options: [] } }),
+    'x-run': node('x-run', 'ws-x', { status: 'streaming' }),
+    'z-err': node('z-err', 'ws-z', { status: 'error' }),
+  };
   try {
     render(<TerminalWorkspaces onNav={vi.fn()} />);
-    expect(screen.getByText('Live').closest('[data-glyph-slot]')).not.toBeNull();
-    expect(screen.getByText('Live').style.color).toBe('var(--term-run)');
+    const state = (id: string) => rowEl(id).querySelector('.ws-state')?.textContent;
+    expect(['ws-a', 'ws-x', 'ws-z', 'ws-s'].map(state)).toEqual(['Needs you', 'Running', 'Failed', undefined]);
   } finally { store.projects = projects as Project[]; store.nodes = {}; }
 });
 
@@ -98,7 +114,7 @@ describe('TerminalWorkspaces — header controls', () => {
 
   it('clears the filter from the field\'s own clear button', () => {
     render(<TerminalWorkspaces onNav={vi.fn()} />);
-    const search = screen.getByRole('searchbox', { name: 'Filter workspaces' }) as HTMLInputElement;
+    const search = openSearch();
     expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
     fireEvent.change(search, { target: { value: 'zeta' } });
     expect(rowOrder()).toEqual(['ws-z']);
@@ -125,7 +141,7 @@ describe('TerminalWorkspaces — row click', () => {
   it('opens the row menu from the kebab without opening the workspace', () => {
     const onNav = vi.fn();
     render(<TerminalWorkspaces onNav={onNav} />);
-    const row = screen.getByTestId('workspace-table-row-ws-x');
+    const row = screen.getByTestId('workspace-list-row-ws-x');
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'More actions' }));
     expect(within(screen.getByRole('menu')).getByText('Manage workspace')).toBeTruthy();
@@ -135,7 +151,7 @@ describe('TerminalWorkspaces — row click', () => {
 
   it('closes the row menu on a second press of its kebab', async () => {
     render(<TerminalWorkspaces onNav={vi.fn()} />);
-    const kebab = within(screen.getByTestId('workspace-table-row-ws-x')).getByRole('button', { name: 'More actions' });
+    const kebab = within(screen.getByTestId('workspace-list-row-ws-x')).getByRole('button', { name: 'More actions' });
     fireEvent.click(kebab);
     expect(screen.getByRole('menu')).toBeTruthy();
     // The menu listens for outside presses from its next frame.
@@ -146,35 +162,62 @@ describe('TerminalWorkspaces — row click', () => {
   });
 });
 
-describe('TerminalWorkspaces — table', () => {
+describe('TerminalWorkspaces — order', () => {
   beforeEach(() => _resetForTest());
+  const sortBy = (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: /^Sort by/ }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name }));
+  };
 
-  it('sorts by a column on click and flips direction on a second click', () => {
+  it('lists by last use, or by name from the sort menu, which checks the current one', () => {
     render(<TerminalWorkspaces onNav={vi.fn()} />);
-
-    const nameSort = screen.getByRole('button', { name: /^name/i });
-    fireEvent.click(nameSort, { detail: 1 });
-    expect(nameSort.querySelector('[aria-hidden] span[aria-hidden="true"]')).not.toBeNull();
-    expect(rowOrder()).toEqual(['ws-a', 'ws-s', 'ws-x', 'ws-z']);
-    expect(screen.getByRole('columnheader', { name: /name/i }).getAttribute('aria-sort')).toBe('ascending');
-    expect(screen.getByRole('columnheader', { name: /last/i }).getAttribute('aria-sort')).toBe('none');
-
-    fireEvent.click(screen.getByRole('button', { name: /^name/i }));
-    expect(nameSort.querySelector('[aria-hidden] span[aria-hidden="true"]')).toBeNull();
-    expect(rowOrder()).toEqual(['ws-z', 'ws-x', 'ws-s', 'ws-a']);
-
-    fireEvent.click(screen.getByRole('button', { name: /^last/i }));
     expect(rowOrder()).toEqual(['ws-x', 'ws-a', 'ws-z', 'ws-s']);
+    sortBy('Name');
+    expect(rowOrder()).toEqual(['ws-a', 'ws-s', 'ws-x', 'ws-z']);
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by: Name' }));
+    expect(screen.getByRole('menuitemradio', { name: 'Name' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Last used' }));
+    expect(rowOrder()).toEqual(['ws-x', 'ws-a', 'ws-z', 'ws-s']);
+  });
+
+  it('keeps pinned workspaces first in both orders, the newest pin on top', () => {
+    store.projects = projects.map((p) => ({ ...p, ...(p.id === 'ws-s' ? { pinnedAt: 1 } : p.id === 'ws-z' ? { pinnedAt: 2 } : {}) })) as Project[];
+    try {
+      render(<TerminalWorkspaces onNav={vi.fn()} />);
+      expect(rowOrder()).toEqual(['ws-z', 'ws-s', 'ws-x', 'ws-a']);
+      sortBy('Name');
+      expect(rowOrder()).toEqual(['ws-z', 'ws-s', 'ws-a', 'ws-x']);
+    } finally { store.projects = projects as Project[]; }
+  });
+
+  it('opens archived workspaces in place, where Unarchive is', async () => {
+    store.projects = projects.map((p) => (p.id === 'ws-s' ? { ...p, archivedAt: 1 } : p)) as Project[];
+    try {
+      render(<TerminalWorkspaces onNav={vi.fn()} />);
+      expect(rowOrder()).toEqual(['ws-x', 'ws-a', 'ws-z']);
+      fireEvent.click(screen.getByRole('button', { name: /^Archived 1/ }));
+      fireEvent.click(within(rowEl('ws-s')).getByRole('button', { name: 'More actions' }));
+      fireEvent.click(within(screen.getByRole('menu')).getByText('Unarchive'));
+      await waitFor(() => expect(store.actions.unarchiveProject).toHaveBeenCalledWith('ws-s'));
+    } finally { store.projects = projects as Project[]; }
+  });
+
+  it('shows a hit in the path as the path, marked', () => {
+    render(<TerminalWorkspaces onNav={vi.fn()} />);
+    fireEvent.change(openSearch(), { target: { value: 'code/' } });
+    expect(rowOrder()).toEqual(['ws-x']);
+    expect(rowEl('ws-x').querySelector('.ws-row__line2')?.textContent).toBe('~/code/web');
+    expect(rowEl('ws-x').querySelector('.ws-row__line2 mark')?.textContent).toBe('code/');
   });
 });
 
-describe('TerminalWorkspaces — rename in the table', () => {
+describe('TerminalWorkspaces — rename in the row', () => {
   beforeEach(() => _resetForTest());
 
   it.each([{ isComposing: true }, { keyCode: 229 }])('leaves Enter and Esc that end an IME composition to the field (%o)', async (ime) => {
     store.actions.renameProject.mockReset();
     render(<TerminalWorkspaces onNav={vi.fn()} />);
-    const row = screen.getByTestId('workspace-table-row-ws-x');
+    const row = screen.getByTestId('workspace-list-row-ws-x');
     fireEvent.click(within(row).getByRole('button', { name: 'More actions' }));
     fireEvent.click(within(screen.getByRole('menu')).getByText(/Rename/));
     const field = await within(row).findByRole('textbox');
@@ -195,12 +238,6 @@ describe('workspace list helpers', () => {
     expect(displayPath('/local/home/someone/MichiWorkspace')).toBe('~/MichiWorkspace');
     expect(displayPath('/Users/Shared/proj')).toBe('/Users/Shared/proj');
     expect(displayPath('/srv/zeta')).toBe('/srv/zeta');
-  });
-
-  it('reads an age as time ago, never as “just now ago”', () => {
-    expect(formatAgo(Date.now())).toBe('just now');
-    expect(formatAgo(Date.now() - 5 * 60_000)).toBe('5m ago');
-    expect(formatAgo(0)).toBe('—');
   });
 });
 
@@ -321,8 +358,8 @@ describe('TerminalWorkspaces — phone', () => {
     'f-err': node('f-err', 'ws-f', 'Flaky build', at(3), { status: 'error' }),
     'p-1': node('p-1', 'ws-p', 'Pinned thread', at(600)),
   };
-  const rowOf = (id: string) => screen.getByTestId(`workspace-row-${id}`);
-  const phoneRows = () => screen.getAllByTestId(/^workspace-row-/).map((row) => row.dataset.testid!.replace('workspace-row-', ''));
+  const rowOf = (id: string) => screen.getByTestId(`workspace-list-row-${id}`);
+  const phoneRows = () => screen.getAllByTestId(/^workspace-list-row-/).map((row) => row.dataset.testid!.replace('workspace-list-row-', ''));
   const openMenuFor = (id: string) => fireEvent.click(within(rowOf(id)).getByRole('button', { name: 'More actions' }));
   const menuItems = () => within(screen.getByRole('menu', { name: 'Actions' })).getAllByRole('menuitem').map((item) => item.textContent);
   const touch = { pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 20 };
@@ -358,30 +395,24 @@ describe('TerminalWorkspaces — phone', () => {
 
   it('lists each workspace as a row that says what it is doing, pinned ones first', () => {
     render(<TerminalWorkspaces onNav={vi.fn()} />);
-    expect(screen.queryByRole('table')).toBeNull();
-    expect(within(screen.getByRole('region', { name: 'Pinned' })).getByTestId('workspace-row-ws-p')).toBeTruthy();
-    expect(within(screen.getByRole('region', { name: 'Recent' })).getAllByTestId(/^workspace-row-/)).toHaveLength(3);
-
-    expect(within(rowOf('ws-x')).getByText('Reading code…')).toBeTruthy();
-    expect(within(rowOf('ws-x')).getByText('Ship the phone list')).toBeTruthy();
-    // A dev desktop's /local/home/<user> reads as ~ too.
-    expect(within(rowOf('ws-x')).getByText('~/code/web')).toBeTruthy();
-    expect(within(rowOf('ws-w')).getByText('Needs approval')).toBeTruthy();
-    expect(within(rowOf('ws-w')).getByText('Run npm test')).toBeTruthy();
-    expect(within(rowOf('ws-f')).getByText('Last turn failed')).toBeTruthy();
-    expect(within(rowOf('ws-f')).getByText('Flaky build')).toBeTruthy();
-    expect(within(rowOf('ws-p')).getByText('Pinned thread')).toBeTruthy();
+    expect(phoneRows()).toEqual(['ws-p', 'ws-x', 'ws-w', 'ws-f']);
+    // The state is a dot with its word for screen readers; the line is the latest thread.
+    const says = (id: string) => [rowOf(id).querySelector('.ws-state .ws-sr')?.textContent, rowOf(id).querySelector('.ws-row__line2')?.textContent];
+    expect(says('ws-x')).toEqual(['Running', 'Ship the phone list']);
+    expect(says('ws-w')).toEqual(['Needs you', 'Tidy the logs']);
+    expect(says('ws-f')).toEqual(['Failed', 'Flaky build']);
+    expect(says('ws-p')).toEqual([undefined, 'Pinned thread']);
 
     // Archived workspaces wait behind their own disclosure.
-    expect(screen.queryByTestId('workspace-row-ws-old')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Archived workspaces/ }));
+    expect(screen.queryByTestId('workspace-list-row-ws-old')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Archived 1/ }));
     expect(rowOf('ws-old')).toBeTruthy();
   });
 
   it('opens an archived workspace to what can be done with it, not to the workspace', () => {
     const onNav = vi.fn();
     render(<TerminalWorkspaces onNav={onNav} />);
-    fireEvent.click(screen.getByRole('button', { name: /Archived workspaces/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Archived 1/ }));
     fireEvent.click(within(rowOf('ws-old')).getByText('old-archive'));
     expect(onNav).not.toHaveBeenCalled();
     expect(menuItems()).toEqual(['Rename…', 'Unarchive', 'Delete workspace…']);
@@ -420,7 +451,7 @@ describe('TerminalWorkspaces — phone', () => {
       }),
     };
     render(<TerminalWorkspaces onNav={vi.fn()} />);
-    expect(within(rowOf('ws-p')).getByText('Working in the background…')).toBeTruthy();
+    expect(within(rowOf('ws-p')).getByText('Running')).toBeTruthy();
     expect(within(rowOf('ws-p')).getByText('Pinned thread')).toBeTruthy();
   });
 
@@ -439,20 +470,19 @@ describe('TerminalWorkspaces — phone', () => {
       waitingRun('r1', 'p-1', AgentRunWaitingReason.UserInput),
       waitingRun('r2', 'f-err', AgentRunWaitingReason.Permission),
     ] }));
-    expect(rowOf('ws-p').querySelector('.ws-phone__line2 [data-leaving][inert]')).not.toBeNull();
-    expect(within(rowOf('ws-p')).getByText('Needs your answer')).toBeTruthy();
-    expect(within(rowOf('ws-f')).getByText('Needs approval')).toBeTruthy();
+    expect(within(rowOf('ws-p')).getByText('Needs you')).toBeTruthy();
+    expect(within(rowOf('ws-f')).getByText('Needs you')).toBeTruthy();
     expect(screen.getByRole('button', { name: /3 needs you/ })).toBeTruthy();
   });
 
-  it('reads a workspace whose thread\'s card waits on an answer as needing your answer', () => {
+  it('reads a workspace whose thread\'s card waits on an answer as needing you', () => {
     receiveServerAttentionFrame('local', 'attention_notification', JSON.stringify({
       id: 'attn-1', key: 'node:p-1', kind: 'needs_input', reason: 'question', title: 'Agent needs your input', body: 'Trip',
       target: { type: 'node', nodeId: 'p-1', workspaceId: 'ws-p' }, createdAt: 1, claimedByWindowId: null, claimedAt: null,
     }));
     try {
       render(<TerminalWorkspaces onNav={vi.fn()} />);
-      expect(within(rowOf('ws-p')).getByText('Needs your answer')).toBeTruthy();
+      expect(within(rowOf('ws-p')).getByText('Needs you')).toBeTruthy();
       expect(within(rowOf('ws-p')).getByText('Pinned thread')).toBeTruthy();
       expect(screen.getByRole('button', { name: /2 needs you/ })).toBeTruthy();
     } finally {
@@ -474,7 +504,7 @@ describe('TerminalWorkspaces — phone', () => {
 
   it('searches names, paths and threads, and says why a workspace matched', () => {
     render(<TerminalWorkspaces onNav={vi.fn()} />);
-    const search = screen.getByRole('searchbox', { name: 'Filter workspaces' });
+    const search = openSearch();
     fireEvent.change(search, { target: { value: 'build' } });
     expect(phoneRows()).toEqual(['ws-f']);
     expect(screen.getByRole('status').textContent).toBe('1 workspace · 1 matching thread');

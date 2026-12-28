@@ -9,8 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { render, fireEvent, act, screen } from '@testing-library/react';
 import TPane from './TPane';
-import { BOT_PANE_CAPABILITIES } from './paneCapabilities';
-import { BotConversation } from './bots/BotConversation';
+import { BOT_MAIN_CAPABILITIES, BOT_PANE_CAPABILITIES } from './paneCapabilities';
 import type { ChatNodeState } from '../../state/chatTypes';
 
 if (typeof CSS === 'undefined') (globalThis as any).CSS = {};
@@ -210,7 +209,7 @@ describe('TPane capabilities', () => {
   });
 
   it('shows the transcript header above the messages, inside the scrolling transcript', async () => {
-    render(<BotConversation nodeId="n1" header={<div>Steps go here</div>} contentMaxWidth={640} />);
+    render(<TPane nodeId="n1" embedded capabilities={BOT_PANE_CAPABILITIES} transcriptHeader={<div>Steps go here</div>} contentMaxWidth={640} />);
     const messages = await screen.findByTestId('messages');
     const header = screen.getByText('Steps go here').closest<HTMLElement>('[data-pane-transcript-header]')!;
     expect(header.parentElement).toBe(messages.parentElement);
@@ -218,7 +217,39 @@ describe('TPane capabilities', () => {
     expect(header.compareDocumentPosition(messages) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // It takes the content column's width, as the messages do.
     expect(header.style.maxWidth).toBe('640px');
-    // BotConversation is the Bot pane: no switchers.
-    expect(switchers()).toEqual({ permission: false, model: false, agent: false });
+  });
+
+  it('keeps a Bot’s talk at its end while a card there grows after the reply, until the reader scrolls up', async () => {
+    const watchers = new Set<(entries: unknown[]) => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly changed: (entries: unknown[]) => void) { watchers.add(changed); }
+      observe() {}
+      unobserve() {}
+      disconnect() { watchers.delete(this.changed); }
+    });
+    mockNode.messages = [
+      { id: 'u', role: 'user', text: 'Add divide', toolCalls: [], createdAt: 1 }, { id: 'a', role: 'assistant', text: 'Started.', toolCalls: [], createdAt: 2 },
+    ] as unknown as ChatNodeState['messages'];
+    const grow = async (view: HTMLElement, height: number) => {
+      Object.defineProperty(view, 'scrollHeight', { configurable: true, value: height });
+      await act(async () => { for (const changed of [...watchers]) changed([]); });
+      return view.scrollTop;
+    };
+    try {
+      render(<TPane nodeId="n1" embedded capabilities={BOT_MAIN_CAPABILITIES} />);
+      const view = (await screen.findByTestId('messages')).closest<HTMLElement>('.terminal-pane__transcript')!;
+      Object.defineProperty(view, 'clientHeight', { configurable: true, value: 500 });
+      await grow(view, 1000);
+      // The pane has placed itself by now; only the talk's own following is left.
+      await act(() => new Promise((resolve) => { setTimeout(resolve, 1500); }));
+      expect(await grow(view, 1200)).toBe(700);
+      fireEvent.wheel(view, { deltaY: -300 });
+      view.scrollTop = 400;
+      fireEvent.scroll(view);
+      expect(await grow(view, 1400)).toBe(400);
+    } finally {
+      vi.unstubAllGlobals();
+      mockNode.messages = [];
+    }
   });
 });

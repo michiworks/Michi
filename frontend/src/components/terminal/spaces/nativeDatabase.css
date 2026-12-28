@@ -1,44 +1,37 @@
 /* A database shown as a block of a Space page (NativeDatabase presentation="page"):
-   its title and view kind head the block and the view shows bare. The view's bar
-   rides over the heading's right side, and the row controls show, while the
-   pointer or the keyboard is in the database or a menu of its bar is open, as a
-   block's toolbar does; a touch screen always shows them. Tokens only. */
-
-[data-native-database][data-presentation='page'] { position: relative; }
-/* The bar is placed against the whole block, heading included. */
-[data-presentation='page'] > .michi-db { position: static; }
-
-.native-db-head { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-bottom: 10px; }
-.native-db-head__tag { margin-left: auto; color: var(--term-mid); border-color: var(--term-line); background: var(--term-surface); }
-/* Each view ends where its rows do; a page's own spacing follows it. */
-[data-presentation='page'] :is(.michi-db-table, .michi-db-board, .michi-db-list, .michi-db-gallery, .michi-db-timeline, .michi-cal) { padding: 0; }
-[data-presentation='page'] .michi-db-empty { padding: 4px 0; }
-
-[data-presentation='page'] .michi-db__bar {
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: 1;
-  max-width: 100%;
-  padding: 0 0 0 12px;
-  border: 0;
-  background: var(--term-bg);
-}
+   its title heads the block, sharing the line with the view's tools. Those and
+   the ways to add a row or a column show while the pointer or the keyboard is
+   in the database or a menu of its bar is open, as a block's toolbar does; a
+   touch screen always shows them, on a line of their own where the title
+   leaves no room. Tokens only. */
 @media (hover: hover) {
-  [data-presentation='page'] :is(.michi-db__bar, .michi-db-th--check, .michi-db-td--check, .michi-db-th--add, .michi-db-new-row) {
+  [data-presentation='page'] :is(.michi-db__tools, .michi-db-th--add, .michi-db-new-row) {
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--t-quick) ease;
   }
+  /* At the line's end; until they show, the title has the whole line. */
+  [data-presentation='page'] .michi-db__tools { position: absolute; right: 0; flex: 0 1 auto; margin-left: auto; }
+  [data-presentation='page'] .michi-db__tools > .michi-threads__spacer { display: none; }
   /* An opened menu keeps them shown; a group's fold line left open (a task board's Done) is not one. */
-  [data-presentation='page']:is(:hover, :has(:focus-visible), :has([aria-expanded='true']:not(.t-fold-line__toggle))) :is(.michi-db__bar, .michi-db-th--check, .michi-db-td--check, .michi-db-th--add, .michi-db-new-row) {
+  [data-presentation='page']:is(:hover, :has(:focus-visible), :has([aria-expanded='true']:not(.t-fold-line__toggle))) :is(.michi-db__tools, .michi-db-th--add, .michi-db-new-row) {
     opacity: 1;
     pointer-events: auto;
   }
+  [data-presentation='page']:is(:hover, :has(:focus-visible), :has([aria-expanded='true']:not(.t-fold-line__toggle))) .michi-db__tools { position: static; }
+}
+@media (hover: none) {
+  [data-presentation='page'] .michi-db__bar { flex-wrap: wrap; }
 }
 
-/* A task board's head counts its tasks; its notes sit above the view. */
-.native-db-head__count { color: var(--term-muted); }
+/* Read-only rows: a plain table with nothing to pick, so no checkbox beside them. */
+.michi-db[data-read-only] { --db-check: 0px; --db-hang: 0px; }
+.michi-db[data-read-only] .michi-db-th { height: 33px; padding: 0 10px; color: var(--term-muted); }
+.michi-db[data-read-only] .michi-db-td { padding-block: 6.5px; line-height: 20px; }
+.michi-db[data-read-only] :is(.michi-db-th, .michi-db-td):first-child { padding-left: 0; }
+
+/* What the database has to say, with the buttons that answer it. */
+.native-db-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 8px; }
 .native-db-hint { margin: 0 0 8px; color: var(--term-muted); font-size: var(--fs-sm); }
 
 .native-task-view__empty { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

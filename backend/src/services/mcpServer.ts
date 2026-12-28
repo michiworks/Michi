@@ -74,6 +74,7 @@ import {
     sendToThreadTool,
 } from "../agents/threadMessageTool";
 import { SHOW_TO_USER_TOOL, showToUserTool } from "../agents/showToUser";
+import { STEPS_TOOL, stepsTool } from "../agents/stepsTool";
 import {
     LIST_READY_MODELS_TOOL,
     PROPOSE_MULTI_MODEL_PLAN_TOOL,
@@ -123,7 +124,6 @@ import { selfLoopbackBase } from "./remoteAccess";
 import { SET_BRANCH_OVERVIEW_DESCRIPTION, SET_FOLLOW_UPS_DESCRIPTION } from "../agents/turnMetadataText";
 import { PROPOSE_WORKFLOW_TOOL, proposeWorkflowTool, RUN_WORKFLOW_TOOL, runWorkflowTool } from "../agents/workflowScriptTool";
 import { LOCAL_AGENT_OWNER_ID } from "./agentOwner";
-import { botServices, type BotServices } from './bots';
 import { BOT_TOOLS, BOT_TOOLS_READY, assertBotToolAllowed, botCallerForSession, botToolAllowed, botToolFailure, runBotTool } from '../agents/botTools';
 
 function paramToZod(spec: ParamSpec): z.ZodTypeAny {
@@ -159,9 +159,21 @@ function fieldToZod(field: ParamField): z.ZodTypeAny {
     return field.optional ? schema.optional() : schema;
 }
 
+/**
+ * The MCP host builds a slot's catalog again for every request, so that who
+ * may see and call a tool is always current. Converting the tools' argument
+ * definitions was nearly all of that work, and definitions are constants:
+ * each is converted once, here, in wireInputSchema's cache and in
+ * maintenanceZodShape. A definition made anew is another key.
+ */
+const zodShapes = new WeakMap<ParamObjectShape, Record<string, z.ZodTypeAny>>();
+
 function paramObjectToZodShape(parameters: ParamObjectShape): Record<string, z.ZodTypeAny> {
+    const known = zodShapes.get(parameters);
+    if (known) return known;
     const shape: Record<string, z.ZodTypeAny> = {};
     for (const [k, v] of Object.entries(parameters.object)) shape[k] = fieldToZod(v);
+    zodShapes.set(parameters, shape);
     return shape;
 }
 
@@ -231,7 +243,7 @@ export class McpSlotRegistry implements McpSlotProvider {
             maxBodyBytes: JSON_BODY_LIMIT_BYTES,
             log: (level, msg, data) => log[level]("mcp", msg, data),
         });
-        this.host.registerToolSource((view) => michiToolCatalog(view.binding).map(hostToolDef));
+        this.host.registerToolSource((view) => slotToolDefs(view.binding));
         this.provider = createMcpSlotProvider(this.host, {
             sessionAnchorDescription: SESSION_ANCHOR_DESCRIPTION,
         });
@@ -490,6 +502,42 @@ function maintenanceJsonSchemaShape(schema: Record<string, unknown>): z.ZodTypeA
     }
 }
 
+/** The schemas written here rather than converted: constants, for the reuse at zodShapes. */
+const SUBMIT_RESULT_INPUT = { value: z.record(z.string(), z.unknown()).describe("The result: the JSON object the schema in your task asks for.") };
+const FOLLOW_UPS_INPUT = { follow_ups: z.array(z.string().min(1)).min(1).max(3) };
+const BRANCH_OVERVIEW_INPUT = { overview: z.string().min(1).max(4000) };
+const ASK_USER_INPUT = {
+    questions: z.array(z.object({
+        question: z.string().describe("The question to ask the user."),
+        header: z.string().optional().describe("Short label (max 12 chars) displayed as a chip/tag."),
+        options: z.array(z.object({
+            label: z.string().describe("Display text for this option (1-5 words)."),
+            description: z.string().optional().describe("Explanation of what this option means."),
+        })).min(2).max(4).optional().describe("Available choices (2-4 options). Leave out when the question has a field."),
+        multiSelect: z.boolean().default(false).describe("Allow multiple selections."),
+        // The field's own rules (a slider's range, a default that fits) are parseAskUserQuestions'.
+        field: z.fromJSONSchema({ ...FORM_FIELD_JSON_SCHEMA, description: "Instead of options: one control whose typed value is the answer." }).optional(),
+    })).min(1).max(4).describe("Questions to ask (1-4)."),
+};
+
+type MaintenanceParameters = { properties: Record<string, unknown>; required: readonly string[] };
+
+/** By content: createMaintenanceTools and its siblings make their definitions anew on every call. */
+const maintenanceZodShapes = new Map<string, Record<string, z.ZodTypeAny>>();
+
+function maintenanceZodShape(parameters: MaintenanceParameters): Record<string, z.ZodTypeAny> {
+    const key = JSON.stringify([parameters.properties, parameters.required]);
+    const known = maintenanceZodShapes.get(key);
+    if (known) return known;
+    const required = new Set(parameters.required);
+    const shape: Record<string, z.ZodTypeAny> = Object.fromEntries(Object.entries(parameters.properties).map(([name, schema]) => {
+        const field = maintenanceJsonSchemaToZod(schema as Record<string, unknown>);
+        return [name, required.has(name) ? field : field.optional()];
+    }));
+    maintenanceZodShapes.set(key, shape);
+    return shape;
+}
+
 function registerMaintenanceTools(registerTool: AddTool, slot: McpSlot): void {
     if (!slot.getActiveMaintenanceExecutionContext) return;
     const getContext = () => slot.getActiveMaintenanceExecutionContext?.() ?? null;
@@ -518,12 +566,7 @@ function registerMaintenanceTools(registerTool: AddTool, slot: McpSlot): void {
     for (const tool of tools) {
         // The slot's allow-list (its profile) picks one closed toolset: Pages maintenance or automatic memory.
         if (!(META_AGENT_MAINTENANCE_TOOL_NAMES.includes(tool.name) || isMemoryExtractionToolName(tool.name)) || !isToolExposed(slot, tool.name)) continue;
-        const properties = Object.fromEntries(Object.entries(tool.parameters.properties).map(([key, schema]) =>
-            [key, maintenanceJsonSchemaToZod(schema as Record<string, unknown>)]));
-        const required = new Set(tool.parameters.required);
-        const inputSchema: Record<string, z.ZodTypeAny> = Object.fromEntries(Object.entries(properties).map(([key, field]) =>
-            [key, required.has(key) ? field : field.optional()]));
-        registerTool(tool.name, { description: tool.description, inputSchema }, async (args, extra) => {
+        registerTool(tool.name, { description: tool.description, inputSchema: maintenanceZodShape(tool.parameters) }, async (args, extra) => {
             const result = await tool.execute(args, extra?.signal);
             return result;
         });
@@ -639,14 +682,14 @@ interface ToolConfig {
  * included (workflowLaneRefusal), and so is a read-only Agent Run
  * (readOnlyRunRefusal).
  */
-function taintGated(slot: McpSlot, name: string, handler: ToolHandler, services: BotServices, botNode: boolean): ToolHandler {
+function taintGated(slot: McpSlot, name: string, handler: ToolHandler, botNode: boolean): ToolHandler {
     if (!botNode && (name === SEND_TO_THREAD_TOOL || !taintGatedMichiTool(name)) && !laneRefusedMichiTool(name)) return handler;
     return async (args, extra) => {
         const nodeId = resolveSlotBinding(slot).nodeId;
         const refusal = workflowLaneRefusal(nodeId, name) ?? readOnlyRunRefusal(slot.owner, name);
         if (refusal) return { content: [{ type: "text" as const, text: `REFUSED: ${refusal}` }], isError: true };
         const caller = botCallerForSession({ ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId,
-            turnId: slot.getActivePageTurnAttribution?.()?.turnId }, services);
+            turnId: slot.getActivePageTurnAttribution?.()?.turnId });
         const gate = taintedMichiToolGate(nodeId, name, args, !!caller);
         if (gate.kind === "refuse") return { content: [{ type: "text" as const, text: `REFUSED: ${gate.reason}` }], isError: true };
         if (gate.kind === "ask") {
@@ -654,7 +697,7 @@ function taintGated(slot: McpSlot, name: string, handler: ToolHandler, services:
             if (refused) return refused;
             if (caller) {
                 const current = botCallerForSession({ ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId,
-                    turnId: slot.getActivePageTurnAttribution?.()?.turnId }, services);
+                    turnId: slot.getActivePageTurnAttribution?.()?.turnId });
                 if (!caller.turnId || current?.nodeId !== caller.nodeId || current.ownerUserId !== caller.ownerUserId
                     || current.botId !== caller.botId || current.turnId !== caller.turnId) {
                     return { content: [{ type: 'text' as const, text: 'The requesting Bot turn ended; the tool did not run.' }], isError: true };
@@ -679,18 +722,18 @@ type AddTool = (name: string, config: ToolConfig, handler: ToolHandler) => void;
  * context file writes. Evaluated on every tools/list and tools/call (the
  * host's tool source), so catalog gates read the slot as it is then.
  */
-function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): MichiTool[] {
+function michiToolCatalog(slot: McpSlot): MichiTool[] {
     const tools: MichiTool[] = [];
     const caller = () => botCallerForSession({
         ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId,
         turnId: slot.getActivePageTurnAttribution?.()?.turnId,
-    }, services);
+    });
     const boundBot = slot.sessionGroupCatalog ? null : caller();
     // A slot that is not serving (McpSlot.isServing) refuses every call.
     const registerTool: AddTool = (name, config, rawHandler) => {
         if (!botToolAllowed(name, boundBot) && !(slot.sessionGroupCatalog && botModeFeature.isEnabled() && BOT_TOOLS_READY.has(name))) return;
         const isServing = slot.isServing;
-        const gated = taintGated(slot, name, rawHandler, services, !!boundBot);
+        const gated = taintGated(slot, name, rawHandler, !!boundBot);
         // Synchronous like the handler it wraps: an extra await here reorders
         // the call against work its handler starts (a thread wake's delivery).
         const handler: ToolHandler = (args, extra) => {
@@ -732,8 +775,8 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
     for (const tool of BOT_TOOLS) {
         if (!BOT_TOOLS_READY.has(tool.name) || !exposes(tool.name)) continue;
         registerTool(tool.name, {
-            description: tool.description, inputSchema: paramObjectToZodShape(tool.parameters),
-        }, (args, extra) => runBotTool(tool.name, caller(), args ?? {}, { toolCallId: extra?.toolCallId }, services));
+            description: tool.description, inputSchema: paramObjectToZodShape(tool.parameters), loadUpFront: true,
+        }, (args, extra) => runBotTool(tool.name, caller(), args ?? {}, { toolCallId: extra?.toolCallId }));
     }
 
     const builtinRegistration = (name: string) => {
@@ -761,7 +804,7 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
                 ownerKind: slot.owner ? hostOwner(slot.owner).kind : null,
                 getActivePageTurnAttribution: slot.getActivePageTurnAttribution,
                 cwd: slot.cwd,
-            }, args, services);
+            }, args);
         });
     }
 
@@ -923,7 +966,7 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
             SUBMIT_RESULT_TOOL,
             {
                 description: SUBMIT_RESULT_DESCRIPTION,
-                inputSchema: { value: z.record(z.string(), z.unknown()).describe("The result: the JSON object the schema in your task asks for.") },
+                inputSchema: SUBMIT_RESULT_INPUT,
             },
             async (args) => {
                 const step = workflowStepFor(isRunOwner(slot.owner) ? { attemptKey: slot.owner!.key } : { nodeId: resolveSlotBinding(slot).nodeId ?? null });
@@ -938,9 +981,7 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
             "set_follow_ups",
             {
                 description: SET_FOLLOW_UPS_DESCRIPTION,
-                inputSchema: {
-                    follow_ups: z.array(z.string().min(1)).min(1).max(3),
-                },
+                inputSchema: FOLLOW_UPS_INPUT,
             },
             async (args) => {
                 const cleaned = (Array.isArray(args?.follow_ups) ? args.follow_ups : [])
@@ -960,9 +1001,7 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
             "set_branch_overview",
             {
                 description: SET_BRANCH_OVERVIEW_DESCRIPTION,
-                inputSchema: {
-                    overview: z.string().min(1).max(4000),
-                },
+                inputSchema: BRANCH_OVERVIEW_INPUT,
             },
             async (args) => {
                 const overview = typeof args?.overview === "string" ? args.overview.trim() : "";
@@ -1211,6 +1250,20 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
         }, args),
     );
 
+    // The reply's steps card (agents/stepsTool.ts), while Settings › Experimental has it on. The prompt says when to
+    // write steps, so a client that defers tool definitions loads this one up front.
+    const stepsSpec = listEnabledBuiltinTools().find((tool) => tool.name === STEPS_TOOL);
+    if (stepsSpec && !isRunOwner(slot.owner) && exposes(STEPS_TOOL)) registerTool(
+        STEPS_TOOL,
+        {
+            description: stepsSpec.description,
+            inputSchema: builtinToZodShape(stepsSpec),
+            annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+            loadUpFront: true,
+        },
+        async (args) => stepsTool(args),
+    );
+
     // Multi-model plans. Chat slots only: the caller is the slot's bound
     // node, and the handler refuses what the catalog cannot see at list time
     // (Kiro v3's shared session-group catalog, warm slots, a branch of a plan).
@@ -1339,19 +1392,7 @@ function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): M
         ASK_USER_TOOL,
         {
             description: ASK_USER_DESCRIPTION,
-            inputSchema: {
-                questions: z.array(z.object({
-                    question: z.string().describe("The question to ask the user."),
-                    header: z.string().optional().describe("Short label (max 12 chars) displayed as a chip/tag."),
-                    options: z.array(z.object({
-                        label: z.string().describe("Display text for this option (1-5 words)."),
-                        description: z.string().optional().describe("Explanation of what this option means."),
-                    })).min(2).max(4).optional().describe("Available choices (2-4 options). Leave out when the question has a field."),
-                    multiSelect: z.boolean().default(false).describe("Allow multiple selections."),
-                    // The field's own rules (a slider's range, a default that fits) are parseAskUserQuestions'.
-                    field: z.fromJSONSchema({ ...FORM_FIELD_JSON_SCHEMA, description: "Instead of options: one control whose typed value is the answer." }).optional(),
-                })).min(1).max(4).describe("Questions to ask (1-4)."),
-            },
+            inputSchema: ASK_USER_INPUT,
         },
         async (args, extra) => {
             // zod checks types and counts; blank text is the shared rule's to reject.
@@ -1422,17 +1463,28 @@ function registerAgentRunTools(registerTool: AddTool, invoker: AgentRunToolInvok
 
 const EMPTY_OBJECT_JSON_SCHEMA: JsonSchemaObject = { type: "object", properties: {} };
 
-/** The zod schema McpServer.registerTool keeps for a config's inputSchema. */
+const toolZodSchemas = new WeakMap<ToolInputSchema, AnySchema>();
+const wireInputSchemas = new WeakMap<AnySchema, JsonSchemaObject>();
+
+/** The zod schema McpServer.registerTool keeps for a config's inputSchema; one per inputSchema (zodShapes). */
 function toolZodSchema(schema: ToolInputSchema): AnySchema {
-    return schema instanceof z.ZodType ? schema as AnySchema : objectFromShape(schema as ZodRawShapeCompat);
+    if (schema instanceof z.ZodType) return schema as AnySchema;
+    let object = toolZodSchemas.get(schema);
+    if (!object) toolZodSchemas.set(schema, object = objectFromShape(schema as ZodRawShapeCompat));
+    return object;
 }
 
-/** The JSON Schema McpServer's tools/list renders for that zod schema. */
+/** The JSON Schema McpServer's tools/list renders for that zod schema; one per zod schema, never changed (zodShapes). */
 function wireInputSchema(schema: AnySchema): JsonSchemaObject {
-    const object = normalizeObjectSchema(schema);
-    return object
-        ? toJsonSchemaCompat(object, { strictUnions: true, pipeStrategy: "input" }) as JsonSchemaObject
-        : EMPTY_OBJECT_JSON_SCHEMA;
+    let wire = wireInputSchemas.get(schema);
+    if (!wire) {
+        const object = normalizeObjectSchema(schema);
+        wire = object
+            ? toJsonSchemaCompat(object, { strictUnions: true, pipeStrategy: "input" }) as JsonSchemaObject
+            : EMPTY_OBJECT_JSON_SCHEMA;
+        wireInputSchemas.set(schema, wire);
+    }
+    return wire;
 }
 
 /**
@@ -1488,6 +1540,11 @@ function hostToolDef(tool: MichiTool): HostToolDef<McpSlot> {
     };
 }
 
+/** What the host serves for a slot now, built for each request. Exported for tests. */
+export function slotToolDefs(slot: McpSlot): HostToolDef<McpSlot>[] {
+    return michiToolCatalog(slot).map(hostToolDef);
+}
+
 /**
  * The slot's catalog (michiToolCatalog) as an SDK McpServer. Exists only for
  * tests and compatibility, which read its `_registeredTools` or connect it to
@@ -1499,10 +1556,10 @@ function hostToolDef(tool: MichiTool): HostToolDef<McpSlot> {
  * (keepArgumentErrorText).
  * @testonly
  */
-export function buildMcpServerForSlot(slot: McpSlot, sessionAnchor?: string, services: BotServices = botServices): McpServer {
+export function buildMcpServerForSlot(slot: McpSlot, sessionAnchor?: string): McpServer {
     const server = new McpServer({ name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION });
     keepArgumentErrorText(server);
-    for (const tool of michiToolCatalog(slot, services)) {
+    for (const tool of michiToolCatalog(slot)) {
         const { config, handler } = sessionAnchor === undefined ? tool : anchoredTool(tool, sessionAnchor);
         // Up-front loading is the host's tools/list's to say (with the slot's client key); the SDK server takes no such field.
         const { loadUpFront: _loadUpFront, ...sdkConfig } = config;

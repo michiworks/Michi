@@ -579,229 +579,41 @@ index idx_block_submissions_node on block_submissions; origin c; partial (node_i
 index idx_block_submissions_page on block_submissions; origin c; partial (page_id)
   | CREATE INDEX idx_block_submissions_page ON block_submissions (page_id) WHERE page_id IS NOT NULL
 index sqlite_autoindex_block_submissions_1 on block_submissions; unique; origin pk (owner_user_id, workspace_id, host_key, block_id, signature)
-table bot_approval_reviews
-  | CREATE TABLE bot_approval_reviews (
-  | owner_user_id TEXT NOT NULL,
-  | interaction_id TEXT NOT NULL,
-  | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  | bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
-  | database_id TEXT NOT NULL,
-  | row_id TEXT NOT NULL,
-  | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-  | turn_id TEXT NOT NULL,
-  | request_id INTEGER NOT NULL,
-  | channel TEXT NOT NULL CHECK (channel IN ('permission', 'user_input')),
-  | action TEXT NOT NULL CHECK (json_valid(action)),
-  | options TEXT NOT NULL CHECK (json_valid(options)),
-  | verdict TEXT NOT NULL CHECK (json_valid(verdict)),
-  | egress INTEGER NOT NULL CHECK (egress IN (0, 1)),
-  | tier TEXT NOT NULL CHECK (tier IN ('ask', 'approve_for_me', 'trust', 'yolo')),
-  | state TEXT NOT NULL CHECK (state IN ('pending', 'recommended', 'answered', 'stale')),
-  | judgment TEXT CHECK (judgment IS NULL OR judgment IN ('block', 'recommend_allow', 'recommend_deny', 'approve')),
-  | reason TEXT,
-  | wake_id TEXT,
-  | review_turn_id TEXT,
-  | created_at INTEGER NOT NULL,
-  | updated_at INTEGER NOT NULL,
-  | PRIMARY KEY (owner_user_id, interaction_id),
-  | FOREIGN KEY (database_id, row_id) REFERENCES bot_tasks(database_id, row_id) ON DELETE CASCADE
+table bot_routine_misses
+  | CREATE TABLE bot_routine_misses (
+  | job_id TEXT NOT NULL REFERENCES scheduled_jobs(id) ON DELETE CASCADE,
+  | at INTEGER NOT NULL,
+  | PRIMARY KEY (job_id, at)
   | )
-  column 0 owner_user_id TEXT; not null; pk 1
-  column 1 interaction_id TEXT; not null; pk 2
-  column 2 workspace_id TEXT; not null
-  column 3 bot_id TEXT; not null
-  column 4 database_id TEXT; not null
-  column 5 row_id TEXT; not null
-  column 6 node_id TEXT; not null
-  column 7 turn_id TEXT; not null
-  column 8 request_id INTEGER; not null
-  column 9 channel TEXT; not null
-  column 10 action TEXT; not null
-  column 11 options TEXT; not null
-  column 12 verdict TEXT; not null
-  column 13 egress INTEGER; not null
-  column 14 tier TEXT; not null
-  column 15 state TEXT; not null
-  column 16 judgment TEXT
-  column 17 reason TEXT
-  column 18 wake_id TEXT
-  column 19 review_turn_id TEXT
-  column 20 created_at INTEGER; not null
-  column 21 updated_at INTEGER; not null
-  foreign key 0.0 database_id -> bot_tasks(database_id); on update NO ACTION; on delete CASCADE; match NONE
-  foreign key 0.1 row_id -> bot_tasks(row_id); on update NO ACTION; on delete CASCADE; match NONE
-  foreign key 1.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
-  foreign key 2.0 bot_id -> bots(id); on update NO ACTION; on delete CASCADE; match NONE
-  foreign key 3.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
-index idx_bot_approval_pending on bot_approval_reviews; origin c (owner_user_id, bot_id, state)
-  | CREATE INDEX idx_bot_approval_pending ON bot_approval_reviews (owner_user_id, bot_id, state)
-index sqlite_autoindex_bot_approval_reviews_1 on bot_approval_reviews; unique; origin pk (owner_user_id, interaction_id)
-table bot_ledger_cursors
-  | CREATE TABLE bot_ledger_cursors (
-  | reader_bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
-  | source_bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
-  | owner_user_id TEXT NOT NULL,
-  | last_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_seq >= 0),
-  | updated_at INTEGER NOT NULL,
-  | PRIMARY KEY (reader_bot_id, source_bot_id)
+  column 0 job_id TEXT; not null; pk 1
+  column 1 at INTEGER; not null; pk 2
+  foreign key 0.0 job_id -> scheduled_jobs(id); on update NO ACTION; on delete CASCADE; match NONE
+index sqlite_autoindex_bot_routine_misses_1 on bot_routine_misses; unique; origin pk (job_id, at)
+table bot_routine_state
+  | CREATE TABLE bot_routine_state (
+  | job_id TEXT PRIMARY KEY NOT NULL REFERENCES scheduled_jobs(id) ON DELETE CASCADE,
+  | retry_of TEXT,
+  | resume_at INTEGER,
+  | cause_ref TEXT,
+  | question TEXT,
+  | detail TEXT,
+  | task_id TEXT,
+  | decision_id TEXT,
+  | catchup INTEGER NOT NULL DEFAULT 0 CHECK (catchup IN (0, 1))
   | )
-  column 0 reader_bot_id TEXT; not null; pk 1
-  column 1 source_bot_id TEXT; not null; pk 2
-  column 2 owner_user_id TEXT; not null
-  column 3 last_seq INTEGER; not null; default 0
-  column 4 updated_at INTEGER; not null
-  foreign key 0.0 source_bot_id -> bots(id); on update NO ACTION; on delete CASCADE; match NONE
-  foreign key 1.0 reader_bot_id -> bots(id); on update NO ACTION; on delete CASCADE; match NONE
-index sqlite_autoindex_bot_ledger_cursors_1 on bot_ledger_cursors; unique; origin pk (reader_bot_id, source_bot_id)
-table bot_ledger_lines
-  | CREATE TABLE bot_ledger_lines (
-  | seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  | bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
-  | owner_user_id TEXT NOT NULL,
-  | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  | event_key TEXT NOT NULL,
-  | kind TEXT NOT NULL,
-  | text TEXT NOT NULL,
-  | node_id TEXT,
-  | database_id TEXT,
-  | row_id TEXT,
-  | message_id TEXT,
-  | request_id TEXT,
-  | created_at INTEGER NOT NULL,
-  | UNIQUE (bot_id, event_key)
-  | )
-  column 0 seq INTEGER; pk 1
-  column 1 bot_id TEXT; not null
-  column 2 owner_user_id TEXT; not null
-  column 3 workspace_id TEXT; not null
-  column 4 event_key TEXT; not null
-  column 5 kind TEXT; not null
-  column 6 text TEXT; not null
-  column 7 node_id TEXT
-  column 8 database_id TEXT
-  column 9 row_id TEXT
-  column 10 message_id TEXT
-  column 11 request_id TEXT
-  column 12 created_at INTEGER; not null
-  foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
-  foreign key 1.0 bot_id -> bots(id); on update NO ACTION; on delete CASCADE; match NONE
-index idx_bot_ledger_delta on bot_ledger_lines; origin c (owner_user_id, bot_id, seq)
-  | CREATE INDEX idx_bot_ledger_delta ON bot_ledger_lines (owner_user_id, bot_id, seq)
-index sqlite_autoindex_bot_ledger_lines_1 on bot_ledger_lines; unique; origin u (bot_id, event_key)
-table bot_read_scopes
-  | CREATE TABLE bot_read_scopes (
-  | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-  | turn_id TEXT NOT NULL,
-  | exclusions TEXT NOT NULL,
-  | PRIMARY KEY (node_id, turn_id)
-  | )
-  column 0 node_id TEXT; not null; pk 1
-  column 1 turn_id TEXT; not null; pk 2
-  column 2 exclusions TEXT; not null
-  foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
-index sqlite_autoindex_bot_read_scopes_1 on bot_read_scopes; unique; origin pk (node_id, turn_id)
-table bot_step_writes
-  | CREATE TABLE bot_step_writes (
-  | database_id TEXT NOT NULL REFERENCES page_databases(id) ON DELETE CASCADE,
-  | row_id TEXT NOT NULL,
-  | source_key TEXT NOT NULL,
-  | step_id TEXT NOT NULL REFERENCES task_steps(id) ON DELETE CASCADE,
-  | PRIMARY KEY (database_id, row_id, source_key)
-  | )
-  column 0 database_id TEXT; not null; pk 1
-  column 1 row_id TEXT; not null; pk 2
-  column 2 source_key TEXT; not null; pk 3
-  column 3 step_id TEXT; not null
-  foreign key 0.0 step_id -> task_steps(id); on update NO ACTION; on delete CASCADE; match NONE
-  foreign key 1.0 database_id -> page_databases(id); on update NO ACTION; on delete CASCADE; match NONE
-index sqlite_autoindex_bot_step_writes_1 on bot_step_writes; unique; origin pk (database_id, row_id, source_key)
-table bot_tasks
-  | CREATE TABLE bot_tasks (
-  | database_id TEXT NOT NULL REFERENCES page_databases(id) ON DELETE CASCADE,
-  | row_id TEXT NOT NULL,
-  | owner_user_id TEXT NOT NULL,
-  | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  | bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE RESTRICT,
-  | session_node_id TEXT UNIQUE REFERENCES nodes(id) ON DELETE SET NULL,
-  | title TEXT NOT NULL,
-  | goal TEXT NOT NULL DEFAULT '',
-  | state TEXT NOT NULL DEFAULT 'running'
-  | CHECK (state IN ('idle', 'running', 'asking_bot', 'waiting_user', 'done', 'failed', 'stopped')),
-  | origin TEXT NOT NULL CHECK (origin IN ('bot', 'user', 'handoff', 'routine')),
-  | requester_bot_id TEXT REFERENCES bots(id) ON DELETE SET NULL,
-  | reply_to TEXT CHECK (reply_to IS NULL OR json_valid(reply_to)),
-  | request TEXT CHECK (request IS NULL OR json_valid(request)),
-  | result TEXT,
-  | error TEXT,
-  | operation_id TEXT,
-  | started_at INTEGER NOT NULL,
-  | ended_at INTEGER,
-  | updated_at INTEGER NOT NULL, transition_seq INTEGER NOT NULL DEFAULT 0, episode_step_seq INTEGER NOT NULL DEFAULT 0, parent_message TEXT CHECK (parent_message IS NULL OR json_valid(parent_message)),
-  | PRIMARY KEY (database_id, row_id)
-  | )
-  column 0 database_id TEXT; not null; pk 1
-  column 1 row_id TEXT; not null; pk 2
-  column 2 owner_user_id TEXT; not null
-  column 3 workspace_id TEXT; not null
-  column 4 bot_id TEXT; not null
-  column 5 session_node_id TEXT
-  column 6 title TEXT; not null
-  column 7 goal TEXT; not null; default ''
-  column 8 state TEXT; not null; default 'running'
-  column 9 origin TEXT; not null
-  column 10 requester_bot_id TEXT
-  column 11 reply_to TEXT
-  column 12 request TEXT
-  column 13 result TEXT
-  column 14 error TEXT
-  column 15 operation_id TEXT
-  column 16 started_at INTEGER; not null
-  column 17 ended_at INTEGER
-  column 18 updated_at INTEGER; not null
-  column 19 transition_seq INTEGER; not null; default 0
-  column 20 episode_step_seq INTEGER; not null; default 0
-  column 21 parent_message TEXT
-  foreign key 0.0 requester_bot_id -> bots(id); on update NO ACTION; on delete SET NULL; match NONE
-  foreign key 1.0 session_node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
-  foreign key 2.0 bot_id -> bots(id); on update NO ACTION; on delete RESTRICT; match NONE
-  foreign key 3.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
-  foreign key 4.0 database_id -> page_databases(id); on update NO ACTION; on delete CASCADE; match NONE
-index idx_bot_tasks_bot on bot_tasks; origin c (owner_user_id, bot_id, updated_at)
-  | CREATE INDEX idx_bot_tasks_bot ON bot_tasks (owner_user_id, bot_id, updated_at)
-index idx_bot_tasks_operation on bot_tasks; unique; origin c; partial (owner_user_id, operation_id)
-  | CREATE UNIQUE INDEX idx_bot_tasks_operation
-  | ON bot_tasks (owner_user_id, operation_id) WHERE operation_id IS NOT NULL
-index idx_bot_tasks_requester on bot_tasks; origin c; partial (requester_bot_id, updated_at)
-  | CREATE INDEX idx_bot_tasks_requester
-  | ON bot_tasks (requester_bot_id, updated_at) WHERE requester_bot_id IS NOT NULL
-index sqlite_autoindex_bot_tasks_1 on bot_tasks; unique; origin u (session_node_id)
-index sqlite_autoindex_bot_tasks_2 on bot_tasks; unique; origin pk (database_id, row_id)
-table bot_wake_batches
-  | CREATE TABLE bot_wake_batches (
-  | wake_id TEXT PRIMARY KEY,
-  | sealed INTEGER NOT NULL DEFAULT 0
-  | )
-  column 0 wake_id TEXT; pk 1
-  column 1 sealed INTEGER; not null; default 0
-index sqlite_autoindex_bot_wake_batches_1 on bot_wake_batches; unique; origin pk (wake_id)
-table bot_wake_reasons
-  | CREATE TABLE bot_wake_reasons (
-  | owner_user_id TEXT NOT NULL,
-  | bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
-  | event_key TEXT NOT NULL,
-  | wake_id TEXT NOT NULL,
-  | input TEXT NOT NULL,
-  | PRIMARY KEY (bot_id, event_key)
-  | )
-  column 0 owner_user_id TEXT; not null
-  column 1 bot_id TEXT; not null; pk 1
-  column 2 event_key TEXT; not null; pk 2
-  column 3 wake_id TEXT; not null
-  column 4 input TEXT; not null
-  foreign key 0.0 bot_id -> bots(id); on update NO ACTION; on delete CASCADE; match NONE
-index idx_bot_wake_reasons_wake on bot_wake_reasons; origin c (wake_id)
-  | CREATE INDEX idx_bot_wake_reasons_wake ON bot_wake_reasons(wake_id)
-index sqlite_autoindex_bot_wake_reasons_1 on bot_wake_reasons; unique; origin pk (bot_id, event_key)
+  column 0 job_id TEXT; not null; pk 1
+  column 1 retry_of TEXT
+  column 2 resume_at INTEGER
+  column 3 cause_ref TEXT
+  column 4 question TEXT
+  column 5 detail TEXT
+  column 6 task_id TEXT
+  column 7 decision_id TEXT
+  column 8 catchup INTEGER; not null; default 0
+  foreign key 0.0 job_id -> scheduled_jobs(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_bot_routine_cause on bot_routine_state; origin c; partial (cause_ref)
+  | CREATE INDEX idx_bot_routine_cause ON bot_routine_state(cause_ref) WHERE cause_ref IS NOT NULL
+index sqlite_autoindex_bot_routine_state_1 on bot_routine_state; unique; origin pk (job_id)
 table bots
   | CREATE TABLE bots (
   | id TEXT PRIMARY KEY NOT NULL,
@@ -809,45 +621,36 @@ table bots
   | name TEXT NOT NULL,
   | name_key TEXT NOT NULL,
   | role_text TEXT NOT NULL DEFAULT '',
-  | shape TEXT NOT NULL
-  | CHECK (shape IN ('michi', 'hex', 'diamond', 'triangle', 'circle', 'square')),
-  | color TEXT CHECK (color IS NULL OR color IN ('c1', 'c2', 'c3', 'c4', 'c5')),
   | builtin INTEGER NOT NULL DEFAULT 0 CHECK (builtin IN (0, 1)),
   | main_node_id TEXT UNIQUE REFERENCES nodes(id) ON DELETE SET NULL,
   | default_workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
   | runtime_profile TEXT NOT NULL CHECK (json_valid(runtime_profile)),
   | permission_tier TEXT NOT NULL DEFAULT 'ask'
   | CHECK (permission_tier IN ('ask', 'approve_for_me', 'trust', 'yolo')),
-  | memory_mode TEXT NOT NULL DEFAULT 'own' CHECK (memory_mode IN ('own', 'shared')),
-  | memory TEXT NOT NULL DEFAULT '',
-  | read_exclusions TEXT NOT NULL DEFAULT '[]'
-  | CHECK (json_valid(read_exclusions) AND json_type(read_exclusions) = 'array'),
   | position INTEGER NOT NULL DEFAULT 0,
   | revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
   | created_at INTEGER NOT NULL,
   | updated_at INTEGER NOT NULL,
   | archived_at INTEGER
-  | )
+  | , seed TEXT, hue INTEGER, scope TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(scope) AND json_type(scope) = 'array'))
   column 0 id TEXT; not null; pk 1
   column 1 owner_user_id TEXT; not null
   column 2 name TEXT; not null
   column 3 name_key TEXT; not null
   column 4 role_text TEXT; not null; default ''
-  column 5 shape TEXT; not null
-  column 6 color TEXT
-  column 7 builtin INTEGER; not null; default 0
-  column 8 main_node_id TEXT
-  column 9 default_workspace_id TEXT
-  column 10 runtime_profile TEXT; not null
-  column 11 permission_tier TEXT; not null; default 'ask'
-  column 12 memory_mode TEXT; not null; default 'own'
-  column 13 memory TEXT; not null; default ''
-  column 14 read_exclusions TEXT; not null; default '[]'
-  column 15 position INTEGER; not null; default 0
-  column 16 revision INTEGER; not null; default 1
-  column 17 created_at INTEGER; not null
-  column 18 updated_at INTEGER; not null
-  column 19 archived_at INTEGER
+  column 5 builtin INTEGER; not null; default 0
+  column 6 main_node_id TEXT
+  column 7 default_workspace_id TEXT
+  column 8 runtime_profile TEXT; not null
+  column 9 permission_tier TEXT; not null; default 'ask'
+  column 10 position INTEGER; not null; default 0
+  column 11 revision INTEGER; not null; default 1
+  column 12 created_at INTEGER; not null
+  column 13 updated_at INTEGER; not null
+  column 14 archived_at INTEGER
+  column 15 seed TEXT
+  column 16 hue INTEGER
+  column 17 scope TEXT; not null; default '[]'
   foreign key 0.0 default_workspace_id -> workspaces(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 1.0 main_node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
 index idx_bots_owner_builtin on bots; unique; origin c; partial (owner_user_id)
@@ -1415,6 +1218,69 @@ index idx_cr_follows_watching on cr_follows; origin c; partial (cr)
   | CREATE INDEX idx_cr_follows_watching ON cr_follows (cr) WHERE state = 'watching'
 index sqlite_autoindex_cr_follows_1 on cr_follows; unique; origin pk (id)
 index sqlite_autoindex_cr_follows_2 on cr_follows; unique; origin u (node_id, cr)
+table decisions
+  | CREATE TABLE decisions (
+  | id TEXT PRIMARY KEY NOT NULL,
+  | owner_user_id TEXT NOT NULL,
+  | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  | bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE RESTRICT,
+  | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  | task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+  | source TEXT NOT NULL CHECK (source IN ('question', 'card', 'approval', 'run')),
+  | -- card, approval, run: the live request, answered where it is answered today.
+  | -- question: the cause several failures share, so it is asked once.
+  | ref TEXT,
+  | question TEXT NOT NULL,
+  | why TEXT,
+  | options TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(options)),
+  | pick INTEGER,
+  | act TEXT,
+  | stakes TEXT NOT NULL DEFAULT 'none' CHECK (stakes IN ('none', 'pays', 'sends', 'deletes', 'publishes')),
+  | answer TEXT,
+  | answered_by TEXT CHECK (answered_by IS NULL OR answered_by IN ('user', 'bot')),
+  | status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'expired', 'withdrawn')),
+  | asked_at INTEGER NOT NULL,
+  | answered_at INTEGER,
+  | due_at INTEGER,
+  | seen_at INTEGER,
+  | CHECK ((status = 'answered') = (answered_by IS NOT NULL)),
+  | -- What cannot be taken back is never a Bot's to answer.
+  | CHECK (answered_by IS NOT 'bot' OR stakes = 'none')
+  | )
+  column 0 id TEXT; not null; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 workspace_id TEXT; not null
+  column 3 bot_id TEXT; not null
+  column 4 node_id TEXT; not null
+  column 5 task_id TEXT
+  column 6 source TEXT; not null
+  column 7 ref TEXT
+  column 8 question TEXT; not null
+  column 9 why TEXT
+  column 10 options TEXT; not null; default '[]'
+  column 11 pick INTEGER
+  column 12 act TEXT
+  column 13 stakes TEXT; not null; default 'none'
+  column 14 answer TEXT
+  column 15 answered_by TEXT
+  column 16 status TEXT; not null; default 'open'
+  column 17 asked_at INTEGER; not null
+  column 18 answered_at INTEGER
+  column 19 due_at INTEGER
+  column 20 seen_at INTEGER
+  foreign key 0.0 task_id -> tasks(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 1.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 2.0 bot_id -> bots(id); on update NO ACTION; on delete RESTRICT; match NONE
+  foreign key 3.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_decisions_node on decisions; origin c (node_id, status)
+  | CREATE INDEX idx_decisions_node ON decisions (node_id, status)
+index idx_decisions_open on decisions; origin c; partial (owner_user_id, asked_at)
+  | CREATE INDEX idx_decisions_open ON decisions (owner_user_id, asked_at) WHERE status = 'open'
+index idx_decisions_ref on decisions; unique; origin c; partial (owner_user_id, source, ref)
+  | CREATE UNIQUE INDEX idx_decisions_ref ON decisions (owner_user_id, source, ref) WHERE ref IS NOT NULL AND status = 'open'
+index idx_decisions_task on decisions; origin c; partial (task_id)
+  | CREATE INDEX idx_decisions_task ON decisions (task_id) WHERE task_id IS NOT NULL
+index sqlite_autoindex_decisions_1 on decisions; unique; origin pk (id)
 table delegation_policies
   | CREATE TABLE delegation_policies (
   | id TEXT PRIMARY KEY,
@@ -2270,27 +2136,6 @@ index idx_messages_node_role_created on messages; origin c (node_id, role, creat
 index idx_messages_node_seq_id on messages; origin c (node_id, seq, id)
   | CREATE INDEX idx_messages_node_seq_id ON messages(node_id, seq, id)
 index sqlite_autoindex_messages_1 on messages; unique; origin pk (id)
-trigger bot_task_user_message on messages
-  | CREATE TRIGGER bot_task_user_message AFTER INSERT ON messages
-  | WHEN NEW.role = 'user' AND length(trim(NEW.content)) > 0
-  | AND (NEW.metadata IS NULL OR json_valid(NEW.metadata))
-  | AND NOT EXISTS (
-  | SELECT 1 FROM json_each(CASE WHEN json_valid(NEW.metadata) THEN NEW.metadata ELSE '{}' END)
-  | WHERE key IN ('threadMessage','scheduledJobId','companionSend','autoContinue',
-  | 'agentRunWake','crWake','botWake','redoes','startedFrom')
-  | AND type <> 'null'
-  | )
-  | BEGIN
-  | INSERT INTO bot_ledger_lines
-  | (bot_id,owner_user_id,workspace_id,event_key,kind,text,node_id,database_id,row_id,message_id,created_at)
-  | SELECT t.bot_id,t.owner_user_id,t.workspace_id,'message:' || NEW.id,'user_said',
-  | substr(NEW.content,1,150),NEW.node_id,t.database_id,t.row_id,NEW.id,NEW.created_at
-  | FROM bot_tasks t JOIN bots b ON b.id=t.bot_id AND b.owner_user_id=t.owner_user_id
-  | JOIN workspaces w ON w.id=t.workspace_id
-  | WHERE t.session_node_id=NEW.node_id AND b.archived_at IS NULL
-  | AND w.deleted_at IS NULL AND w.archived_at IS NULL AND w.purged_at IS NULL
-  | ON CONFLICT(bot_id,event_key) DO NOTHING;
-  | END
 trigger messages_ad on messages
   | CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
   | INSERT INTO messages_fts(messages_fts, rowid, content) VALUES('delete', old.rowid, old.content);
@@ -4076,7 +3921,8 @@ table scheduled_job_runs
   | notify_kind TEXT CHECK (notify_kind IS NULL OR notify_kind IN ('finished', 'attention')),
   | attention TEXT CHECK (attention IS NULL OR attention IN ('approval', 'input')),
   | claimed_by TEXT NOT NULL
-  | )
+  | , routine_outcome TEXT
+  | CHECK (routine_outcome IS NULL OR routine_outcome IN ('nothing', 'spoke', 'recovered', 'failed', 'missed')), routine_news INTEGER NOT NULL DEFAULT 0 CHECK (routine_news IN (0, 1)))
   column 0 id TEXT; pk 1
   column 1 job_id TEXT; not null
   column 2 workspace_id TEXT; not null
@@ -4094,12 +3940,16 @@ table scheduled_job_runs
   column 14 notify_kind TEXT
   column 15 attention TEXT
   column 16 claimed_by TEXT; not null
+  column 17 routine_outcome TEXT
+  column 18 routine_news INTEGER; not null; default 0
   foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 1.0 job_id -> scheduled_jobs(id); on update NO ACTION; on delete CASCADE; match NONE
 index idx_scheduled_job_runs_job on scheduled_job_runs; origin c (job_id, started_at)
   | CREATE INDEX idx_scheduled_job_runs_job ON scheduled_job_runs(job_id, started_at DESC)
 index idx_scheduled_job_runs_notify on scheduled_job_runs; origin c (notify_state, finished_at)
   | CREATE INDEX idx_scheduled_job_runs_notify ON scheduled_job_runs(notify_state, finished_at)
+index idx_scheduled_job_runs_routine_news on scheduled_job_runs; origin c; partial (job_id)
+  | CREATE INDEX idx_scheduled_job_runs_routine_news ON scheduled_job_runs(job_id) WHERE routine_news = 1
 index idx_scheduled_job_runs_status on scheduled_job_runs; origin c (status)
   | CREATE INDEX idx_scheduled_job_runs_status ON scheduled_job_runs(status)
 index sqlite_autoindex_scheduled_job_runs_1 on scheduled_job_runs; unique; origin pk (id)
@@ -4150,7 +4000,7 @@ table scheduled_jobs
   | updated_at INTEGER NOT NULL
   | , conversation_cursor INTEGER, execution_kind TEXT NOT NULL DEFAULT 'scheduled'
   | CHECK(execution_kind IN ('scheduled','maintenance')), visibility TEXT NOT NULL DEFAULT 'workspace', run_mode TEXT NOT NULL DEFAULT 'interactive'
-  | CHECK (run_mode IN ('interactive', 'unattended')), bot_id TEXT REFERENCES bots(id) ON DELETE RESTRICT)
+  | CHECK (run_mode IN ('interactive', 'unattended')), bot_id TEXT REFERENCES bots(id) ON DELETE RESTRICT, routine_from TEXT CHECK (routine_from IS NULL OR json_valid(routine_from)))
   column 0 id TEXT; pk 1
   column 1 owner_user_id TEXT
   column 2 workspace_id TEXT; not null
@@ -4180,6 +4030,7 @@ table scheduled_jobs
   column 26 visibility TEXT; not null; default 'workspace'
   column 27 run_mode TEXT; not null; default 'interactive'
   column 28 bot_id TEXT
+  column 29 routine_from TEXT
   foreign key 0.0 bot_id -> bots(id); on update NO ACTION; on delete RESTRICT; match NONE
   foreign key 1.0 persistent_node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 2.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
@@ -4238,39 +4089,94 @@ table sqlite_sequence
   | CREATE TABLE sqlite_sequence(name,seq)
   column 0 name (untyped)
   column 1 seq (untyped)
-table task_steps
-  | CREATE TABLE task_steps (
-  | seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  | id TEXT NOT NULL UNIQUE,
-  | database_id TEXT NOT NULL REFERENCES page_databases(id) ON DELETE CASCADE,
-  | row_id TEXT NOT NULL,
-  | source_key TEXT NOT NULL,
-  | text TEXT NOT NULL,
+table tasks
+  | CREATE TABLE tasks (
+  | id TEXT PRIMARY KEY NOT NULL,
+  | owner_user_id TEXT NOT NULL,
+  | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  | -- The one Bot that answers for it.
+  | bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE RESTRICT,
+  | parent_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+  | after_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  | position INTEGER NOT NULL DEFAULT 0,
+  | title TEXT NOT NULL,
+  | -- The task as it stands now, rewritten when the person says something.
+  | detail TEXT NOT NULL DEFAULT '',
+  | detail_was TEXT,
+  | -- Kept apart from node_id: a purged conversation does not turn a task into a step.
+  | place TEXT NOT NULL CHECK (place IN ('inline', 'own')),
+  | node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+  | turn_id TEXT,
+  | outcome TEXT CHECK (outcome IS NULL OR outcome IN ('done', 'failed', 'dropped')),
   | result TEXT,
-  | status TEXT NOT NULL CHECK (status IN ('running', 'waiting', 'done')),
-  | request_id TEXT,
-  | closed_by TEXT CHECK (closed_by IS NULL OR closed_by IN ('bot', 'user', 'system')),
+  | did TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(did)),
+  | why TEXT,
+  | -- What was said about it, in the speaker's words: [{id,text,at,by,turnId,decisionId?}].
+  | words TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(words)),
+  | waits_for TEXT,
+  | check_at INTEGER,
+  | routine_id TEXT REFERENCES scheduled_jobs(id) ON DELETE SET NULL,
+  | from_node_id TEXT,
+  | from_message_id TEXT,
+  | operation_id TEXT,
+  | halted_at INTEGER,
+  | closed_at INTEGER,
+  | seen_at INTEGER,
   | created_at INTEGER NOT NULL,
-  | updated_at INTEGER NOT NULL,
-  | UNIQUE (database_id, row_id, source_key)
+  | updated_at INTEGER NOT NULL, answer TEXT,
+  | CHECK ((outcome IS NULL) = (closed_at IS NULL)),
+  | CHECK (place = 'inline' OR turn_id IS NULL),
+  | CHECK (place = 'own' OR parent_id IS NOT NULL)
   | )
-  column 0 seq INTEGER; pk 1
-  column 1 id TEXT; not null
-  column 2 database_id TEXT; not null
-  column 3 row_id TEXT; not null
-  column 4 source_key TEXT; not null
-  column 5 text TEXT; not null
-  column 6 result TEXT
-  column 7 status TEXT; not null
-  column 8 request_id TEXT
-  column 9 closed_by TEXT
-  column 10 created_at INTEGER; not null
-  column 11 updated_at INTEGER; not null
-  foreign key 0.0 database_id -> page_databases(id); on update NO ACTION; on delete CASCADE; match NONE
-index idx_task_steps_task on task_steps; origin c (database_id, row_id, seq)
-  | CREATE INDEX idx_task_steps_task ON task_steps (database_id, row_id, seq)
-index sqlite_autoindex_task_steps_1 on task_steps; unique; origin u (id)
-index sqlite_autoindex_task_steps_2 on task_steps; unique; origin u (database_id, row_id, source_key)
+  column 0 id TEXT; not null; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 workspace_id TEXT; not null
+  column 3 bot_id TEXT; not null
+  column 4 parent_id TEXT
+  column 5 after_id TEXT
+  column 6 position INTEGER; not null; default 0
+  column 7 title TEXT; not null
+  column 8 detail TEXT; not null; default ''
+  column 9 detail_was TEXT
+  column 10 place TEXT; not null
+  column 11 node_id TEXT
+  column 12 turn_id TEXT
+  column 13 outcome TEXT
+  column 14 result TEXT
+  column 15 did TEXT; not null; default '[]'
+  column 16 why TEXT
+  column 17 words TEXT; not null; default '[]'
+  column 18 waits_for TEXT
+  column 19 check_at INTEGER
+  column 20 routine_id TEXT
+  column 21 from_node_id TEXT
+  column 22 from_message_id TEXT
+  column 23 operation_id TEXT
+  column 24 halted_at INTEGER
+  column 25 closed_at INTEGER
+  column 26 seen_at INTEGER
+  column 27 created_at INTEGER; not null
+  column 28 updated_at INTEGER; not null
+  column 29 answer TEXT
+  foreign key 0.0 routine_id -> scheduled_jobs(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 1.0 node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 2.0 after_id -> tasks(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 3.0 parent_id -> tasks(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 4.0 bot_id -> bots(id); on update NO ACTION; on delete RESTRICT; match NONE
+  foreign key 5.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_tasks_after on tasks; origin c; partial (after_id)
+  | CREATE INDEX idx_tasks_after ON tasks (after_id) WHERE after_id IS NOT NULL
+index idx_tasks_bot on tasks; origin c (owner_user_id, bot_id, closed_at)
+  | CREATE INDEX idx_tasks_bot ON tasks (owner_user_id, bot_id, closed_at)
+index idx_tasks_check on tasks; origin c; partial (check_at)
+  | CREATE INDEX idx_tasks_check ON tasks (check_at) WHERE check_at IS NOT NULL AND closed_at IS NULL
+index idx_tasks_node on tasks; unique; origin c; partial (node_id)
+  | CREATE UNIQUE INDEX idx_tasks_node ON tasks (node_id) WHERE place = 'own' AND node_id IS NOT NULL
+index idx_tasks_operation on tasks; unique; origin c; partial (owner_user_id, operation_id)
+  | CREATE UNIQUE INDEX idx_tasks_operation ON tasks (owner_user_id, operation_id) WHERE operation_id IS NOT NULL
+index idx_tasks_parent on tasks; origin c; partial (parent_id, position)
+  | CREATE INDEX idx_tasks_parent ON tasks (parent_id, position) WHERE parent_id IS NOT NULL
+index sqlite_autoindex_tasks_1 on tasks; unique; origin pk (id)
 table thread_message_wakes
   | CREATE TABLE thread_message_wakes (
   | target_turn_id TEXT PRIMARY KEY,
@@ -4567,6 +4473,87 @@ table work_conversation_worktrees
   column 9 checked_at INTEGER
   foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
 index sqlite_autoindex_work_conversation_worktrees_1 on work_conversation_worktrees; unique; origin pk (node_id)
+table work_edits
+  | CREATE TABLE work_edits (
+  | id TEXT PRIMARY KEY NOT NULL,
+  | owner_user_id TEXT NOT NULL,
+  | task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  | page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+  | note_id TEXT NOT NULL,
+  | anchor TEXT CHECK (anchor IS NULL OR json_valid(anchor)),
+  | before TEXT NOT NULL,
+  | versions TEXT NOT NULL CHECK (json_valid(versions)),
+  | -- What to call each version when its text is code, not words.
+  | names TEXT CHECK (names IS NULL OR json_valid(names)),
+  | -- An index into versions; -1 is before.
+  | picked INTEGER NOT NULL DEFAULT 0 CHECK (picked >= -1),
+  | lead TEXT NOT NULL,
+  | trail TEXT NOT NULL,
+  | created_at INTEGER NOT NULL
+  | )
+  column 0 id TEXT; not null; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 task_id TEXT; not null
+  column 3 page_id TEXT; not null
+  column 4 note_id TEXT; not null
+  column 5 anchor TEXT
+  column 6 before TEXT; not null
+  column 7 versions TEXT; not null
+  column 8 names TEXT
+  column 9 picked INTEGER; not null; default 0
+  column 10 lead TEXT; not null
+  column 11 trail TEXT; not null
+  column 12 created_at INTEGER; not null
+  foreign key 0.0 page_id -> pages(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 1.0 task_id -> tasks(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_work_edits_age on work_edits; origin c (created_at)
+  | CREATE INDEX idx_work_edits_age ON work_edits (created_at)
+index idx_work_edits_page on work_edits; origin c (page_id, created_at)
+  | CREATE INDEX idx_work_edits_page ON work_edits (page_id, created_at)
+index sqlite_autoindex_work_edits_1 on work_edits; unique; origin pk (id)
+table work_suggestions
+  | CREATE TABLE work_suggestions (
+  | id TEXT PRIMARY KEY NOT NULL,
+  | owner_user_id TEXT NOT NULL,
+  | bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  | -- Where it comes from: the top task, or the routine.
+  | task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+  | routine_id TEXT REFERENCES scheduled_jobs(id) ON DELETE CASCADE,
+  | title TEXT NOT NULL,
+  | why TEXT NOT NULL,
+  | detail TEXT NOT NULL,
+  | -- The turn that wrote it.
+  | node_id TEXT NOT NULL,
+  | turn_id TEXT NOT NULL,
+  | status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','started','dismissed')),
+  | until_at INTEGER NOT NULL,
+  | created_at INTEGER NOT NULL,
+  | settled_at INTEGER,
+  | CHECK ((task_id IS NULL) <> (routine_id IS NULL))
+  | )
+  column 0 id TEXT; not null; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 bot_id TEXT; not null
+  column 3 workspace_id TEXT; not null
+  column 4 task_id TEXT
+  column 5 routine_id TEXT
+  column 6 title TEXT; not null
+  column 7 why TEXT; not null
+  column 8 detail TEXT; not null
+  column 9 node_id TEXT; not null
+  column 10 turn_id TEXT; not null
+  column 11 status TEXT; not null; default 'open'
+  column 12 until_at INTEGER; not null
+  column 13 created_at INTEGER; not null
+  column 14 settled_at INTEGER
+  foreign key 0.0 routine_id -> scheduled_jobs(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 1.0 task_id -> tasks(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 2.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 3.0 bot_id -> bots(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_work_suggestions_bot on work_suggestions; origin c (owner_user_id, bot_id, status)
+  | CREATE INDEX idx_work_suggestions_bot ON work_suggestions (owner_user_id, bot_id, status)
+index sqlite_autoindex_work_suggestions_1 on work_suggestions; unique; origin pk (id)
 table workflow_effects
   | CREATE TABLE workflow_effects (
   | run_id TEXT NOT NULL REFERENCES multi_model_runs(id) ON DELETE CASCADE,

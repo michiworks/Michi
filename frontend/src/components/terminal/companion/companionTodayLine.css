@@ -1,0 +1,88 @@
+/* The line over an item opened from Today's Needs you (CompanionTodayLine):
+   where the item stands, the way on, and what it last let go. Its own row
+   below the top bar, inside the page column: the page yields its height. */
+.companion-today-line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 36px;
+  min-width: 0;
+  padding-inline: 12px;
+  box-sizing: border-box;
+  background: var(--term-surface);
+  border-bottom: 1px solid var(--term-pane-line);
+  font-family: var(--ui-font);
+  font-size: var(--fs-sm);
+  color: var(--term-muted);
+  -webkit-app-region: no-drag;
+}
+/* "Reviewed <title> · Undo": the title gives way first, the word and Undo stay. */
+.companion-today-line__note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-left: auto;
+}
+.companion-today-line__note > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.companion-today-line__said {
+  display: flex;
+  min-width: 0;
+}
+.companion-today-line__word {
+  flex: none;
+  white-space: pre;
+}
+.companion-today-line__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.companion-today-line__undo,
+.companion-today-line__reviewed,
+.companion-today-line__count {
+  flex: none;
+}
+.companion-today-line__count {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The phone layout: the same line, at the phone's touch sizes (the top bar's
+   40 by 44 for an icon, 44 high for a text button's hit area). */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .companion-today-line {
+    height: 44px;
+  }
+  .companion-today-line__step {
+    min-width: 40px !important;
+    height: 44px !important;
+  }
+  /* The row is as high as a touch target: the buttons draw smaller inside it. */
+  .companion-today-line__undo,
+  .companion-today-line__reviewed {
+    position: relative;
+    min-height: 32px;
+  }
+  .companion-today-line__undo::after,
+  .companion-today-line__reviewed::after {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
+  }
+  /* Beside the way on there is no room for what was let go, only a letter or
+     two of it: it is said, not drawn. Alone on the row it has all the width. */
+  .companion-today-line__reviewed ~ .companion-today-line__note .companion-today-line__title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

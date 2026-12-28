@@ -54,6 +54,15 @@ function node(opts: {
 }
 
 describe('deriveStreamActivity', () => {
+  it('leaves a reply with a steps card to the card, until a message steered in starts a stretch without one', () => {
+    const list = { ...tool('s', 'mcp____michi_internal____steps', 'completed'), inputJson: '{"steps":[{"text":"Fix it","status":"in_progress"}]}' };
+    const blocks: AssistantBlock[] = [{ id: 'b0', kind: 'tool', toolCallId: 's', section: 'answer', rawOffset: 0 }, { id: 'b1', kind: 'answer', rawText: 'Looking.' }];
+    const n = node({ messages: [assistant({ blocks, toolCalls: [list] })] });
+    expect(deriveStreamActivity(n, { showThoughts: true, stepsFrom: 0 })).toBeNull();
+    expect(deriveStreamActivity(n, { showThoughts: true, stepsFrom: 1 })).toMatchObject({ label: 'Working' });
+    expect(deriveStreamActivity(n, { showThoughts: true }), 'the setting is off').toMatchObject({ label: 'Working' });
+  });
+
   it('waits for a pending question, then resumes when it is answered or skipped', () => {
     const n = {
       ...node({ messages: [assistant({ text: 'Choose a direction' })] }),
@@ -106,6 +115,19 @@ describe('deriveStreamActivity', () => {
       subagents: [sub],
     });
     expect(deriveStreamActivity(n)).toBeNull();
+  });
+
+  it('says Working while the only agent at work, and the call that started it, are in the conversation\'s card', () => {
+    const sub: SubagentInfo = {
+      sessionId: 's1', sessionName: 'sub', agentName: 'explorer', initialQuery: 'q',
+      status: 'working', background: true, group: '', dependsOn: [], parentToolCallId: 't1',
+    };
+    const n = node({
+      messages: [assistant({ toolCalls: [tool('t1', 'Agent', 'completed')], blocks: [{ id: 'b1', kind: 'tool', toolCallId: 't1', section: 'answer', rawOffset: 0 }] })],
+      subagents: [sub],
+    });
+    expect(deriveStreamActivity(n)).toBeNull();
+    expect(deriveStreamActivity(n, { showThoughts: true, cardAgents: [sub] })).toMatchObject({ label: 'Working' });
   });
 });
 

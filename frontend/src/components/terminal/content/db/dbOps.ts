@@ -2,6 +2,7 @@ import type {
   MichiContextItem,
   MichiDatabase,
   MichiDbColumn,
+  MichiDbColumnLines,
   MichiDbColumnType,
   MichiDbEditOp,
   MichiDbRow,
@@ -9,9 +10,8 @@ import type {
   MichiDbViewConfig,
   MichiDbViewType,
 } from 'michi-shared';
-import { BOT_TASK_COLUMN_ID, dayAt, dayIndex, MICHI_DB_LIMITS } from 'michi-shared';
+import { dayAt, dayIndex, MICHI_DB_LIMITS } from 'michi-shared';
 import {
-  BOT_STATUS_REFUSAL,
   byPosition,
   cellEditable,
   cellOf,
@@ -23,14 +23,13 @@ import {
   isThreadState,
   isThreadsDb,
   newDbId,
-  OPS_FOR,
-  rowCellEditable,
   sameValue,
   shownColumns,
   titleColumn,
   writableOptions,
   type CellValue,
 } from './dbModel';
+import { columnLines } from './tableLayout';
 import { columnName, COLUMN_TYPE_LABEL, optionName, VIEW_TYPE_LABEL, viewName } from './dbLabels';
 
 // Every change the database UI makes, as the ops Michi's edit endpoint takes.
@@ -79,7 +78,7 @@ export function freeViewName(db: MichiDatabase, base: string): string {
 export function configForType(db: MichiDatabase, type: MichiDbViewType, config: MichiDbViewConfig): MichiDbViewConfig {
   if (!isThreadsDb(db)) return config;
   if (type === 'board' && config.group === undefined) return { ...config, group: 'state' };
-  if ((type === 'timeline' || type === 'calendar') && config.date === undefined) return { ...config, date: 'lastActivity' };
+  if ((type === 'timeline' || type === 'calendar' || type === 'plan') && config.date === undefined) return { ...config, date: 'lastActivity' };
   return config;
 }
 
@@ -117,7 +116,6 @@ export type EditCheck = { ok: true; ops: MichiDbEditOp[] } | { ok: false; reason
  */
 export function cellEditOps(db: MichiDatabase, row: MichiDbRow, column: MichiDbColumn, value: CellValue, extra: MichiDbEditOp[] = []): EditCheck {
   if (!cellEditable(column)) return { ok: false, reason: `${columnName(db, column)} can't be changed` };
-  if (!rowCellEditable(db, row, column)) return { ok: false, reason: BOT_STATUS_REFUSAL };
   const allowed = writableOptions(db, column);
   if (allowed && (typeof value !== 'string' || !allowed.has(value))) return { ok: false, reason: AUTO_STATE };
   if (isThreadsDb(db) && column.builtin && column.id === 'title' && (value === null || (typeof value === 'string' && !value.trim()))) {
@@ -135,7 +133,6 @@ export function bodyEditOps(row: MichiDbRow, body: string): MichiDbEditOp[] {
 /** Every picked row given one value, in one edit (one receipt undoes it, up to the rows one request carries). */
 export function setColumnOps(db: MichiDatabase, rows: readonly MichiDbRow[], column: MichiDbColumn, value: CellValue): EditCheck {
   if (!cellEditable(column)) return { ok: false, reason: `${columnName(db, column)} can't be changed` };
-  if (rows.some((r) => !rowCellEditable(db, r, column))) return { ok: false, reason: BOT_STATUS_REFUSAL };
   const allowed = writableOptions(db, column);
   if (allowed && (typeof value !== 'string' || !allowed.has(value))) return { ok: false, reason: AUTO_STATE };
   const converted = convertValue(value, column.type, column.options);
@@ -145,20 +142,18 @@ export function setColumnOps(db: MichiDatabase, rows: readonly MichiDbRow[], col
 
 export const deleteRowsOps = (rows: readonly Pick<MichiDbRow, 'id'>[]): MichiDbEditOp[] => rows.map((r) => ({ op: 'row.delete', id: r.id }));
 
-/** A new row meeting the view's simple conditions, under an id made here. It names no Bot: only the server does (a view filtered by Bot starts it unset). */
+/** A new row meeting the view's simple conditions, under an id made here. */
 export function addRowOp(values: Record<string, CellValue>): { id: string; op: MichiDbEditOp } {
   const id = newDbId('r');
-  const { [BOT_TASK_COLUMN_ID]: _bot, ...rest } = values;
-  return { id, op: { op: 'row.add', id, values: rest } };
+  return { id, op: { op: 'row.add', id, values } };
 }
 
 // ── Board ────────────────────────────────────────────────────────────
 
-/** Why a board column will not take a card (`row`, when one is moving), or null when it will. On All threads only In progress and Done take one; a Bot's task keeps its Status. */
-export function boardDropRefusal(db: MichiDatabase, by: MichiDbColumn | undefined, to: string | null, row?: MichiDbRow): string | null {
+/** Why a board column will not take a card, or null when it will. On All threads only In progress and Done take one. */
+export function boardDropRefusal(db: MichiDatabase, by: MichiDbColumn | undefined, to: string | null): string | null {
   if (!by) return null;
   if (!cellEditable(by)) return `${columnName(db, by)} can't be changed`;
-  if (row && !rowCellEditable(db, row, by)) return BOT_STATUS_REFUSAL;
   if (isThreadState(db, by) && (to === null || !writableOptions(db, by)!.has(to))) return AUTO_STATE;
   return null;
 }
@@ -169,7 +164,7 @@ export function boardDropRefusal(db: MichiDatabase, by: MichiDbColumn | undefine
  */
 export function boardDropOps(db: MichiDatabase, by: MichiDbColumn | undefined, row: MichiDbRow, from: string | null, to: string | null): EditCheck {
   if (!by || from === to) return { ok: true, ops: [] };
-  const refused = boardDropRefusal(db, by, to, row);
+  const refused = boardDropRefusal(db, by, to);
   if (refused) return { ok: false, reason: refused };
   let value: CellValue;
   if (by.type === 'checkbox') value = to === 'true';
@@ -240,6 +235,46 @@ export function calendarMoveOps(db: MichiDatabase, row: MichiDbRow, column: Mich
   return { ok: true, ops: [{ op: 'row.update', id: row.id, values: { [column.id]: value } }] };
 }
 
+// ── Plan ─────────────────────────────────────────────────────────────
+
+/** A place on a plan: a day (null: No date) and a time of day (null: Any time). */
+export interface PlanPlace { day: string | null; time: string | null }
+
+/** A date or time moved by whole days: its clock time stays as written, and a UTC time stays the same local time. */
+export function shiftDate(value: string, days: number): string {
+  const day = dayIndex(value);
+  if (day !== null) return dayAt(day + days);
+  const written = /^(\d{4}-\d{2}-\d{2})(T.*[^Zz])$/.exec(value);
+  const at = written ? dayIndex(written[1]) : null;
+  if (written && at !== null) return dayAt(at + days) + written[2];
+  const date = new Date(value);
+  date.setDate(date.getDate() + days);
+  return date.toISOString();
+}
+
+/**
+ * A row moved from one place on a plan to another, as one edit of its date and
+ * its time of day. The date moves by as many days as the card did, so a range
+ * picked up on a later day keeps its length and its times.
+ */
+export function planMoveOps(db: MichiDatabase, date: MichiDbColumn, by: MichiDbColumn | undefined, row: MichiDbRow, from: PlanPlace, to: PlanPlace & { day: string }): EditCheck {
+  const values: Record<string, CellValue> = {};
+  if (from.day !== to.day) {
+    if (!cellEditable(date)) return { ok: false, reason: `${columnName(db, date)} can't be changed` };
+    const v = cellOf(row, date.id);
+    const start = isDateValue(v) ? v.start : typeof v === 'string' ? v : null;
+    if (from.day === null || start === null) values[date.id] = { start: to.day };
+    else {
+      const days = dayIndex(to.day)! - dayIndex(from.day)!;
+      values[date.id] = { start: shiftDate(start, days), ...(isDateValue(v) && v.end ? { end: shiftDate(v.end, days) } : {}) };
+    }
+  }
+  const time = boardDropOps(db, by, row, from.time, to.time);
+  if (!time.ok) return time;
+  for (const op of time.ops) if (op.op === 'row.update') Object.assign(values, op.values);
+  return { ok: true, ops: Object.keys(values).length ? [{ op: 'row.update', id: row.id, values }] : [] };
+}
+
 // ── Columns ──────────────────────────────────────────────────────────
 
 /** A new column after the last one shown; a view that lists its columns lists the new one too, or it would be added out of sight. */
@@ -261,6 +296,12 @@ export const renameColumnOp = (column: MichiDbColumn, name: string): MichiDbEdit
 
 export const columnTypeOp = (column: MichiDbColumn, type: MichiDbColumnType): MichiDbEditOp[] =>
   column.builtin || column.type === type ? [] : [{ op: 'column.update', id: column.id, patch: { type } }];
+
+/** How wide a column's table draws it, and how many lines of its text it shows: layout, so a built-in column takes them too. */
+export const columnWidthOp = (id: string, width: number): MichiDbEditOp => ({ op: 'column.update', id, patch: { width } });
+
+export const columnLinesOp = (column: MichiDbColumn, lines: MichiDbColumnLines): MichiDbEditOp[] =>
+  columnLines(column) === lines ? [] : [{ op: 'column.update', id: column.id, patch: { lines } }];
 
 export const deleteColumnOp = (column: MichiDbColumn): MichiDbEditOp[] => (column.builtin ? [] : [{ op: 'column.delete', id: column.id }]);
 
@@ -285,11 +326,6 @@ export function toggleColumnOp(db: MichiDatabase, view: MichiDbView, column: Mic
 export function sortByColumnOp(view: MichiDbView, column: MichiDbColumn, dir: 'asc' | 'desc'): MichiDbEditOp {
   const rest = view.config.sorts.filter((s) => s.column !== column.id);
   return viewSave(view, { ...view.config, sorts: [{ column: column.id, dir }, ...rest] });
-}
-
-/** A new condition on a column, with the operator that suits it best and no value yet. */
-export function filterByColumnOp(view: MichiDbView, column: MichiDbColumn): MichiDbEditOp {
-  return viewSave(view, { ...view.config, filters: [...view.config.filters, { column: column.id, op: OPS_FOR[column.type][0] }] });
 }
 
 // ── Handing rows to the assistant ────────────────────────────────────

@@ -953,7 +953,9 @@ test('Run usage counts the whole turn where the runtime reports its last request
   const outcome = await (await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() })
     .start(spec(), async (event) => { events.push(event); })).completion;
   assert.deepEqual(events.find((event) => event.type === AgentRunEventType.Usage)?.payload, { version: 1, kind: 'usage_summary', source: 'native',
-    totalTokens: 139_000, inputTokens: 136_000, cachedInputTokens: 90_000, outputTokens: 3_000 });
+    totalTokens: 139_000, inputTokens: 136_000, cachedInputTokens: 90_000, outputTokens: 3_000,
+    summary: { kind: 'usage_summary', source: 'native', inputTokens: 20_000, outputTokens: 800,
+      turnTokens: { totalTokens: 139_000, inputTokens: 136_000, cachedInputTokens: 90_000, outputTokens: 3_000 } } });
   assert.deepEqual(outcome.status === 'completed' ? outcome.resultBundle.usage : null,
     { inputTokens: 136_000, outputTokens: 3_000, cachedTokens: 90_000 });
 });

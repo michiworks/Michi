@@ -91,7 +91,10 @@ function answer(extra: Partial<HomeCardsDto> = {}): HomeCardsDto {
 
 const inserted = () => composer.insert.mock.calls.map(([text]) => text);
 const cardTitles = () => screen.queryAllByTestId('home-card').map((el) => el.querySelector('.home-card__title')!.textContent);
-const recentTitles = () => screen.queryAllByTestId('home-recent').map((el) => el.querySelector('.home-card__title')!.textContent);
+const nowTitles = () => screen.queryAllByTestId('home-now-row').map((el) => el.querySelector('.home-now__title')!.textContent);
+/** A conversation that finished and has not been read: a row under "Since you left" in the default layout. */
+const finishedUnread = (extra: Partial<ChatNodeState> = {}): Partial<ChatNodeState> =>
+  ({ completionSeq: 2, seenCompletionSeq: 1, lastCompletedAt: Date.now() - 60_000, ...extra });
 /** Cards the user chose through the agent (edit_home): the only stored cards Home still shows. */
 const chosen = (extra: Partial<HomeCardsDto> = {}) => answer({ cardsCustomized: true, ...extra });
 const greetingText = () => screen.getByRole('heading', { level: 1 }).textContent;
@@ -106,6 +109,9 @@ async function onPhone(body: () => Promise<void>) {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
   }
 }
+/** Home is one design (owner 2026-12-23: the phone follows the desktop), so its cases run in both layouts. */
+const LAYOUTS = ['desktop', 'phone'] as const;
+const onLayout = (layout: (typeof LAYOUTS)[number], body: () => Promise<void>) => (layout === 'phone' ? onPhone(body) : body());
 
 const submitted = vi.fn();
 async function renderHome() {
@@ -217,19 +223,12 @@ describe('TerminalHome', () => {
     expect(cardTitles()).toEqual(['Title a1', 'Title a2', 'Title a3', 'Title a4', 'Title a5']);
   });
 
-  it('shows no date line on the desktop; the phone layout keeps it above the greeting (owner 2026-12-23)', async () => {
+  it.each(LAYOUTS)('shows no date line above the greeting on the %s (owner 2026-12-23)', async (layout) => {
     useZhCnDefaultLocale();
-    const desktop = await renderHome();
-    expect(document.querySelector('.michi-home-eyebrow')).toBeNull();
-    expect(document.querySelector('.home-greeting')!.firstElementChild).toBe(screen.getByRole('heading', { level: 1 }));
-    desktop.unmount();
-    await onPhone(async () => {
+    await onLayout(layout, async () => {
       await renderHome();
-      const date = document.querySelector('.home-greeting')!.firstElementChild!;
-      expect(date.className).toBe('michi-home-eyebrow');
-      // English on a Chinese browser too.
-      expect(date.textContent).toMatch(/^[A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}$/);
-      expect(date.nextElementSibling).toBe(screen.getByRole('heading', { level: 1 }));
+      expect(document.querySelector('.michi-home-eyebrow')).toBeNull();
+      expect(document.querySelector('.home-greeting')!.firstElementChild).toBe(screen.getByRole('heading', { level: 1 }));
     });
   });
 
@@ -252,21 +251,23 @@ describe('TerminalHome', () => {
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
     expect(document.querySelector('.home-greeting')!.childElementCount).toBe(0);
     hidden.unmount();
-    // The phone's date stays when the greeting is hidden.
+    // Nothing stands in for it on the phone either: no date line.
     await onPhone(async () => {
       await renderHome();
       expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
-      expect(document.querySelector('.michi-home-eyebrow')).toBeTruthy();
+      expect(document.querySelector('.home-greeting')!.childElementCount).toBe(0);
     });
   });
 
   it('keeps the old hero and nothing under the composer while recommendations are off', async () => {
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ homeRecommendations: false }));
+    // Something the default layout would list.
+    store.nodes = { a: node('a', finishedUnread()) };
     try {
       render(<PrefsProvider><TerminalHome onSubmitted={submitted} /></PrefsProvider>);
       await act(async () => {});
       expect(greetingText()).toContain('Another road diverged');
-      expect(recentTitles()).toEqual([]);
+      expect(nowTitles()).toEqual([]);
     } finally {
       localStorage.removeItem('michi:v1:prefs');
     }
@@ -296,6 +297,8 @@ describe('TerminalHome', () => {
   });
 
   it('Shuffle shows the next chosen set without asking the backend, and comes back round', async () => {
+    // Chosen cards take the place of the default layout's rows.
+    store.nodes = { a: node('a', finishedUnread()) };
     api.fetchHomeCards.mockResolvedValue(chosen({ sets: [{ cards: six('a') }, { cards: six('b') }, { cards: [card('c0')] }] }));
     await renderHome();
     const shuffle = screen.getByRole('button', { name: 'Shuffle' });
@@ -306,7 +309,7 @@ describe('TerminalHome', () => {
     fireEvent.click(shuffle);
     expect(cardTitles()[0]).toBe('Title a0');
     expect(api.fetchHomeCards).toHaveBeenCalledTimes(1);
-    expect(recentTitles()).toEqual([]);
+    expect(nowTitles()).toEqual([]);
   });
 
   it('sends Full summary in Pages to the Pages Home', async () => {
@@ -319,7 +322,8 @@ describe('TerminalHome', () => {
     expect((onNav.mock.calls[0]![0] as CustomEvent).detail).toEqual({ page: 'spaces' });
   });
 
-  describe('direction B (Q44–Q47): Michi’s work, then Jump back in', () => {
+  // Owner 2026-12-23 (mocks/michi-home, mocks/michi-phone): no work strip and no Jump back in cards, on the desktop or the phone.
+  describe('the default layout under the composer: what waits, what finished unread and what still runs', () => {
     const recentProjects = (): Project[] => [
       { id: 'p1', name: 'Michi', createdAt: 0, activeTreeId: 't1', chatIds: ['a', 'a2', 'b', 'c', 'd'],
         edges: [{ id: 'e1', source: 'a', target: 'a2', kind: 'branch' }],
@@ -346,116 +350,68 @@ describe('TerminalHome', () => {
       };
     });
 
-    it('on the phone shows the three latest conversations, each with its own agent’s latest line and what it is doing; one opens', async () => {
-      await onPhone(async () => {
-        resetCompanionStoreForTests({ availability: 'available', snapshot: on({ delegations: [
-          { id: 'd1', workspaceId: 'p1', nodeId: 'b', title: 'Draft the change', state: 'following', origin: 'start_conversation', autoSend: false, createdAt: 1,
-            lastSentAt: null, lastReportedAt: null, closedAt: null, closedReason: null },
-        ] }) });
-        await renderHome();
-        expect(screen.getByRole('region', { name: 'Jump back in' })).toBeTruthy();
-        expect(recentTitles()).toEqual(['Fix pane focus', 'Draft the change', 'Kiro flake']);
-        const [first, second] = screen.getAllByTestId('home-recent');
-        expect(first!.querySelector('.home-card__label')!.textContent).toBe('Michi');
-        expect(first!.querySelector('.home-card__overview')!.textContent).toBe('The branch fixed it after a reload.');
-        expect(first!.querySelector('.home-card__status')!.textContent).toMatch(/^Done · /);
-        expect(second!.querySelector('.home-card__status')!.textContent).toBe('Started by Michi · running');
-        expect(second!.querySelector('.home-card__overview')).toBeNull();
-        const onNav = vi.fn();
-        window.addEventListener('michi:nav-page', onNav);
-        fireEvent.click(second!);
-        window.removeEventListener('michi:nav-page', onNav);
-        expect(store.activateTree).toHaveBeenCalledWith('t2', 'p1');
-        expect((onNav.mock.calls[0]![0] as CustomEvent).detail).toEqual({ page: 'dashboard' });
-        expect(inserted()).toEqual([]);
-      });
-    });
-
-    it('on the phone, while Michi is on, one line counts its work, and Open Today opens Today', async () => {
-      await onPhone(async () => {
-        const today = Date.now();
-        store.nodes.a2 = { ...store.nodes.a2, lastCompletedAt: today - 1000 };
-        resetCompanionStoreForTests({ availability: 'available', snapshot: on({
-          items: [
-            companionItem('cr-1'),
-            companionItem('done-1', { source: 'michi', subtype: 'michi_done', bucket: 'update', changedAt: today }),
-            companionItem('done-old', { source: 'michi', subtype: 'michi_done', bucket: 'update', changedAt: today - 3 * 86_400_000 }),
-            companionItem('extra-item', { source: 'michi', subtype: 'michi_done', bucket: 'update', changedAt: today }),
-          ],
-          delegations: [
-            { id: 'd1', workspaceId: 'p1', nodeId: 'b', title: 'Draft', state: 'following', origin: 'start_conversation', autoSend: false, createdAt: 1, lastSentAt: null, lastReportedAt: null, closedAt: null, closedReason: null },
-            { id: 'd2', workspaceId: 'p1', nodeId: 'x', title: 'Idle follow-up', state: 'following', origin: 'start_conversation', autoSend: false, createdAt: 1, lastSentAt: null, lastReportedAt: null, closedAt: 2, closedReason: 'took_over' },
-          ],
-        }) });
-        await renderHome();
-        const strip = screen.getByRole('group', { name: 'Michi’s work' });
-        const counts = Array.from(strip.querySelectorAll('.home-work__count')).map((count) => [count.getAttribute('data-kind'), count.querySelector('b')!.textContent]);
-        expect(counts).toEqual([['working', '1'], ['waiting', '1'], ['done', '1']]);
-        fireEvent.click(within(strip).getByRole('button', { name: /Open Today/ }));
-        expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today' });
-      });
-    });
-
-    it('on the phone renders a quiet summary line when all conversation work counts are zero', async () => {
-      await onPhone(async () => {
-        store.nodes.b = { ...store.nodes.b, status: 'idle' };
-        resetCompanionStoreForTests({ availability: 'available', snapshot: on() });
-        await renderHome();
-        const strip = screen.getByRole('group', { name: 'Michi’s work' });
-        expect(strip.hasAttribute('data-quiet')).toBe(true);
-        expect(within(strip).getByText('All quiet today')).toBeTruthy();
-        expect(strip.querySelectorAll('.home-work__count')).toHaveLength(0);
-      });
-    });
-
-    // Owner 2026-12-23 (mocks/michi-home): the desktop has no strip and no cards.
     const nowRows = () => screen.queryAllByTestId('home-now-row').map((row) => [
       row.querySelector('.home-now__title')!.textContent, row.querySelector('.home-now__result')?.textContent ?? null, row.hasAttribute('data-running'),
     ]);
 
-    it('on the desktop lists what finished unread and what still runs as plain rows; one opens its conversation', async () => {
-      store.nodes.a2 = { ...store.nodes.a2, title: 'Reload check', lastCompletedAt: Date.now() - 60_000 };
-      resetCompanionStoreForTests({ availability: 'available', snapshot: on() });
-      await renderHome();
-      expect(screen.queryByRole('group', { name: 'Michi’s work' })).toBeNull();
-      expect(screen.queryByRole('region', { name: 'Jump back in' })).toBeNull();
-      expect(screen.queryAllByTestId('home-recent')).toHaveLength(0);
-      // The unread branch, with the first sentence its agent wrote; the running thread, with no second line.
-      expect(within(screen.getByRole('region', { name: 'Since you left, 1' })).getByRole('heading').textContent).toBe('Since you left1');
-      expect(nowRows()).toEqual([['Reload check', 'The branch fixed it after a reload.', false], ['Draft the change', null, true]]);
-      expect(within(screen.getByRole('region', { name: 'Still going' })).getAllByTestId('home-now-row')).toHaveLength(1);
-      // Nothing waits, so there is no "need you" line.
-      expect(screen.queryByRole('button', { name: /need you/ })).toBeNull();
-      const onNav = vi.fn();
-      window.addEventListener('michi:nav-page', onNav);
-      fireEvent.click(screen.getAllByTestId('home-now-row')[0]!);
-      window.removeEventListener('michi:nav-page', onNav);
-      expect(store.activateTree).toHaveBeenCalledWith('t1', 'p1');
-      expect(store.revealNode).toHaveBeenCalledWith('a2', { workspaceId: 'p1' });
-      expect((onNav.mock.calls[0]![0] as CustomEvent).detail).toEqual({ page: 'dashboard' });
+    it.each(LAYOUTS)('on the %s lists what finished unread and what still runs as plain rows; one opens its conversation', async (layout) => {
+      await onLayout(layout, async () => {
+        store.nodes.a2 = { ...store.nodes.a2, title: 'Reload check', lastCompletedAt: Date.now() - 60_000 };
+        resetCompanionStoreForTests({ availability: 'available', snapshot: on() });
+        await renderHome();
+        // No work strip and no cards; no "All quiet today" either.
+        expect(screen.queryByRole('group', { name: 'Michi’s work' })).toBeNull();
+        expect(screen.queryByRole('region', { name: 'Jump back in' })).toBeNull();
+        expect(document.querySelector('.home-default')!.children).toHaveLength(1);
+        // The unread branch, with the first sentence its agent wrote; the running thread, with no second line.
+        // The read thread ("Kiro flake"), which a card once showed, is not listed.
+        expect(within(screen.getByRole('region', { name: 'Since you left, 1' })).getByRole('heading').textContent).toBe('Since you left1');
+        expect(nowRows()).toEqual([['Reload check', 'The branch fixed it after a reload.', false], ['Draft the change', null, true]]);
+        expect(within(screen.getByRole('region', { name: 'Still going' })).getAllByTestId('home-now-row')).toHaveLength(1);
+        // Nothing waits, so there is no "need you" line.
+        expect(screen.queryByRole('button', { name: /needs? you/ })).toBeNull();
+        const onNav = vi.fn();
+        window.addEventListener('michi:nav-page', onNav);
+        fireEvent.click(screen.getAllByTestId('home-now-row')[0]!);
+        window.removeEventListener('michi:nav-page', onNav);
+        expect(store.activateTree).toHaveBeenCalledWith('t1', 'p1');
+        expect(store.revealNode).toHaveBeenCalledWith('a2', { workspaceId: 'p1' });
+        expect((onNav.mock.calls[0]![0] as CustomEvent).detail).toEqual({ page: 'dashboard' });
+      });
     });
 
-    it('on the desktop says how many need you in one line that opens Today, only while Michi is on', async () => {
-      resetCompanionStoreForTests({ availability: 'available', snapshot: on({ items: [companionItem('cr-1')] }) });
-      const view = await renderHome();
-      const line = screen.getByRole('button', { name: '1 need you, open Today' });
-      expect(line.textContent).toBe('1 need youOpen Today');
-      fireEvent.click(line);
-      expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today' });
-      view.unmount();
-      const off = on({ items: [companionItem('cr-1')] });
-      resetCompanionStoreForTests({ availability: 'available', snapshot: { ...off, settings: { ...off.settings, paused: true } } });
-      await renderHome();
-      expect(screen.queryByRole('button', { name: /need you/ })).toBeNull();
+    it.each(LAYOUTS)('on the %s says how many need you in one line that opens Today, only while Michi is on', async (layout) => {
+      await onLayout(layout, async () => {
+        const today = Date.now();
+        // Today's own count of what waits: the two waiting items, not the finished ones and not the backend's buckets.
+        const items = [
+          companionItem('cr-1'),
+          companionItem('wait-1', { source: 'michi', subtype: 'michi_waiting', changedAt: today }),
+          companionItem('done-1', { source: 'michi', subtype: 'michi_done', bucket: 'update', changedAt: today }),
+        ];
+        resetCompanionStoreForTests({ availability: 'available', snapshot: on({ items }) });
+        const view = await renderHome();
+        const line = screen.getByRole('button', { name: '2 need you, open Today' });
+        expect(line.textContent).toBe('2 need youOpen Today');
+        fireEvent.click(line);
+        expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today' });
+        view.unmount();
+        const off = on({ items });
+        resetCompanionStoreForTests({ availability: 'available', snapshot: { ...off, settings: { ...off.settings, paused: true } } });
+        await renderHome();
+        expect(screen.queryByRole('button', { name: /needs? you/ })).toBeNull();
+      });
     });
 
-    it('on the desktop puts nothing under the composer when nothing waits, nothing is unread and nothing runs', async () => {
-      store.nodes.a2 = { ...store.nodes.a2, seenCompletionSeq: 2 };
-      store.nodes.b = { ...store.nodes.b, status: 'idle' };
-      resetCompanionStoreForTests({ availability: 'available', snapshot: on() });
-      await renderHome();
-      expect(document.querySelector('.home-now')).toBeNull();
-      expect(document.querySelector('.home-default')?.childElementCount).toBe(0);
+    it.each(LAYOUTS)('on the %s puts nothing under the composer when nothing waits, nothing is unread and nothing runs', async (layout) => {
+      await onLayout(layout, async () => {
+        store.nodes.a2 = { ...store.nodes.a2, seenCompletionSeq: 2 };
+        store.nodes.b = { ...store.nodes.b, status: 'idle' };
+        resetCompanionStoreForTests({ availability: 'available', snapshot: on() });
+        await renderHome();
+        expect(document.querySelector('.home-now')).toBeNull();
+        expect(document.querySelector('.home-default')?.childElementCount).toBe(0);
+      });
     });
 
     it('greets with Michi\'s latest line while it is on and Today is as the line described it (Q08)', async () => {
@@ -475,18 +431,19 @@ describe('TerminalHome', () => {
       expect(greetingText()).toMatch(/^Good (morning|afternoon|evening)$/);
     });
 
-    it('on the phone, without Michi (off, never turned on, no Companion) there is no work line; the greeting and the cards stay (Q47)', async () => {
-      await onPhone(async () => {
-        const snapshot = companionSnapshot();
+    it.each(LAYOUTS)('on the %s, without Michi (off, never turned on, no Companion) no line says what needs you; the greeting and the rows stay (Q47)', async (layout) => {
+      await onLayout(layout, async () => {
+        store.nodes.a2 = { ...store.nodes.a2, title: 'Reload check', lastCompletedAt: Date.now() - 60_000 };
+        const snapshot = companionSnapshot({ items: [companionItem('cr-1')] });
         for (const state of [
           { availability: 'available' as const, snapshot: { ...snapshot, settings: { ...snapshot.settings, paused: true } } },
           { availability: 'unavailable' as const },
         ]) {
           resetCompanionStoreForTests(state);
           const view = await renderHome();
-          expect(screen.queryByRole('group', { name: 'Michi’s work' })).toBeNull();
+          expect(screen.queryByRole('button', { name: /need you/ })).toBeNull();
           expect(greetingText()).toMatch(/^Good (morning|afternoon|evening)$/);
-          expect(recentTitles()).toHaveLength(3);
+          expect(nowTitles()).toEqual(['Reload check', 'Draft the change']);
           view.unmount();
         }
       });
@@ -558,7 +515,7 @@ describe('TerminalHome', () => {
     expect(cardTitles()).toEqual(['Start a conversation', 'Try branching', '@ a page', 'Open Pages']);
   });
 
-  it('counts no Bot conversation: Bots’ threads alone leave a user new, with no Jump back in card (owner 2026-12-18)', async () => {
+  it('counts no Bot conversation: Bots’ threads alone leave a user new, and none is a row under the composer (owner 2026-12-18)', async () => {
     store.projects = [{
       id: 'p1', name: 'sample-project', createdAt: 0, activeTreeId: null, chatIds: ['main', 'session'], edges: [],
       trees: [
@@ -566,10 +523,10 @@ describe('TerminalHome', () => {
         { id: 'ts', rootNodeId: 'session', createdAt: 0, lastActiveAt: 2 },
       ],
     }] as unknown as Project[];
-    store.nodes = { main: node('main', { botId: 'bot-builder' }), session: node('session', { botId: 'bot-builder' }) };
+    store.nodes = { main: node('main', finishedUnread({ botId: 'bot-builder' })), session: node('session', { botId: 'bot-builder', status: 'streaming' }) };
     await renderHome();
     expect(cardTitles()).toEqual(['Start a conversation', 'Try branching', '@ a page', 'Open Pages']);
-    expect(recentTitles()).toEqual([]);
+    expect(nowTitles()).toEqual([]);
   });
 
   it('waits for the workspaces before deciding the user is new', async () => {
@@ -611,8 +568,8 @@ describe('TerminalHome', () => {
 
 it('cross-fades a changed greeting with the old words hidden from assistive technology', () => {
   MotionGlobalConfig.skipAnimations = false;
-  const view = render(<HomeGreeting greeting={{ text: 'Morning', detail: null }} now={0} />);
-  view.rerender(<HomeGreeting greeting={{ text: 'Two reviews', detail: null }} now={0} />);
+  const view = render(<HomeGreeting greeting={{ text: 'Morning', detail: null }} />);
+  view.rerender(<HomeGreeting greeting={{ text: 'Two reviews', detail: null }} />);
   expect(screen.getByText('Morning').closest('[aria-hidden="true"]')).toBeTruthy();
 });
 

@@ -1,260 +1,192 @@
 import { useSyncExternalStore } from 'react';
-import { BOT_LIMITS, botTaskKey, type BotTaskRef } from 'michi-shared';
 
 /**
- * Where one window is in Bot mode (owner decisions D6, D8, D13).
- *
- * The host Bot is the one whose main chat anchors the view. Opening a task,
- * even another Bot's, never changes the host: the task shows in the host's
- * right panel, or beside the main chat once promoted. The main chat is never
- * replaced. A branch of a Bot's conversation (of a main chat, a task session
- * or another branch) has the same place: the host's right panel (owner
- * 2026-12-18), never a pane of the Dashboard.
+ * Where one window is in Bot mode: whose conversation the main column shows,
+ * and the pages open on its right, of which the last one shows.
  *
  * One state serves both layouts, so a window that crosses the phone
- * breakpoint keeps its host, its open task and its way back. A desktop reads
- * `panel`, `panes` and `focus`; a phone shows the top of `stack`, and the Bot
- * list while it is empty. The stack also gives the desktop panel its Back: a
- * task opened from Tasks returns to Tasks, a task opened from another task
- * returns to that one, and a branch returns to what it was opened over.
+ * breakpoint keeps its place and its way back. A desktop always shows the
+ * main column; a phone shows one page: the last of `side`, else the Bot's
+ * conversation while `inside`, else the sidebar's list.
  */
-
-/** What the right panel shows. */
-export type BotPanel =
+export type BotSidePage =
+  /** Every task of the Bot, in one list. Zoomed, the page opened from it shows beside it. */
   | { kind: 'tasks' }
-  | { kind: 'ledger' }
-  | { kind: 'task'; task: BotTaskRef }
-  /** A branch, by its conversation. What it hangs under and whose it is are the conversation's own facts. */
-  | { kind: 'branch'; nodeId: string };
-
-/** The panel's two lists, as `openPanel` names them. */
-export type BotPanelView = 'tasks' | 'ledger';
-
-/** One page above the Bot list on a phone: the host's main chat, or what the panel would show. */
-export type BotPage = { kind: 'chat' } | BotPanel;
-
-/** `focus` when the main chat has it; otherwise `focus` is a task's key (botTaskKey) or a branch's (botBranchKey). */
-export const BOT_FOCUS_MAIN = 'main';
-
-/** `focus` while a branch in the panel has it. A task's key has no such prefix. */
-export const botBranchKey = (nodeId: string): string => `branch:${nodeId}`;
+  /** A top task's page, open at one of its steps. */
+  | { kind: 'task'; taskId: string; stepId: string | null; decisionId?: string }
+  /** The Bot's own page. */
+  | { kind: 'about' }
+  /** What that Bot remembers, opened from its page. */
+  | { kind: 'memory' }
+  /** A page a Bot made. */
+  | { kind: 'made'; pageId: string }
+  /** Any conversation of a Bot but the one in the main column. */
+  | { kind: 'conversation'; nodeId: string; decisionId?: string };
 
 export interface BotRouteState {
-  /** Null until a Bot is chosen. */
-  hostBotId: string | null;
-  /** The conversation in use: BOT_FOCUS_MAIN, the key of a task in a pane or in the panel, or of the branch in the panel. */
-  focus: string;
-  /** Null: the panel is closed. */
-  panel: BotPanel | null;
-  /** Tasks promoted beside the main chat, oldest first; at most BOT_LIMITS.extraPanes. */
-  panes: BotTaskRef[];
-  /** The phone's pages above the Bot list, oldest first. Empty, or starting with the main chat. */
-  stack: BotPage[];
+  botId: string | null;
+  inside: boolean;
+  /** New Bot is open over all of it. */
+  making: boolean;
+  side: readonly BotSidePage[];
+  /**
+   * The question that is open: in the card of its task in the main column, or
+   * on the page opened for it, which then names it too and takes it along when
+   * it closes. Its row in Needs you is the current one.
+   */
+  decisionId: string | null;
+  /** The page on the right fills the area, over the main column, until it is put back or closed (botRouteZoomed). */
+  zoomed?: true;
 }
 
 export type BotRouteAction =
-  /** A Bot picked in the list (or its owner link): its main chat, on a fresh stack. */
-  | { type: 'selectBot'; botId: string }
-  /** A task opened from a receipt, a Tasks row or ⌘K. `ownerBotId` becomes the host only when there is none. */
-  | { type: 'openTask'; task: BotTaskRef; ownerBotId?: string }
-  /** A branch opened from its row under a reply, ⌘K, a notification or a link. `ownerBotId` as for a task. */
-  | { type: 'openBranch'; nodeId: string; ownerBotId?: string }
-  /** The panel on Tasks or the ledger; null closes it. */
-  | { type: 'openPanel'; panel: BotPanelView | null }
-  /** ⤢: the task becomes a pane beside the main chat. */
-  | { type: 'promoteTask'; task: BotTaskRef }
-  /** Closes a promoted pane. The task itself goes on. */
-  | { type: 'closePane'; task: BotTaskRef }
-  /** A click or keystroke in a conversation that is on screen. */
-  | { type: 'focus'; target: typeof BOT_FOCUS_MAIN | BotTaskRef | { nodeId: string } }
-  /** One step back: the phone's Back, and the panel's own Back on a desktop. */
+  /** `keepTasks`: the list of tasks stays open, now that Bot's. */
+  | { type: 'bot'; botId: string; decisionId?: string; keepTasks?: boolean }
+  /** Opens a question in the main column, or shuts the open one. What is on the right stays. */
+  | { type: 'ask'; decisionId: string | null }
+  /** `botId` is the one the top task belongs to: the main column turns to it. */
+  | { type: 'task'; taskId: string; stepId?: string | null; botId: string; decisionId?: string }
+  /** A conversation beside its Bot's own; `task` is the page it lies on, when it is a task's. */
+  | { type: 'conversation'; nodeId: string; botId: string; task?: { taskId: string; stepId: string | null }; decisionId?: string }
+  /** Over what is on the right, and Back returns to that. The main column stays. */
+  | { type: 'over'; page: BotSidePage }
+  /** The list of the Bot's tasks, back to it when a page lies over it. */
+  | { type: 'tasks' }
+  /** Opens a page from the list of tasks, in place of the one opened from it before. */
+  | { type: 'pick'; page: BotSidePage }
+  | { type: 'about'; botId: string }
+  | { type: 'made'; pageId: string; botId: string }
+  | { type: 'new' }
+  /** Closes the right column; on a phone, returns to the Bot's conversation. Beside a zoomed list, only the page opened from it. */
+  | { type: 'close' }
   | { type: 'back' }
-  /** No host any more (its Bot is gone). */
-  | { type: 'reset' };
+  /** Fills the area with the page on the right, or puts it back beside the main column. */
+  | { type: 'zoom'; on: boolean }
+  /** What a page or the main column showed is not there any more: the page goes, with those opened from it. */
+  | { type: 'gone'; botId: string }
+  | { type: 'gone'; page: BotSidePage };
 
-export const INITIAL_BOT_ROUTE: BotRouteState = {
-  hostBotId: null,
-  focus: BOT_FOCUS_MAIN,
-  panel: { kind: 'tasks' },
-  panes: [],
-  stack: [],
-};
+export const INITIAL_BOT_ROUTE: BotRouteState = { botId: null, inside: false, making: false, side: [], decisionId: null };
 
-const TASKS: BotPanel = { kind: 'tasks' };
-const CHAT: BotPage = { kind: 'chat' };
+export const botPageKey = (page: BotSidePage): string =>
+  (page.kind === 'task' ? `task:${page.taskId}` : page.kind === 'conversation' ? `conversation:${page.nodeId}`
+    : page.kind === 'made' ? `made:${page.pageId}` : page.kind);
 
-/** A page that is one conversation: a task's or a branch's. */
-type BotConversationPage = Extract<BotPanel, { kind: 'task' | 'branch' }>;
-const isConversation = (page: BotPage | null | undefined): page is BotConversationPage =>
-  page?.kind === 'task' || page?.kind === 'branch';
-/** A conversation page's `focus`. */
-const pageKey = (page: BotConversationPage) => (page.kind === 'task' ? botTaskKey(page.task) : botBranchKey(page.nodeId));
+const pageAt = (side: readonly BotSidePage[], page: BotSidePage) => side.findIndex((entry) => botPageKey(entry) === botPageKey(page));
 
-const sameTask = (a: BotTaskRef, b: BotTaskRef) => botTaskKey(a) === botTaskKey(b);
-const samePage = (a: BotPage, b: BotPage) =>
-  a.kind === b.kind && (!isConversation(a) || (isConversation(b) && pageKey(a) === pageKey(b)));
-const inPanes = (panes: readonly BotTaskRef[], task: BotTaskRef) => panes.some((pane) => sameTask(pane, task));
-/** A copy with only the identity, so a caller's larger object is never kept or persisted. */
-const refOf = ({ workspaceId, databaseId, rowId }: BotTaskRef): BotTaskRef => ({ workspaceId, databaseId, rowId });
-
-/**
- * The stack with `page` on top. A page already in it is returned to, not
- * added twice, so Back never loops and the stack stays as short as the
- * pages it names.
- */
-function withPage(stack: readonly BotPage[], page: BotPage): BotPage[] {
-  const base = stack.length ? stack : [CHAT];
-  const at = base.findIndex((entry) => samePage(entry, page));
-  return at >= 0 ? base.slice(0, at + 1) : [...base, page];
+/** A page already open is returned to, not added twice, so Back never loops. */
+function withPage(side: readonly BotSidePage[], page: BotSidePage): BotSidePage[] {
+  const at = pageAt(side, page);
+  return [...(at < 0 ? side : side.slice(0, at)), page];
 }
 
-/** Focus stays only on a conversation that is still on screen. */
-function keptFocus(focus: string, panel: BotPanel | null, panes: readonly BotTaskRef[]): string {
-  if (focus === BOT_FOCUS_MAIN) return focus;
-  if (panes.some((pane) => botTaskKey(pane) === focus)) return focus;
-  if (isConversation(panel) && pageKey(panel) === focus) return focus;
-  return BOT_FOCUS_MAIN;
+const isFor = (side: readonly BotSidePage[], decisionId: string | null) =>
+  side.some((page) => (page.kind === 'task' || page.kind === 'conversation') && page.decisionId === decisionId);
+
+/** Pages leave the right. A question opened there leaves with its page; one open in the main column stays. */
+const withSide = ({ zoomed, ...state }: BotRouteState, side: BotSidePage[]): BotRouteState =>
+  ({ ...state, ...(zoomed && side.length ? { zoomed } : {}), side, decisionId: isFor(state.side, state.decisionId) && !isFor(side, state.decisionId) ? null : state.decisionId });
+
+const fromTasks = (side: readonly BotSidePage[]) => side[0]?.kind === 'tasks';
+
+/** What is on the right can fill the area: a page a Bot made, a conversation, or the list of tasks with the page opened from it. */
+export const botRouteCanZoom = ({ side, making }: BotRouteState): boolean =>
+  !making && (fromTasks(side) || ['made', 'conversation'].includes(side.at(-1)?.kind ?? ''));
+
+/** It fills the area now. A task's page that Back returned to stands beside the main column again. */
+export const botRouteZoomed = (state: BotRouteState): boolean => !!state.zoomed && botRouteCanZoom(state);
+
+function zoom({ zoomed: _, ...state }: BotRouteState, on: boolean): BotRouteState {
+  return on ? { ...state, zoomed: true } : state;
 }
 
 function reduce(state: BotRouteState, action: BotRouteAction): BotRouteState {
+  const show = (botId: string, side: BotSidePage[], decisionId: string | null = null): BotRouteState =>
+    ({ botId, inside: true, making: false, side, decisionId });
+  const asked = 'decisionId' in action && action.decisionId ? { decisionId: action.decisionId } : {};
   switch (action.type) {
-    case 'selectBot': {
-      if (!action.botId) return state;
-      if (action.botId === state.hostBotId) return { ...state, focus: BOT_FOCUS_MAIN, stack: [CHAT] };
-      // Another Bot's main chat brings its own panel; the panes beside the old host go.
-      return { hostBotId: action.botId, focus: BOT_FOCUS_MAIN, panel: state.panel ? TASKS : null, panes: [], stack: [CHAT] };
-    }
-    case 'openTask': {
-      const hostBotId = state.hostBotId ?? action.ownerBotId ?? null;
-      if (!hostBotId) return state;
-      const task = refOf(action.task);
-      const stack = withPage(state.stack, { kind: 'task', task });
-      // Already beside the main chat: that pane takes focus, and the panel keeps what it shows.
-      if (inPanes(state.panes, task)) return { ...state, hostBotId, focus: botTaskKey(task), stack };
-      return { ...state, hostBotId, focus: botTaskKey(task), panel: { kind: 'task', task }, stack };
-    }
-    case 'openBranch': {
-      const hostBotId = state.hostBotId ?? action.ownerBotId ?? null;
-      if (!hostBotId || !action.nodeId) return state;
-      const panel: BotPanel = { kind: 'branch', nodeId: action.nodeId };
-      return { ...state, hostBotId, focus: pageKey(panel), panel, stack: withPage(state.stack, panel) };
-    }
-    case 'openPanel': {
-      if (action.panel === null) {
-        // A phone has no closed panel: it returns to the main chat.
-        const stack = state.stack.length ? [CHAT] : state.stack;
-        return { ...state, panel: null, focus: keptFocus(state.focus, null, state.panes), stack };
-      }
-      if (!state.hostBotId) return state;
-      const panel: BotPanel = { kind: action.panel };
-      return { ...state, panel, focus: keptFocus(state.focus, panel, state.panes), stack: withPage(state.stack, panel) };
-    }
-    case 'promoteTask': {
-      if (!state.hostBotId) return state;
-      const task = refOf(action.task);
-      // A pane over the limit replaces the oldest one; the main chat is not among them.
-      const panes = inPanes(state.panes, task) ? state.panes : [...state.panes, task].slice(-BOT_LIMITS.extraPanes);
-      const panel = state.panel?.kind === 'task' && sameTask(state.panel.task, task) ? TASKS : state.panel;
-      // The panel went back to its list, so the task leaves the way back with everything opened from it.
-      const at = state.stack.findIndex((page) => page.kind === 'task' && sameTask(page.task, task));
-      const stack = at >= 0 ? state.stack.slice(0, at) : state.stack;
-      return { ...state, panes, panel, focus: botTaskKey(task), stack };
-    }
-    case 'closePane': {
-      if (!inPanes(state.panes, action.task)) return state;
-      const panes = state.panes.filter((pane) => !sameTask(pane, action.task));
-      return { ...state, panes, focus: keptFocus(state.focus, state.panel, panes) };
-    }
-    case 'focus': {
-      const { target } = action;
-      const focus = target === BOT_FOCUS_MAIN ? BOT_FOCUS_MAIN : 'nodeId' in target ? botBranchKey(target.nodeId) : botTaskKey(target);
-      return { ...state, focus: keptFocus(focus, state.panel, state.panes) === focus ? focus : state.focus };
-    }
+    case 'bot':
+      return show(action.botId, action.keepTasks && fromTasks(state.side) ? [{ kind: 'tasks' }] : [], action.decisionId);
+    case 'tasks':
+      return state.botId ? { ...withSide(state, [{ kind: 'tasks' }]), inside: true, making: false } : state;
+    case 'pick':
+      return fromTasks(state.side) ? withSide(state, [state.side[0], action.page]) : state;
+    case 'ask':
+      // The question is in the main column, so that has to be there to see.
+      return { ...(action.decisionId ? zoom(state, false) : state), decisionId: action.decisionId };
+    case 'task':
+      return show(action.botId, [{ kind: 'task', taskId: action.taskId, stepId: action.stepId ?? null, ...asked }], action.decisionId);
+    case 'conversation':
+      return show(action.botId, [...(action.task ? [{ kind: 'task' as const, ...action.task }] : []), { kind: 'conversation', nodeId: action.nodeId, ...asked }], action.decisionId);
+    case 'over':
+      return state.botId ? { ...state, inside: true, making: false, side: withPage(state.side, action.page) } : state;
+    case 'about':
+      return show(action.botId, [{ kind: 'about' }]);
+    case 'made':
+      return show(action.botId, [{ kind: 'made', pageId: action.pageId }]);
+    case 'new':
+      return { ...state, making: true };
+    case 'close':
+      return withSide(state, botRouteZoomed(state) && fromTasks(state.side) && state.side.length > 1 ? [state.side[0]] : []);
+    case 'zoom':
+      return zoom(state, action.on && botRouteCanZoom(state));
     case 'back': {
-      if (!state.stack.length) return state;
-      const stack = state.stack.slice(0, -1);
-      const top = stack[stack.length - 1];
-      // The panel never keeps a conversation the stack has left.
-      const list = isConversation(state.panel) ? TASKS : state.panel;
-      if (!top || top.kind === 'chat') return { ...state, stack, panel: list, focus: BOT_FOCUS_MAIN };
-      if (!isConversation(top)) return { ...state, stack, panel: top, focus: BOT_FOCUS_MAIN };
-      if (top.kind === 'task' && inPanes(state.panes, top.task)) return { ...state, stack, panel: list, focus: pageKey(top) };
-      return { ...state, stack, panel: top, focus: pageKey(top) };
+      if (state.making) return { ...state, making: false };
+      if (!state.side.length) return { ...state, inside: false, decisionId: null };
+      return withSide(state, state.side.slice(0, -1));
     }
-    case 'reset':
-      return INITIAL_BOT_ROUTE;
+    case 'gone': {
+      if ('botId' in action) return action.botId === state.botId ? { ...INITIAL_BOT_ROUTE, making: state.making } : state;
+      const at = pageAt(state.side, action.page);
+      return at < 0 ? state : withSide(state, state.side.slice(0, at));
+    }
   }
 }
 
 /** The next state; the same object when the action changes nothing. */
 export function botRouteReducer(state: BotRouteState, action: BotRouteAction): BotRouteState {
   const next = reduce(state, action);
-  return next === state || JSON.stringify(next) === JSON.stringify(state) ? state : next;
+  return JSON.stringify(next) === JSON.stringify(state) ? state : next;
 }
 
-/** Whether Back has a page to return to (the Bot list is the last one). */
-export const botRouteCanBack = (state: BotRouteState): boolean => state.stack.length > 0;
-
-/**
- * The page the panel's Back returns to while it shows a task or a branch:
- * Tasks, the ledger, the main chat (a task opened from a receipt, a branch
- * from its row under a reply), or the task or branch it was opened from.
- * Null when the panel shows neither.
- */
-export function botPanelBackPage(state: BotRouteState): BotPage | null {
-  const { panel } = state;
-  if (!isConversation(panel)) return null;
-  const at = state.stack.findIndex((page) => samePage(page, panel));
-  return at > 0 ? state.stack[at - 1] : null;
-}
+/** Whether a phone's Back has a page to return to; the sidebar's list is the last one. */
+export const botRouteCanBack = (state: BotRouteState): boolean => state.making || (state.botId !== null && state.inside);
 
 // ---------------------------------------------------------------- per window
 
 /** Kept per window and across a reload, as the pane layout is (state/paneState.ts). */
 export const BOT_ROUTE_STORAGE_KEY = 'michi:bots:route';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+const idOf = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
-function parseTask(value: unknown): BotTaskRef | null {
+function parsePage(value: unknown): BotSidePage | null {
   if (!isRecord(value)) return null;
-  const { workspaceId, databaseId, rowId } = value;
-  return typeof workspaceId === 'string' && typeof databaseId === 'string' && typeof rowId === 'string' && workspaceId && databaseId && rowId
-    ? { workspaceId, databaseId, rowId } : null;
+  if (value.kind === 'about' || value.kind === 'memory' || value.kind === 'tasks') return { kind: value.kind };
+  const decisionId = idOf(value.decisionId);
+  const asked = decisionId ? { decisionId } : {};
+  const taskId = value.kind === 'task' ? idOf(value.taskId) : null;
+  if (taskId) return { kind: 'task', taskId, stepId: idOf(value.stepId), ...asked };
+  const pageId = value.kind === 'made' ? idOf(value.pageId) : null;
+  if (pageId) return { kind: 'made', pageId };
+  const nodeId = value.kind === 'conversation' ? idOf(value.nodeId) : null;
+  return nodeId ? { kind: 'conversation', nodeId, ...asked } : null;
 }
 
-function parsePage(value: unknown): BotPage | null {
-  if (!isRecord(value)) return null;
-  if (value.kind === 'chat' || value.kind === 'tasks' || value.kind === 'ledger') return { kind: value.kind };
-  if (value.kind === 'branch') return typeof value.nodeId === 'string' && value.nodeId ? { kind: 'branch', nodeId: value.nodeId } : null;
-  const task = value.kind === 'task' ? parseTask(value.task) : null;
-  return task ? { kind: 'task', task } : null;
-}
-
-/** A stored route as a valid state: anything malformed falls back to the start, piece by piece. */
+/** A stored route as a valid state: what cannot be read is left out, with the pages opened from it. */
 export function parseBotRoute(value: unknown): BotRouteState {
-  if (!isRecord(value) || typeof value.hostBotId !== 'string' || !value.hostBotId) return INITIAL_BOT_ROUTE;
-  const panes: BotTaskRef[] = [];
-  for (const entry of Array.isArray(value.panes) ? value.panes : []) {
-    const task = parseTask(entry);
-    if (task && !inPanes(panes, task)) panes.push(task);
+  if (!isRecord(value)) return INITIAL_BOT_ROUTE;
+  const making = value.making === true;
+  const botId = idOf(value.botId);
+  if (!botId) return { ...INITIAL_BOT_ROUTE, making };
+  let side: BotSidePage[] = [];
+  for (const entry of Array.isArray(value.side) ? value.side : []) {
+    const page = parsePage(entry);
+    if (!page) break;
+    side = withPage(side, page);
   }
-  const page = value.panel === null ? null : parsePage(value.panel);
-  const panel = value.panel === null ? null : page && page.kind !== 'chat' ? page : TASKS;
-  const pages = (Array.isArray(value.stack) ? value.stack : []).map(parsePage);
-  let stack: BotPage[] = [];
-  if (pages.length && pages.every((entry): entry is BotPage => entry !== null) && pages[0].kind === 'chat') {
-    for (const entry of pages.slice(1)) if (entry.kind !== 'chat') stack = withPage(stack, entry);
-    if (!stack.length) stack = [CHAT];
-  }
-  const kept = panes.slice(-BOT_LIMITS.extraPanes);
-  return {
-    hostBotId: value.hostBotId,
-    focus: keptFocus(typeof value.focus === 'string' ? value.focus : BOT_FOCUS_MAIN, panel, kept),
-    panel,
-    panes: kept,
-    stack,
-  };
+  return { botId, inside: value.inside === true || side.length > 0, making, side, decisionId: idOf(value.decisionId),
+    ...(value.zoomed === true && side.length ? { zoomed: true as const } : {}) };
 }
 
 function readStored(): BotRouteState {

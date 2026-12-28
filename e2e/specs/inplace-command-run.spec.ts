@@ -44,9 +44,9 @@ async function openCommand(page: Page) {
   await page.goto('/');
   const dialog = await openNewWorkspaceDialog(page);
   await dialog.getByRole('textbox').first().fill('Command workspace');
-  await dialog.getByRole('button', { name: 'Add folders the agent can read and edit' }).click();
+  await dialog.getByRole('button', { name: 'Add folder', exact: true }).click();
   await expect(dialog.locator('.new-workspace-folder')).toBeVisible();
-  await dialog.getByRole('button', { name: 'Create workspace' }).click();
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
   await page.locator(COMPOSER_EDITOR).first().fill('Show a shell command');
   await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
   const block = page.locator('.terminal-message-assistant .has-command-run');

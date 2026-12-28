@@ -1,5 +1,5 @@
 /* What script workflows add to the workflow cards (WorkflowRunCard,
-   WorkflowWorkCard, WorkflowRunPane): runtime dots (U1), the override line
+   WorkflowInside, WorkflowRunPane): runtime dots (U1), the override line
    (U19), worktree changes (U12) and the save row (U13). */
 
 /* A runtime's dot: its colour comes in --wf-rt (RuntimeDot.tsx). */
@@ -24,22 +24,9 @@
   gap: 5px;
   white-space: nowrap;
 }
-/* A row's or the now line's model with its dot. */
-.wf-rt-model {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-
 /* How this run differs from its recipe (U19): one quiet line, no interruption. */
 .wf-notice {
   color: var(--term-mid);
-}
-
-/* The chat card's ◷ for a wait, not the run colour. */
-.workflow-run-card__now[data-wait] .workflow-run-card__caret {
-  color: var(--term-muted);
 }
 
 /* A wait's link (the CR, the pipeline) inside its row. */
@@ -126,6 +113,25 @@
   gap: 6px;
 }
 
+/* In an opened row of the conversation: no box, the row's own type, counts as quiet figures. */
+.wf-changes.wf-changes--chat {
+  gap: 8px;
+  padding: 2px 0;
+  border: 0;
+}
+.wf-changes--chat .wf-changes-files,
+.wf-changes--chat .wf-changes-conflicts {
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.wf-changes--chat li { padding-block: 3px; }
+.wf-changes--chat .wf-changes-path { color: var(--term-fg); }
+.wf-changes--chat :is(.wf-changes-more, .wf-changes-add, .wf-changes-del) { color: var(--term-muted); }
+.wf-changes--chat .wf-changes-actions { gap: 8px 12px; }
+.wf-changes--chat .wf-changes-actions .ui-btn--ghost { padding-inline: 0; }
+
 /* The save row (U13), after the preset save card. */
 .wf-save {
   display: flex;
@@ -209,35 +215,13 @@
   }
 }
 
-/* A step's own conversation, and a wait's controls, under its detail (U2, U5, U16). */
-.wf-detail-acts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-}
-.wf-detail-note {
-  color: var(--term-muted);
-  font-size: var(--fs-xs);
-}
-
 @media (pointer: coarse) {
   .wf-seg label { min-height: 40px; padding: 0 12px; }
   .wf-changes-actions .workflow-card-btn,
-  .wf-save .workflow-card-btn,
-  .wf-detail-acts .workflow-card-btn { height: 40px; }
+  .wf-save .workflow-card-btn { height: 40px; }
 }
 
 /* A script run's card under the reply that made it (WorkflowScriptReceipt.tsx). */
 .wf-receipt-card {
   margin: 10px 0 6px;
-}
-/* A row's runtime dot or wait mark, before its name. */
-.wf-row-name .wf-rt-dot {
-  margin-right: 6px;
-  vertical-align: 1px;
-}
-.wf-row-glyph {
-  margin-right: 6px;
 }

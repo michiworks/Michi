@@ -73,8 +73,10 @@ test('⇧⌘A finds a page by title or old @name and opens Markdown as the file,
   const picker = page.getByRole('dialog', { name: 'Pages' });
   await expect(picker).toBeVisible();
   await expect(picker.getByRole('option')).toHaveCount(3);
+  // Typing goes to the field as the picker opens.
   const search = picker.getByRole('combobox', { name: 'Find a page' });
-  await search.fill('workflows-plan');
+  await expect(search).toBeFocused();
+  await page.keyboard.type('workflows-plan');
   await expect(picker.getByRole('option')).toHaveCount(1);
   await expect(picker.getByRole('option')).toContainText('Workflows plan');
   await search.press('Enter');

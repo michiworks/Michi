@@ -8,11 +8,8 @@ import { chatHub, type ChatHub } from '../agents/chatHub';
 import * as sessionRegistry from '../agents/sessionRegistry';
 import type { AgentSession } from '../agents/types';
 import { publishPermissionAnswered } from './attentionSignals';
-import { getNode, getNodeSessionBinding, getWorkspace } from './dbRepository';
-import { recordBotPermissionAnswer } from '../agents/botUserInput';
-import { botApprovals, permissionInteractionId } from './bots/approvals';
-import { requestAgentOwnerOrNull } from './agentOwner';
-import { isDbOpen } from './db';
+import { getNodeSessionBinding } from './dbRepository';
+import { actionApproved, workRequestAnswered } from './bots/work/interactions';
 
 export type PermissionAnswer = ({ requestId: number; optionId: string } | { requestId: number; cancel: true })
   & { interactionId?: string };
@@ -41,43 +38,35 @@ export function answerChatPermission(chatId: string, userId: string | null, answ
   return answerSessionPermission(session, answer);
 }
 
-export function answerSessionPermission(session: AgentSession, answer: PermissionAnswer, hub: ChatInteractionAnswers = chatHub,
-  expected?: { turnId: string; interactionId: string }): PermissionAnswerResult {
+export function answerSessionPermission(session: AgentSession, answer: PermissionAnswer, hub: ChatInteractionAnswers = chatHub): PermissionAnswerResult {
   const nodeId = session.id;
   const { requestId } = answer;
   const pending = hub.getPendingPermission(nodeId);
   if (!pending || pending.requestId !== requestId
-    || (answer.interactionId !== undefined && answer.interactionId !== pending.interactionId)
-    || (expected && (pending.turnId !== expected.turnId
-    || (pending.interactionId ?? permissionInteractionId(expected.turnId, requestId)) !== expected.interactionId))) {
+    || (answer.interactionId !== undefined && answer.interactionId !== pending.interactionId)) {
     return { ok: false, status: 409, error: 'Permission request is no longer pending' };
   }
   // Answered here, not in a hub event: the attention service resolves its approval notice.
-  const answered = (allowed: boolean, text: string) => {
-    recordBotPermissionAnswer({ nodeId }, {
-      turnId: pending.turnId, requestId, allowed, text,
-    });
-    const node = isDbOpen() ? getNode(nodeId) : null;
-    const owner = requestAgentOwnerOrNull(node?.workspace_id ? getWorkspace(node.workspace_id)?.owner_user_id : null);
-    if (node?.bot_id && owner && pending.turnId) botApprovals.resolved(owner, nodeId, pending.turnId, requestId, 'permission');
-    publishPermissionAnswered({ nodeId, turnId: pending.turnId, requestId });
-  };
+  const answered = () => publishPermissionAnswered({ nodeId, turnId: pending.turnId, requestId });
   if ('cancel' in answer) {
     session.cancelPermission?.(requestId);
+    workRequestAnswered(pending.turnId, 'permission', requestId, 'Denied');
     hub.resolvePermission(nodeId, requestId);
-    answered(false, 'Permission denied');
+    answered();
     return { ok: true, nodeId };
   }
-  if (!pending.options.some((option) => option.optionId === answer.optionId && !option.disabled)) {
+  const option = pending.options.find((one) => one.optionId === answer.optionId && !one.disabled);
+  if (!option) {
     return { ok: false, status: 400, error: 'Invalid permission option' };
   }
   if (!session.respondToPermission) {
     return { ok: false, status: 400, error: 'Session does not support permissions' };
   }
+  if (option.kind === 'allow_once' || option.kind === 'allow_always' || option.kind === 'allow_session') actionApproved(nodeId, pending.turnId, pending.toolCallId);
   session.respondToPermission(requestId, answer.optionId);
+  workRequestAnswered(pending.turnId, 'permission', requestId, option.name);
   hub.resolvePermission(nodeId, requestId);
-  const option = pending.options.find(option => option.optionId === answer.optionId)!;
-  answered(option.kind === 'allow_once' || option.kind === 'allow_always' || option.kind === 'allow_session', option.name);
+  answered();
   return { ok: true, nodeId };
 }
 

@@ -72,6 +72,17 @@ export function __resetRuntimeManager(): void {
 
 const sessions = () => getRuntimeManager().sessions;
 
+// What the registering caller asked to run when its session leaves the
+// directory (dropSession, dropSessionForOwner, clearAllSessions).
+const dropHooks = new WeakMap<AgentSession, () => void>();
+
+function runDropHook(session: AgentSession | null | undefined): void {
+    if (!session) return;
+    const hook = dropHooks.get(session);
+    dropHooks.delete(session);
+    hook?.();
+}
+
 export function evictHistoryStubs(opts: {
     now?: number;
     maxEntries?: number;
@@ -184,8 +195,11 @@ export function registerSession(
     session: AgentSession,
     ownerUserId?: string | null,
     owner?: RuntimeSessionOwner,
+    options?: { onDrop?: () => void },
 ): void {
     sessions().register(session, ownerUserId, owner);
+    if (options?.onDrop) dropHooks.set(session, options.onDrop);
+    else dropHooks.delete(session);
 }
 
 /**
@@ -221,6 +235,7 @@ export function getSessionForOwner(
 }
 
 export function dropSession(chatId: string): void {
+    runDropHook(sessions().peek(chatId)?.session);
     sessions().drop(chatId);
 }
 
@@ -238,6 +253,8 @@ export function peekLiveSession(chatId: string): AgentSession | undefined {
 }
 
 export function dropSessionForOwner(sessionId: string, owner: RuntimeSessionOwner): boolean {
+    const session = sessions().getForOwner(sessionId, owner, sessions().peek(sessionId)?.ownerUserId ?? null);
+    runDropHook(session);
     return sessions().dropForOwner(sessionId, owner);
 }
 
@@ -291,5 +308,6 @@ export function getAncestors(chatId: string, includeSelf = false, ownerUserId?: 
 }
 
 export function clearAllSessions(): void {
+    for (const { session } of sessions().entries()) runDropHook(session);
     sessions().clear();
 }

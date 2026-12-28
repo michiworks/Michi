@@ -8,7 +8,6 @@ import type { Prefs } from './prefs';
 import { whenRemoteFirstPaint } from './remoteFirstPaint';
 import { isWorkspaceExpanded, sortLiveProjects, sortTrees } from './sidebarSelectors';
 import { HOME_NOW_ROWS, selectHomeSinceYouLeft } from './home/homeNow';
-import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { installTreeMessagePage } from './treeMessageInstall';
 import type { TreeMessageRequests } from './treeMessageRequests';
 
@@ -16,8 +15,6 @@ import type { TreeMessageRequests } from './treeMessageRequests';
 export const SIDEBAR_PRELOAD_LIMIT = 12;
 /** Bot threads read ahead per pass, at most, besides those: the Bots' main chats and their tasks' sessions. */
 export const BOT_PRELOAD_LIMIT = 8;
-/** The phone's Home lists this many recent conversations across workspaces (selectHomeRecent's default). */
-const HOME_RECENT_COUNT = 3;
 /** After hydration: the visible thread and the boot's own reads go first. */
 export const SIDEBAR_PRELOAD_START_MS = 1500;
 /** A thread the pool turned away (busy) or that failed is tried this many times. */
@@ -45,7 +42,7 @@ function waiting(tree: Tree, nodes: Readonly<Record<string, ChatNodeState | unde
 
 /**
  * The threads worth reading before they are opened, most likely first: the
- * active workspace's rows, the conversations Home lists (`home`), the rows of the other
+ * active workspace's rows, the unread conversations Home lists ("Since you left"), the rows of the other
  * open workspaces, then what a click on a closed workspace opens (its active
  * thread). Workspaces folded into Earlier count only while that group is open
  * (a workspace kept out of it by a pane or running work is not seen here).
@@ -60,8 +57,6 @@ export function sidebarPreloadTargets(
   prefs: PreloadPrefs,
   activeProjectId: string | null,
   now = Date.now(),
-  /** What Home lists: the phone's three latest conversations (its cards), or the desktop's unread rows ("Since you left"). */
-  home: 'cards' | 'unread' = 'cards',
 ): PreloadTarget[] {
   const all = sortLiveProjects(projects, prefs.workspaceOrder);
   const earlierOpen = prefs.sidebarExpanded.groups?.[EARLIER_GROUP_KEY] === true;
@@ -86,20 +81,10 @@ export function sidebarPreloadTargets(
   const open = shown.filter((project) => isWorkspaceExpanded(prefs.sidebarExpanded, project.id, activeProjectId));
   const active = open.find((project) => project.id === activeProjectId);
   if (active) for (const tree of rows(active)) add(active, tree);
-  // Home lists them whatever the sidebar folds.
-  if (home === 'unread') {
-    // The desktop's rows before "N more" (state/home/homeNow.ts); a running conversation is already read.
-    for (const row of selectHomeSinceYouLeft(all, nodes as Record<string, ChatNodeState>, null).rows.slice(0, HOME_NOW_ROWS)) {
-      const project = all.find((candidate) => candidate.id === row.projectId);
-      if (project) add(project, project.trees.find((tree) => tree.id === row.treeId));
-    }
-  } else {
-    const recent = all.flatMap((project) => project.trees
-      .filter((tree) => tree.kind !== 'merge' && isSidebarListedThread(tree, nodes[tree.rootNodeId]) && !nodes[tree.rootNodeId]?.temporary)
-      .map((tree) => ({ project, tree })))
-      .sort(newestFirst)
-      .slice(0, HOME_RECENT_COUNT);
-    for (const { project, tree } of recent) add(project, tree);
+  // Home lists them whatever the sidebar folds: its rows before "N more" (state/home/homeNow.ts). A running conversation is already read.
+  for (const row of selectHomeSinceYouLeft(all, nodes as Record<string, ChatNodeState>, null).rows.slice(0, HOME_NOW_ROWS)) {
+    const project = all.find((candidate) => candidate.id === row.projectId);
+    if (project) add(project, project.trees.find((tree) => tree.id === row.treeId));
   }
   for (const project of open) if (project !== active) for (const tree of rows(project)) add(project, tree);
   for (const project of shown) {
@@ -162,11 +147,9 @@ export function useSidebarPreload({
   const { sidebarExpanded, workspaceOrder, sidebarThreadLimit, enableBotMode } = prefs;
   // Projects change on structure and activity, not on streamed text; the
   // nodes are read as they are then (each read checks them again).
-  // The desktop Home lists what finished unread; the phone's lists its three latest conversations.
-  const home = usePhoneLayout() ? 'cards' : 'unread';
   const targets = useMemo(
-    () => (hydrated ? sidebarPreloadTargets(projects, nodesRef.current, { sidebarExpanded, workspaceOrder, sidebarThreadLimit, enableBotMode }, activeProjectId, undefined, home) : []),
-    [hydrated, projects, sidebarExpanded, workspaceOrder, sidebarThreadLimit, enableBotMode, activeProjectId, nodesRef, home],
+    () => (hydrated ? sidebarPreloadTargets(projects, nodesRef.current, { sidebarExpanded, workspaceOrder, sidebarThreadLimit, enableBotMode }, activeProjectId) : []),
+    [hydrated, projects, sidebarExpanded, workspaceOrder, sidebarThreadLimit, enableBotMode, activeProjectId, nodesRef],
   );
   const signature = targets.map(targetKey).join('\n');
   const targetsRef = useRef(targets);

@@ -26,13 +26,6 @@
    already separates it. The pending dots' slot (MessageBlock) comes first
    even when empty, so it does not count. */
 .terminal-message-assistant > :is(.agent-line-group, .agent-line-run--thought, .agent-line-workfold):nth-child(1 of :not(.t-pending-slot)) { margin-top: 0; }
-/* The count line under a message (MessageSubagents): a run's grid and type at
-   the message's own distance. It sits in the answer's footer, so it never
-   hangs: its diamond shares a centre with the meta line's copy glyph and the
-   Explore further arrows, its text starts with theirs, and Details ends where
-   their right-hand glyphs do (e2e/specs/answer-footer-alignment). */
-.agent-line-run--roster { margin: 10px 0 6px; --agent-line-hang: 0px; }
-.agent-line-run--roster .agent-line { padding: 5px 12px 5px 6px; column-gap: 6px; }
 /* A collaboration fold (LineCollabFold) stands between an answer's footer and
    the suggestions, so its row keeps that column too: it never hangs, its bubble
    shares their centre and its chevron ends where their glyphs do. The top
@@ -42,12 +35,11 @@
    each message added (e2e/specs/hover-restyle-budget). */
 .agent-line-collabfold { margin-top: calc(8px - max(8px, var(--msg-gap, 10px))); }
 .agent-line-collabfold[data-followups='fold']:nth-last-child(2) { margin-bottom: 6px; }
-/* The background commands line (BackgroundCommandsLine) stands there too. */
-:is(.agent-line-collabfold > .agent-line-run--workfold, .background-commands-line) { --agent-line-hang: 0px; }
-:is(.agent-line-collabfold > .agent-line-run--workfold, .background-commands-line) > .agent-line { padding: 5px 9px 5px 6px; column-gap: 6px; }
+.agent-line-collabfold > .agent-line-run--workfold { --agent-line-hang: 0px; }
+.agent-line-collabfold > .agent-line-run--workfold > .agent-line { padding: 5px 9px 5px 6px; column-gap: 6px; }
 /* On touch the meta line's glyphs are 16px (index.css), so these are too. */
 @media (hover: none) and (pointer: coarse) {
-  :is(.agent-line-collabfold > .agent-line-run--workfold, .background-commands-line) > .agent-line .agent-line__ico :is(.agent-line__svg, [data-spinner]) { width: 16px; height: 16px; }
+  .agent-line-collabfold > .agent-line-run--workfold > .agent-line .agent-line__ico :is(.agent-line__svg, [data-spinner]) { width: 16px; height: 16px; }
 }
 .agent-line-collabfold > .agent-line-run--workfold > .agent-line-body > .agent-line-workfold__work::before { left: 9.5px; }
 
@@ -441,3 +433,4 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 /* A step held for your approval: the waiting hue, no spinner, no clock (UX-AG-03, TK-05). */
 .agent-line[data-waiting] .agent-line__lead,
 .agent-line__svg.is-wait { color: var(--term-waiting-text); }
+.agent-line__svg.is-run { color: var(--term-run); }

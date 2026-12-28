@@ -3,9 +3,10 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-// Owner 2026-12-23: the desktop's Michi button draws no count and no dot; the
-// phone layout draws the number as before. jsdom applies no stylesheet, so
-// this reads the sheets; CompanionNotifications.test.tsx holds the label.
+// Owner 2026-12-23: the Michi button draws no count and no dot, on the desktop
+// or the phone (the phone follows the desktop; this replaces "the phone layout
+// draws the number as before"). jsdom applies no stylesheet, so this reads the
+// sheets; CompanionNotifications.test.tsx holds the label.
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '../../..');
 const strip = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -14,7 +15,6 @@ const sheets = readdirSync(src, { recursive: true })
   .map((file) => ({ file: relative(src, join(src, String(file))).replace(/\\/g, '/'), css: strip(readFileSync(join(src, String(file)), 'utf8')) }));
 
 const COMPANION = 'components/terminal/companion/companion.css';
-const PHONE = '@media (max-width: 700px), (pointer: coarse) and (max-height: 500px)';
 const BADGE = '.companion-topbar-btn__badge';
 
 /** Every innermost rule of a sheet, with the at-rule it sits in. */
@@ -39,20 +39,13 @@ const drawing = sheets.flatMap(({ file, css }) => rules(css)
   .map((rule) => ({ file, selector: rule.selector, media: rule.media, body: rule.body })));
 
 describe('the count on the top bar’s Michi button', () => {
-  it('is not drawn on the desktop', () => {
+  it('is not drawn', () => {
     const base = drawing.filter((rule) => rule.media === '');
     expect(base.map((rule) => `${rule.file} ${rule.selector}`)).toEqual([`${COMPANION} ${BADGE}`]);
     expect(base[0].body).toMatch(/(?<![-\w])display: none;/);
   });
 
-  it('is drawn under the phone layout’s condition, and nowhere else', () => {
-    const elsewhere = drawing.filter((rule) => rule.media !== '');
-    expect(elsewhere).toEqual([{ file: COMPANION, selector: `.companion-topbar-btn > ${BADGE}`, media: PHONE, body: 'display: block;' }]);
-  });
-
-  it('keeps the phone’s place for it on the glyph’s corner', () => {
-    const mobile = sheets.find(({ file }) => file === 'components/terminal/mobile.css').css;
-    const placed = rules(mobile).filter((rule) => rule.selector === `.terminal-topbar ${BADGE}`);
-    expect(placed).toEqual([{ selector: `.terminal-topbar ${BADGE}`, media: PHONE, body: 'top: calc(var(--glyph-inset) - 6px); right: calc(var(--glyph-inset) - 8px);' }]);
+  it('is drawn under no condition: the phone layout shows no number either', () => {
+    expect(drawing.filter((rule) => rule.media !== '')).toEqual([]);
   });
 });

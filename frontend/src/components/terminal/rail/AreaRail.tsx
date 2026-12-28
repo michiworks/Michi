@@ -1,4 +1,5 @@
 import React from 'react';
+import { needYou } from '../../../lib/needYou';
 import { HoverTip } from '../../ui/Popover';
 import type { ShellArea } from '../../../state/shellArea';
 import { ChatIcon, ClockIcon, PagesIcon, SettingsIcon, UsersIcon, type IconComponent } from '../icons';
@@ -9,6 +10,8 @@ export const AREA_RAIL_WIDTH = 48;
 export interface RailBadges {
   /** Things waiting on you on the Spaces Home. */
   spacesWaiting: number;
+  /** Questions in Needs you, across every Bot. */
+  botsWaiting: number;
   /** First generation, or a conversation started in a Space, is running. */
   scheduledRunning: boolean;
   /** A conversation started in a Space finished and has not been opened. */
@@ -17,7 +20,7 @@ export interface RailBadges {
   settingsAlert: boolean;
 }
 
-export const NO_RAIL_BADGES: RailBadges = { spacesWaiting: 0, scheduledRunning: false, conversationsDone: false, settingsAlert: false };
+export const NO_RAIL_BADGES: RailBadges = { spacesWaiting: 0, botsWaiting: 0, scheduledRunning: false, conversationsDone: false, settingsAlert: false };
 
 const ITEMS: ReadonlyArray<{ area: ShellArea; label: string; short: string; Icon: IconComponent }> = [
   { area: 'conversations', label: 'Conversations', short: 'Chats', Icon: ChatIcon },
@@ -31,7 +34,14 @@ const ITEMS: ReadonlyArray<{ area: ShellArea; label: string; short: string; Icon
 const itemsFor = (botMode: boolean) => (botMode ? ITEMS : ITEMS.filter((item) => item.area !== 'bots'));
 
 function describe(area: ShellArea, label: string, badges: RailBadges): { name: string; badge: React.ReactNode } {
-  if (area === 'spaces' || area === 'bots') return { name: label, badge: null };
+  if (area === 'spaces') return { name: label, badge: null };
+  if (area === 'bots') {
+    const { botsWaiting: count } = badges;
+    return {
+      name: count ? `${label}, ${count} ${needYou(count)}` : label,
+      badge: <i aria-hidden className="area-rail__dot area-rail__dot--count shell-badge-dot" data-set={count > 0 || undefined}>{count > 9 ? '9+' : count || ''}</i>,
+    };
+  }
   const [set, tone, status] = area === 'scheduled' ? [badges.scheduledRunning, 'run', 'running']
     : area === 'settings' ? [badges.settingsAlert, 'warn', 'needs attention']
     : [badges.conversationsDone, 'done', 'finished'];

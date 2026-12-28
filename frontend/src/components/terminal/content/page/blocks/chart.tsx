@@ -55,7 +55,7 @@ export function ChartBlock({ block }: BlockProps) {
   const share = (value: number) => `${(value / top) * 100}%`;
   const tip = (s: Series, j: number) => `${s.label} · ${labels[j]}: ${figure(s.values[j])}`;
   return (
-    <figure className="michi-doc-chart" data-michi-block="chart" data-kind={line ? 'line' : 'bar'}>
+    <figure className="michi-doc-chart" data-michi-block="chart" data-kind={line ? 'line' : 'bar'} data-series={series.length}>
       <figcaption className="michi-doc-block-head">
         <h3 className="michi-doc-block-title">{title}</h3>
         <span className="michi-doc-chart__legend" aria-hidden="true">

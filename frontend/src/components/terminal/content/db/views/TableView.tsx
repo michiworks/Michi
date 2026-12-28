@@ -6,12 +6,16 @@ import { threadItemProps } from '../../threads/threadItem';
 import { CellEditor } from '../CellEditor';
 import { CellView } from '../CellView';
 import { AddColumnButton, ColumnMenu, columnIcon } from '../ColumnMenu';
-import { cellOf, isThreadsDb, rowCellEditable, shownColumns, startValues, titleColumn, type CellValue } from '../dbModel';
+import { cellEditable, cellOf, isThreadsDb, shownColumns, startValues, titleColumn, type CellValue } from '../dbModel';
 import { columnName, viewName } from '../dbLabels';
 import { addRowOp, cellEditLabel, cellEditOps } from '../dbOps';
 import { FoldLine } from '../../../FoldLine';
 import { GroupHeading, groupSums, rowTitle, } from './RowBits';
+import { COLUMN_MIN_WIDTH, columnLines, defaultColumnWidth, tableLayout } from '../tableLayout';
+import { colWidth, lastColWidth, tableMinWidth, useColumnResize } from '../useColumnResize';
 import type { DbViewProps } from './viewTypes';
+import ResizeHandle from '../../../../ResizeHandle';
+import { HoverTip } from '../../../../ui/Popover';
 import { isImeComposing } from '../../../../../lib/ime';
 import { menuOpenKey } from '../../../../ContextMenu';
 
@@ -19,9 +23,10 @@ type Spot = { row: string; col: string };
 const spotKey = (s: Spot) => `${s.row}\n${s.col}`;
 
 /**
- * The table: a checkbox per row, a header menu per column (and `+` to add
- * one), group heading rows with counts and sums, and cells edited where they
- * sit (click or Enter). The title is the row's way in: a click opens the row
+ * The table: a checkbox per row in the margin beside it, a header menu per
+ * column (and `+` to add one) with an edge to drag for its width, group
+ * heading rows with counts and sums, and cells edited where they sit (click
+ * or Enter). The title is the row's way in: a click opens the row
  * (the thread's peek); it is edited with a double-click, Enter while the cell
  * has focus, or its Rename button. On All threads only Title, Status (In progress /
  * Done) and Next take edits, plus columns a person added; its rows are
@@ -34,13 +39,16 @@ const spotKey = (s: Spot) => `${s.row}\n${s.col}`;
  */
 export const DOUBLE_CLICK_MS = 300;
 
-export function TableView(props: DbViewProps & { onFilterPanel?: () => void }) {
-  const { db, view, config, groups, groupColumn, prefs, edit, handlers, notice, onFilterPanel, fold } = props;
+export function TableView(props: DbViewProps & { onFilter: (column: MichiDbColumn) => void }) {
+  const { db, view, config, groups, groupColumn, prefs, edit, handlers, notice, onFilter, fold } = props;
   const columns = useMemo(() => shownColumns(db, config), [db, config]);
   const title = titleColumn(db);
   const [editing, setEditing] = useState<Spot | null>(null);
   const [menu, setMenu] = useState<{ column: MichiDbColumn; anchor: HTMLElement } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const table = useRef<HTMLTableElement>(null);
+  const layout = useMemo(() => tableLayout(columns, title?.id), [columns, title?.id]);
+  const resize = useColumnResize(table, columns, layout, edit);
   const focusNext = useRef<string | null>(null);
 
   // A title clicked with the mouse opens its row a moment later, unless
@@ -106,18 +114,23 @@ export function TableView(props: DbViewProps & { onFilterPanel?: () => void }) {
   const grouped = config.group !== undefined && !!groupColumn;
   // A group folded shut still has its rows: the table is not empty.
   const rows = groups.reduce((n, g) => n + (fold && g.key === fold.key ? g.count : g.rows.length), 0);
-  const span = columns.length + 2;
   const visibleIds = useMemo(() => groups.flatMap((g) => g.rows.map((r) => r.id)), [groups]);
   const allSelected = visibleIds.length > 0 && visibleIds.every((id) => handlers.selected.has(id));
   const someSelected = !allSelected && visibleIds.some((id) => handlers.selected.has(id));
 
   return (
     <div className="michi-db-table" ref={scroller}>
-      <table className="michi-db-grid" aria-label={viewName(db, view)}>
+      <table
+        ref={table}
+        className="michi-db-grid"
+        aria-label={viewName(db, view)}
+        data-selecting={handlers.selected.size > 0 ? 'true' : undefined}
+        style={{ minWidth: tableMinWidth(layout) }}
+      >
         <colgroup>
-          <col style={{ width: 34 }} />
-          {columns.map((c) => <col key={c.id} style={{ width: c.width ?? (c.id === title?.id ? 300 : undefined) }} />)}
-          <col style={{ width: 40 }} />
+          <col className="michi-db-check-col" />
+          {columns.map((c) => <col key={c.id} data-column={c.id} style={{ width: colWidth(layout, c.id) }} />)}
+          <col data-last="" style={{ width: lastColWidth(layout) }} />
         </colgroup>
         <thead>
           <tr>
@@ -132,26 +145,18 @@ export function TableView(props: DbViewProps & { onFilterPanel?: () => void }) {
                 }}
               />
             </th>
-            {columns.map((c) => {
-              const Icon = columnIcon(c);
-              return (
-                <th key={c.id} scope="col" className="michi-db-th" data-own={c.builtin ? undefined : 'true'}>
-                  <button
-                    type="button"
-                    className="michi-db-th__btn"
-                    aria-haspopup="menu"
-                    aria-expanded={menu?.column.id === c.id}
-                    onClick={(event) => {
-                      const anchor = event.currentTarget;
-                      setMenu((open) => (open?.column.id === c.id ? null : { column: c, anchor }));
-                    }}
-                  >
-                    <Icon aria-hidden="true" />
-                    <span className="michi-db-th__name">{columnName(db, c)}</span>
-                  </button>
-                </th>
-              );
-            })}
+            {columns.map((c) => (
+              <HeaderCell
+                key={c.id}
+                column={c}
+                name={columnName(db, c)}
+                open={menu?.column.id === c.id}
+                onMenu={(anchor) => setMenu((open) => (open?.column.id === c.id ? null : { column: c, anchor }))}
+                defaultWidth={defaultColumnWidth(c, title?.id)}
+                // All tasks' columns belong to each workspace's own database.
+                resize={db.merged ? null : resize}
+              />
+            ))}
             <th scope="col" className="michi-db-th michi-db-th--add">
               {!db.merged && <AddColumnButton db={db} view={view} edit={edit} />}
             </th>
@@ -166,7 +171,8 @@ export function TableView(props: DbViewProps & { onFilterPanel?: () => void }) {
               <React.Fragment key={g.key ?? '\u0000'}>
                 {grouped && (
                   <tr className="michi-db-group-row">
-                    <th colSpan={span} scope="rowgroup">
+                    <td className="michi-db-td--check" />
+                    <th colSpan={columns.length + 1} scope="rowgroup">
                       {folds ? <FoldLine className="michi-db-fold" lead={null} open={fold.open} onToggle={fold.toggle}>{heading}</FoldLine> : heading}
                     </th>
                   </tr>
@@ -199,14 +205,51 @@ export function TableView(props: DbViewProps & { onFilterPanel?: () => void }) {
           key={menuOpenKey(menu)}
           db={db}
           view={view}
-          column={menu.column}
+          column={columns.find((c) => c.id === menu.column.id) ?? menu.column}
           anchor={menu.anchor}
           edit={edit}
           onClose={() => setMenu(null)}
-          onFilter={onFilterPanel}
+          onFilter={onFilter}
         />
       )}</AnimatePresence>
     </div>
+  );
+}
+
+/** A column's header: its menu, and the edge that sizes it. */
+function HeaderCell({ column: c, name, open, onMenu, defaultWidth, resize }: {
+  column: MichiDbColumn;
+  name: string;
+  open: boolean;
+  onMenu: (anchor: HTMLElement) => void;
+  defaultWidth: number;
+  resize: ReturnType<typeof useColumnResize> | null;
+}) {
+  const th = useRef<HTMLTableCellElement>(null);
+  const Icon = columnIcon(c);
+  return (
+    // Named by its column alone: a cell is read with its header's name, and the edge's own would join it.
+    <th ref={th} scope="col" className="michi-db-th" data-column={c.id} aria-label={name}>
+      <button type="button" className="michi-db-th__btn" aria-haspopup="menu" aria-expanded={open} onClick={(event) => onMenu(event.currentTarget)}>
+        <Icon aria-hidden="true" />
+        <span className="michi-db-th__name">{name}</span>
+      </button>
+      {resize && (
+        <ResizeHandle
+          paneRef={th}
+          label={`Resize ${name}`}
+          min={COLUMN_MIN_WIDTH}
+          onResizeStart={() => resize.start(c.id)}
+          onResize={(width) => resize.move(c.id, width)}
+          onResizeEnd={resize.end}
+          onReset={() => {
+            resize.start(c.id);
+            resize.move(c.id, defaultWidth);
+            resize.end();
+          }}
+        />
+      )}
+    </th>
   );
 }
 
@@ -328,11 +371,11 @@ function Cell({
 }) {
   const td = useRef<HTMLTableCellElement>(null);
   const value = cellOf(row, c.id);
-  const can = rowCellEditable(db, row, c);
+  const can = cellEditable(c);
   const live = can && c.type !== 'checkbox';
   const spot = spotKey({ row: row.id, col: c.id });
   return (
-    <td ref={td} className="michi-db-td" data-type={c.type} data-editing={editing ? 'true' : undefined}>
+    <td ref={td} className="michi-db-td" data-type={c.type} data-lines={c.type === 'text' ? columnLines(c) : undefined} data-editing={editing ? 'true' : undefined}>
       {editing ? (
         <CellEditor db={db} column={c} value={value} row={row} anchor={td.current} onSave={onSave} onCancel={onCancel} onRefused={onRefused} />
       ) : (
@@ -378,18 +421,19 @@ function Cell({
         >
           <CellView db={db} column={c} value={value} thread={thread} now={now} onToggle={can ? (on) => onSave(on) : undefined} />
           {isTitle && live && (
-            <button
-              type="button"
-              className="michi-db-open t-reveal"
-              aria-label={`Rename ${rowTitle(db, row)}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                onEdit();
-              }}
-            >
-              <EditIcon size="sm" aria-hidden="true" />
-              Rename
-            </button>
+            <HoverTip label="Rename">
+              <button
+                type="button"
+                className="michi-db-open t-reveal"
+                aria-label={`Rename ${rowTitle(db, row)}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onEdit();
+                }}
+              >
+                <EditIcon size="sm" aria-hidden="true" />
+              </button>
+            </HoverTip>
           )}
         </div>
       )}

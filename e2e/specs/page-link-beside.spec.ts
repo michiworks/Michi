@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installMockApi } from '../fixtures/mockApi';
+import { installMockApi, chooseOption } from '../fixtures/mockApi';
 import { createPagesMockController } from '../fixtures/pagesFixtures';
 import { openArea, openThreadFromSidebar } from '../fixtures/shell';
 
@@ -35,8 +35,8 @@ async function seed(page: Page) {
   await page.locator('.spaces-side').getByRole('button', { name: 'New page', exact: true }).click();
   const create = page.locator('.spaces-modal');
   await create.getByLabel('Name').fill('Launch plan');
-  await create.getByLabel('Starting point').selectOption('release');
-  await create.getByRole('button', { name: 'Create page' }).click();
+  await chooseOption(page, create, 'Start from', 'Release');
+  await create.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page.locator('main.space-doc').getByRole('heading', { name: 'Launch plan', exact: true }).first()).toBeVisible();
 }
 

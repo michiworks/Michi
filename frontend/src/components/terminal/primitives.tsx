@@ -146,7 +146,7 @@ export function RowKebab({
   );
 }
 
-/** Bordered tag used for status labels, in its state's colour; the phone sets it in caps (mobile.css). */
+/** Bordered tag used for status labels, in its state's colour. */
 export function Tag({
   color = 'var(--term-mid)',
   bg = 'transparent',

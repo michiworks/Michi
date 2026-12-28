@@ -14,13 +14,15 @@ import { RowDrawer } from './RowDrawer';
 import { RowsBatchBar, type BatchAction } from './RowsBatchBar';
 import { conversationLookup, useLiveThreads } from './liveThreads';
 import { ViewTabs } from './ViewTabs';
-import { FilterChips, ViewToolbar, type ToolbarPanel } from './ViewToolbar';
+import { FilterRow, useFilterRules } from './FilterRow';
+import { ViewToolbar, type ToolbarPanel } from './ViewToolbar';
 import { rowTitle } from './views/RowBits';
 import { BoardView } from './views/BoardView';
 import { CalendarView } from './views/CalendarView';
 import { CustomView } from './views/CustomView';
 import { GalleryView } from './views/GalleryView';
 import { ListView } from './views/ListView';
+import { PlanView } from './views/PlanView';
 import { TableView } from './views/TableView';
 import { TimelineView } from './views/TimelineView';
 import type { DbEdit, DbGroupFold, DbViewProps } from './views/viewTypes';
@@ -32,7 +34,7 @@ import { Button } from '../../../ui/controls';
 /** All threads' state columns read left to right as Michi's board always has. */
 const STATE_ORDER: readonly MichiThreadState[] = ['waiting', 'doing', 'stalled', 'done', 'idea'];
 
-/** Rows a table, list, gallery or timeline draws before "N more"; a board pages each column itself. */
+/** Rows a table, list, gallery or timeline draws before "N more"; a board pages each column itself, a plan its days. */
 export const ROWS_PAGE = 300;
 
 const FALLBACK_VIEW: MichiDbView = { id: 'table', name: 'Table', type: 'table', config: emptyConfig(), position: 0 };
@@ -49,7 +51,7 @@ export interface DatabaseViewServices {
 
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, i) => id === b[i]);
 
-/** Views that draw the (paged) groups as they come; a board and a calendar say what they draw themselves. */
+/** Views that draw the (paged) groups as they come; a board, a calendar and a plan say what they draw themselves. */
 const DRAWS_GROUPS: ReadonlySet<MichiDbView['type']> = new Set(['table', 'list', 'gallery', 'timeline']);
 
 /** Groups as a view draws them: All threads' states in Michi's order (Chatted only shown on request), empty ones hidden when asked. */
@@ -65,9 +67,9 @@ export function shapeGroups(db: MichiDatabase, groups: DbGroup[], groupBy: strin
 }
 
 /**
- * One database with its views: the saved-view tabs, the toolbar (Properties ·
- * Filter · Sort · Group · count · New), the filter chips, the view itself, the batch
- * bar for picked rows and the row drawer. All threads' rows are threads:
+ * One database with its views: a bar (the heading and count a host gives it,
+ * the saved-view tabs, the toolbar and New), the view's filters, the view
+ * itself, the batch bar for picked rows and the row drawer. All threads' rows are threads:
  * they open the thread peek and keep its ↑/↓ order; rows of a database a
  * person made open the row drawer.
  */
@@ -82,6 +84,8 @@ export function DatabaseView({
   renderCustomView,
   onAddCustomView,
   drawAs,
+  heading,
+  notes,
 }: {
   db: MichiDatabase;
   edit: DbEdit;
@@ -99,6 +103,10 @@ export function DatabaseView({
    * every save keeps the view's own type.
    */
   drawAs?: (view: MichiDbView) => MichiDbViewType;
+  /** The database's title as its host heads it, sharing the bar's line with the count and the tools. */
+  heading?: React.ReactNode;
+  /** What the host says about the database, between the bar and the view. */
+  notes?: React.ReactNode;
   threadOf: (rowId: string) => DatabaseRowStatus | undefined;
   now: number;
 }) {
@@ -111,6 +119,7 @@ export function DatabaseView({
   const drawn = drawAs?.(view) ?? view.type;
   const config = useMemo(() => effectiveConfig(db, view), [db, view]);
   const [panel, setPanel] = useState<ToolbarPanel | null>(null);
+  const filters = useFilterRules(db, view, edit);
 
   // How groups read is kept per view on this machine; `prefsSeq` re-reads it after a change.
   const [prefsSeq, setPrefsSeq] = useState(0);
@@ -147,7 +156,7 @@ export function DatabaseView({
     toggle: () => setFoldOpen((s) => ({ view: s.view, open: !s.open })),
   }), [foldKey, foldOpen.open]);
   const paged = useMemo(() => {
-    if (drawn === 'board' || drawn === 'calendar') return { groups, rest: 0 };
+    if (drawn === 'board' || drawn === 'calendar' || drawn === 'plan') return { groups, rest: 0 };
     // The rows a closed fold keeps back are not drawn, so they are not counted against the page either.
     const closed = drawn === 'table' && fold && !fold.open;
     return limitGroups(closed ? groups.map((g) => (g.key === fold.key ? { ...g, rows: [] } : g)) : groups, limit);
@@ -261,44 +270,52 @@ export function DatabaseView({
   let body: React.ReactNode;
   switch (drawn) {
     case 'board': body = <BoardView {...props} />; break;
-    case 'table': body = <TableView {...props} onFilterPanel={() => setPanel('filter')} />; break;
+    case 'table': body = <TableView {...props} onFilter={filters.add} />; break;
     case 'timeline': body = <TimelineView {...props} />; break;
     case 'calendar': body = <CalendarView key={`${db.id}\n${view.id}`} {...props} />; break;
+    case 'plan': body = <PlanView key={`${db.id}\n${view.id}`} {...props} />; break;
     case 'gallery': body = <GalleryView {...props} />; break;
     case 'list': body = <ListView {...props} />; break;
     case 'custom': body = renderCustomView?.(view) ?? <CustomView />; break;
     default: body = <CustomView />;
   }
 
+  const count = shownRows.length === rows.length ? String(rows.length) : `${shownRows.length} / ${rows.length}`;
+
   return (
-    <div ref={rootRef} className="michi-db" data-kind={db.kind}>
+    <div ref={rootRef} className="michi-db" data-kind={db.kind} data-view={drawn}>
       <div className="michi-db__bar">
-        {db.views.length > 0 ? (
-          <ViewTabs db={db} view={view} edit={edit} onSelect={onViewChange} panelId={panelId} tabId={tabId} onAddCustomView={onAddCustomView} />
-        ) : (
-          <span className="michi-db__title">{databaseTitle(db)}</span>
-        )}
-        <span className="michi-threads__spacer" />
-        <ViewToolbar
-          db={db}
-          view={view}
-          config={config}
-          edit={edit}
-          prefs={prefs}
-          onPrefs={setPrefs}
-          count={shownRows.length}
-          openPanel={panel}
-          onPanel={setPanel}
-        />
-        {/* All tasks adds no task: a task is added on its workspace's own board. */}
-        {!db.merged && (
-          <Button variant="primary" size="sm" className="michi-db__new" onClick={addRow}>
-            <PlusIcon aria-hidden="true" />
-            New
-          </Button>
-        )}
+        {heading && <div className="michi-db__heading">{heading}<span className="michi-db-count">{count}</span></div>}
+        <div className="michi-db__tools">
+          {db.views.length > 0 ? (
+            <ViewTabs db={db} view={view} edit={edit} onSelect={onViewChange} panelId={panelId} tabId={tabId} onAddCustomView={onAddCustomView} />
+          ) : !heading && (
+            <span className="michi-db__title">{databaseTitle(db)}</span>
+          )}
+          <span className="michi-threads__spacer" />
+          <ViewToolbar
+            db={db}
+            view={view}
+            config={config}
+            edit={edit}
+            prefs={prefs}
+            onPrefs={setPrefs}
+            count={heading ? undefined : `${count} ${isThreadsDb(db) ? 'thread' : 'row'}${rows.length === 1 ? '' : 's'}`}
+            onFilter={filters.add}
+            openPanel={panel}
+            onPanel={setPanel}
+          />
+          {/* All tasks adds no task: a task is added on its workspace's own board. */}
+          {!db.merged && (
+            <Button variant="primary" size="sm" className="michi-db__new" onClick={addRow}>
+              <PlusIcon aria-hidden="true" />
+              New
+            </Button>
+          )}
+        </div>
       </div>
-      <FilterChips db={db} view={view} edit={edit} />
+      {notes}
+      <FilterRow db={db} view={view} filters={filters} />
       <div id={panelId} className="michi-threads__body michi-db__body" role="tabpanel" aria-labelledby={db.views.length ? tabId(view.id) : undefined} aria-label={db.views.length ? undefined : databaseTitle(db)}>
         {body}
         {paged.rest > 0 && (

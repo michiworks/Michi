@@ -104,7 +104,7 @@ for (const mode of ['success', 'failed', 'late', 'missing'] as const) {
       await page.getByRole('button', { name: 'Search', exact: true }).click();
       const palette = page.getByRole('dialog', { name: 'Command palette' });
       await expect(palette).toHaveAttribute('data-glass', mode === 'success' ? 'frozen' : 'solid');
-      const query = palette.getByPlaceholder('Search chats, commands, messages…');
+      const query = palette.getByPlaceholder('Find or do anything');
       await query.fill('settings');
       await expectStable(page, palette, 'palette');
       await expect(query).toBeFocused();
@@ -130,7 +130,7 @@ for (const mode of ['success', 'failed', 'late', 'missing'] as const) {
       await page.getByTestId('pane-background-work-badge').click();
       const drawer = page.getByRole('dialog', { name: 'Background work' });
       await expectStable(page, drawer, 'subagent');
-      await expect(drawer.getByTestId('background-subagent-row')).toContainText('Inspect rendering');
+      await expect(drawer.getByTestId('background-work-row')).toContainText('Inspect rendering');
       await page.keyboard.press('Escape');
       await expect(drawer).toHaveCount(0);
 

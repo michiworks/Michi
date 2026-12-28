@@ -1,0 +1,74 @@
+/* ── A row of what is being done (WorkRow.tsx) ───────────────────────────────
+   16px mark, words, time, 12px chevron; the second line under the words. The
+   mark carries the status: muted check, dot in the running colour, yellow dot,
+   red cross, hollow ring, muted dot. */
+
+/* The raised ground a conversation's modules stand on: no frame, no rule. A control on it is filled with --term-field. */
+.chat-ground {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+}
+/* In a pane: the same colour as a see-through ink (tokens.ts bubbleLiftFor), so it sinks with an unfocused one (owner 2026-11-17). */
+.terminal-pane .chat-ground { background: var(--term-user-bubble-alt); }
+
+.work-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto 12px;
+  align-items: start;
+  align-content: center;
+  column-gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-fg);
+  font: 400 var(--fs-xl)/20px var(--ui-font);
+  text-align: left;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: background-color var(--t-soft) ease-out;
+}
+button.work-row { cursor: pointer; }
+.work-row[data-mark='pending'] { color: var(--term-muted); }
+.work-row[aria-expanded='true'] .work-row__text { font-weight: 500; }
+@media (hover: hover) {
+  button.work-row:hover { background: color-mix(in srgb, var(--term-fg) 6%, transparent); }
+}
+button.work-row:active { background: color-mix(in srgb, var(--term-fg) 6%, transparent); }
+.work-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+.work-row__glyph { display: grid; place-items: center; width: 16px; height: 20px; color: var(--term-muted); }
+.work-row[data-mark='pending'] .work-row__glyph { color: var(--term-faint); }
+.work-row[data-mark='running'] .work-row__glyph { color: var(--term-run); }
+.work-row[data-mark='waiting'] .work-row__glyph { color: var(--term-waiting); }
+.work-row[data-mark='failed'] .work-row__glyph { color: var(--term-danger-text); }
+
+.work-row__text { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.work-row__end { color: var(--term-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.work-row__chev { align-self: center; justify-self: end; grid-row: 1; grid-column: 4; color: var(--term-faint); }
+.work-row__chev-g { transform-box: fill-box; transform-origin: center; transition: transform var(--t-enter) ease-out; }
+.work-row[aria-expanded='true'] .work-row__chev-g { transform: rotate(90deg); }
+
+.work-row__second { grid-column: 2 / 4; font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; text-wrap: pretty; }
+.work-row__second[data-tone='muted'] { overflow: hidden; color: var(--term-muted); text-overflow: ellipsis; white-space: nowrap; }
+.work-row__second[data-tone='waiting'] { color: var(--term-waiting-text); }
+.work-row__second[data-tone='failed'] { color: var(--term-danger-text); }
+
+/* What a row opens to, under its words. */
+.work-fold { position: relative; }
+.work-fold__body { padding: 0 0 8px 24px; }
+
+@media (pointer: coarse) {
+  .work-row { min-height: 44px; padding-block: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-row,
+  .work-row__chev-g { transition: none; }
+}

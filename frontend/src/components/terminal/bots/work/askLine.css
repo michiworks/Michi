@@ -1,0 +1,45 @@
+/* The line over the composer (AskLine.tsx). It is laid out from the
+   composer's shell, so it keeps its distance as the composer grows or a
+   keyboard lifts it. */
+.ask-line {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: calc(100% - 40px);
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--term-line-s);
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+  box-shadow: var(--term-composer-shadow);
+  color: var(--term-fg);
+  font: 500 var(--fs-xl)/20px var(--ui-font);
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, 6px);
+  transition: opacity var(--t-collapse) var(--t-ease), transform var(--t-collapse) var(--t-ease), visibility var(--t-collapse);
+}
+.ask-line[data-shown] { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+.ask-line:active { background: var(--term-alt2); }
+.ask-line:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.ask-line__question { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ask-line__count { flex: none; color: var(--term-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ask-line__way { flex: none; color: var(--term-muted); }
+@media (hover: hover) {
+  .ask-line:hover { background: var(--term-alt2); }
+}
+@media (pointer: coarse) {
+  .ask-line { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-line { transition: none; }
+}
+
+/* Room for it at the end of the talk as long as a question waits, so it never lies on the last words. */
+.bot-talk[data-asking] .terminal-pane__transcript::after { content: ''; display: block; height: 64px; }

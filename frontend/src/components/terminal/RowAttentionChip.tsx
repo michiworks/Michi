@@ -26,9 +26,10 @@ const ATTENTION_LABEL: Record<Exclude<RowAttention, 'none'>, string> = {
   paused: 'paused until signed in',
 };
 
-/** The row's name plus its state, for `aria-label`. */
-export function attentionLabel(parts: ReadonlyArray<string | false | undefined>, attention: RowAttention): string {
-  return [...parts, attention !== 'none' && ATTENTION_LABEL[attention]].filter(Boolean).join(', ');
+/** The row's name plus its state, for `aria-label`; `asks`, what a waiting row says it waits for. */
+export function attentionLabel(parts: ReadonlyArray<string | false | undefined>, attention: RowAttention, asks?: string): string {
+  const state = attention !== 'none' && `${ATTENTION_LABEL[attention]}${asks ? `: ${asks}` : ''}`;
+  return [...parts, state].filter(Boolean).join(', ');
 }
 
 /**
@@ -41,6 +42,7 @@ export function attentionLabel(parts: ReadonlyArray<string | false | undefined>,
  * the title keeps the row's width and the row's end is left to its rail and
  * ⋯. A one-line row puts it after its title, where the hover ⋯ lands unless
  * the row keeps that room; there it `yields`, hidden while the ⋯ shows.
+ * `label` replaces the state's own word, as a Recent row's question does.
  */
 export function RowAttentionChip({ attention, sep = false, yields = false, label }: {
   attention: RowAttention;

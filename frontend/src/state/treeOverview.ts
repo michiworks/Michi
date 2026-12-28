@@ -1,7 +1,6 @@
 import type { ChatNodeState } from './chatTypes';
 import { isSidebarConversationNode } from './conversationVisibility';
 
-type OverviewNode = Pick<ChatNodeState, 'kind' | 'deletedAt' | 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId' | 'branchOverviewEntries'> & Partial<Pick<ChatNodeState, 'botId'>>;
 type VisibleNode = NonNullable<Parameters<typeof isSidebarConversationNode>[0]> & Pick<ChatNodeState, 'deletedAt'>;
 
 function* visibleTreeNodes<T extends VisibleNode>(
@@ -21,24 +20,6 @@ function* visibleTreeNodes<T extends VisibleNode>(
     if (isSidebarConversationNode(node)) yield node;
     for (const child of childrenOf.get(id) ?? []) stack.push(child);
   }
-}
-
-/** Home and the sidebar use the same branch-only walk, including legacy ties. */
-export function latestTreeOverview(
-  rootNodeId: string,
-  childrenOf: ReadonlyMap<string, readonly string[]>,
-  nodes: Readonly<Record<string, OverviewNode | undefined>>,
-): string | null {
-  let overview: { at: number; text: string } | null = null;
-  for (const node of visibleTreeNodes(rootNodeId, childrenOf, nodes)) {
-    // Within a branch the last entry wins a tie; across branches the first visited wins.
-    const last = (node.branchOverviewEntries ?? []).reduce<{ at: number; text: string } | null>(
-      (best, entry) => entry.text.trim() && (!best || entry.at >= best.at) ? entry : best,
-      null,
-    );
-    if (last && (!overview || last.at > overview.at)) overview = last;
-  }
-  return overview?.text.trim() ?? null;
 }
 
 /** The latest turn, including failed turns (which need not have an overview). */

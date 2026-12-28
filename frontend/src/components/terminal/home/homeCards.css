@@ -5,10 +5,10 @@
 }
 
 .home-page {
-  /* The head's height in every Home state. On the phone it holds the date,
-     the gap under it and the greeting (.home-greeting below); the desktop
-     shows no date (owner 2026-12-23) and keeps the height, so the greeting
-     and the composer stay where they were. */
+  /* The head's height in every Home state. It once held the date, the gap
+     under it and the greeting (.home-greeting below); Home shows no date now,
+     on the desktop or the phone (owner 2026-12-23), and keeps the height, so
+     the greeting and the composer stay where they were. */
   --home-head-height: 124px;
   width: 100%;
   max-width: 900px;
@@ -234,7 +234,6 @@
 .home-card[data-tone='mauve'] .home-card__kind { color: var(--term-mauve); }
 .home-card[data-tone='select'] .home-card__kind { color: var(--term-waiting-text); }
 .home-card[data-tone='digest'] .home-card__kind { color: var(--term-digest); }
-.home-card--recent[data-tone='accent'] .home-card__kind { color: var(--term-muted); }
 .home-card__title {
   font-size: var(--fs-xl);
   font-weight: 550;
@@ -257,93 +256,15 @@
   line-height: 1.45;
 }
 
-/* Direction B (Q44): the work strip, then "Jump back in". */
+/* The default layout under the composer: what waits, what finished unread and what still runs (.home-now). */
 .home-default {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-.home-work {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px 18px;
-  min-width: 0;
-  padding: 9px 3px;
-  color: var(--term-mid);
-  font-size: var(--fs-md);
-  line-height: 1.4;
-}
-.home-work__who {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--term-fg);
-  font-weight: 600;
-}
-.home-work__count {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-.home-work__count b { color: var(--term-fg); font-weight: 600; }
-.home-work__count i {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--term-run);
-}
-.home-work__count[data-kind='waiting'] i { background: var(--term-waiting); }
-.home-work__count[data-kind='done'] i { background: var(--term-digest); }
-.home-work[data-quiet] {
-  border-color: color-mix(in srgb, var(--term-line) 75%, transparent);
-  background: transparent;
-  color: var(--term-muted);
-}
-.home-work[data-quiet] .home-work__who {
-  color: var(--term-mid);
-  font-weight: 500;
-}
-.home-work__quiet {
-  color: var(--term-muted);
-  white-space: nowrap;
-}
-.home-work__open {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--term-accent-text);
-  font: inherit;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.home-work[data-quiet] .home-work__open { color: var(--term-mid); }
-@media (hover: hover) {
-  .home-work__open:hover { text-decoration: underline; }
-}
-.home-work__open:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-/* The whole strip opens Today: the button stretches over it (ST-20). */
-.home-work__open::after { content: ''; position: absolute; inset: 0; }
-@media (pointer: coarse) {
-  .home-work { min-height: 44px; }
-}
-.home-work__short { display: none; }
-/* A phone: the counts keep their numbers, the words get short and the name goes. */
-@container (max-width: 560px) {
-  .home-work { gap: 6px 12px; padding: 9px 12px; }
-  .home-work__name, .home-work__long { display: none; }
-  .home-work__short { display: inline; }
-}
-.home-default > .home-work + .home-cards { margin-top: 24px; }
-
-/* The desktop's Home under the composer (HomeNow.tsx, owner 2026-12-23): a
-   line when something waits, then "Since you left" and "Still going" as
-   plain two-line rows. No cards and no strip; the phone keeps both. Rows
+/* Home under the composer (HomeNow.tsx, owner 2026-12-23): a line when
+   something waits, then "Since you left" and "Still going" as plain
+   two-line rows. No cards and no strip, on the desktop or the phone. Rows
    and the line reach 8px into the gutters, so their words start where the
    headings do. */
 .home-now { display: flex; flex-direction: column; min-width: 0; }
@@ -424,53 +345,13 @@
   .home-now__more:hover { color: var(--term-fg); }
 }
 :is(.home-now__wait, .home-now__row, .home-now__more):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
-
-.home-card--recent {
-  min-height: 0;
-  gap: 7px;
-  border: 0;
-  box-shadow: none;
-  background: var(--term-alt);
-}
-.home-card--recent:hover {
-  box-shadow: none;
-  background: var(--term-alt2);
-}
-.home-card--recent .home-card__kind {
-  letter-spacing: normal;
-  text-transform: none;
-}
-.home-card__overview {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  color: var(--term-mid);
-  font-size: var(--fs-md);
-  line-height: 1.5;
-}
-.home-card__status {
-  font-variant-numeric: tabular-nums;
-  margin-top: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--term-muted);
-  font-size: var(--fs-sm);
-  line-height: 1.4;
-}
-.home-card__spinner {
-  flex: none;
-  color: var(--term-run);
-  animation: tspin var(--t-loop-fast) linear infinite;
-}
-.home-card__done { flex: none; color: var(--term-faint); }
-.home-card__dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--term-waiting);
+/* The phone layout: the same parts, words and order, at a finger's height
+   (44px). A row of one line (no overview, or still running) sits in the
+   middle of its 44px. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .home-now__wait { height: 44px; }
+  .home-now__row { min-height: 44px; align-content: center; }
+  .home-now__more { min-height: 44px; }
 }
 
 /* While Home loads: bars where the greeting goes and the grid's outline,
@@ -520,9 +401,9 @@
 .home-card-skeleton span:nth-child(3) { width: 88%; height: 10px; }
 
 /* Content that replaces the placeholders comes into focus in place: the
-   greeting first, then the cards one after another. The phone's date and
-   the composer were already there and stay still, and so does the leaving
-   skeleton's own head: it only fades out (home-leave). */
+   greeting first, then the cards one after another. The composer was
+   already there and stays still, and so does the leaving skeleton's own
+   head: it only fades out (home-leave). */
 @keyframes home-arrive {
   from { opacity: 0; transform: translateY(6px); }
 }
@@ -531,10 +412,10 @@
 @keyframes home-leave {
   to { opacity: 0; }
 }
-.home-page[data-arriving] :is(.home-greeting__text, .home-default-headline, .home-work, .home-now, .home-cards:not(.home-cards--skeleton) > .home-cards__head, .chat-home-document, .home-below__content > [role='status']) {
+.home-page[data-arriving] :is(.home-greeting__text, .home-default-headline, .home-now, .home-cards:not(.home-cards--skeleton) > .home-cards__head, .chat-home-document, .home-below__content > [role='status']) {
   animation: home-arrive var(--t-decay) var(--t-ease) both;
 }
-.home-page[data-arriving] :is(.home-work, .home-now, .home-cards:not(.home-cards--skeleton) > .home-cards__head) { animation-delay: var(--t-quick); }
+.home-page[data-arriving] :is(.home-now, .home-cards:not(.home-cards--skeleton) > .home-cards__head) { animation-delay: var(--t-quick); }
 .home-page[data-arriving] .home-card {
   animation: home-arrive var(--t-decay) var(--t-ease) both;
   animation-delay: calc(90ms + var(--home-card-index, 0) * 35ms);

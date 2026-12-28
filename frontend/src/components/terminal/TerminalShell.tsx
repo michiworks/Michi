@@ -64,13 +64,14 @@ import { SpacesSidebar, type SpacesSidebarCurrent } from './spaces/SpacesSidebar
 import { SpaceConversationWatcher } from './spaces/conversation/SpaceConversationWatcher';
 import { MemoryNotifications } from './settings/memory/MemoryNotifications';
 import { CompanionPanelHost } from './companion/CompanionPanel';
+import { CompanionTodayLine } from './companion/CompanionTodayLine';
 import { CompanionNotifications } from './companion/CompanionNotifications';
 import { BrowserTabStatus } from './BrowserTabStatus';
 import { openTerminal } from './openTerminal';
 import { getElectron, replayShellChord } from '../../lib/electronBridge';
 import { closeCompanionPanel, openCompanionPanel, registerCompanionOpenSource, takeCompanionReturnFocus, toggleCompanionPanel } from '../../state/companion/companionPanel';
 import { companionIsOff } from '../../state/companion/companionStore';
-import { AreaRail, AreaTabs } from './rail/AreaRail';
+import { AreaRail, AreaTabs, type RailBadges } from './rail/AreaRail';
 import { useRailBadges } from './rail/useRailBadges';
 import { ScheduledSidebar } from './rail/AreaSidebars';
 import type { SettingsLevel } from './rail/SettingsMain';
@@ -92,8 +93,8 @@ import { LoadingNote, useElapsed } from '../ui/Loading';
 import { SKELETON_STILL_LOADING_MS } from '../../state/nodeMessagesSelfHeal';
 import { ErrorDetails } from '../ui/ErrorDetails';
 import { Button } from '../ui/controls';
-import { botRouteCanBack, dispatchBotRoute, useBotRoute } from '../../state/bots/botRoute';
-import { readBotsAhead } from '../../state/bots/botStore';
+import { botRouteCanBack, botRouteCanZoom, botRouteZoomed, dispatchBotRoute, getBotRoute, useBotRoute } from '../../state/bots/botRoute';
+import { useNeedsYou, useWorkOpen } from '../../state/bots/workHooks';
 
 function readSavedSpaceRoute(): NativePageRoute {
   try {
@@ -344,16 +345,18 @@ export default function TerminalShell() {
   useEffect(() => { if (hydrated) return prefetchSettings(); }, [hydrated]);
   // Home's greeting and cards are ready before its first visit (Home reads its own while open).
   useHomePreload(hydrated && page !== 'home');
-  // So are the Bots area's code, its Bot list and each Bot's Tasks (their conversations: useSidebarPreload).
+  // So are the Bots area's code and its Bots, kept current from then on for the rail's count (their conversations: useSidebarPreload).
+  const [botsAhead, setBotsAhead] = useState(false);
   useEffect(() => {
     if (!hydrated || !botModeEnabled) return;
     const timer = window.setTimeout(() => {
       void BotModeContent.preload();
       void BotModeSidebar.preload();
-      void readBotsAhead();
+      setBotsAhead(true);
     }, BOTS_PRELOAD_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [hydrated, botModeEnabled]);
+  useWorkOpen(botsAhead && botModeEnabled);
   const { openPanes, tabPanes, focusedPane, zoomedPane, paneItems } = useChatPanes();
   // A phone shows one pane at a time: nothing to zoom. It also lays the
   // <name> panel over the page (narrowMode below is the same predicate).
@@ -644,6 +647,11 @@ export default function TerminalShell() {
           else if (focusedPane) { e.preventDefault(); closePane(focusedPane); }
         },
         'pane.zoom': () => {
+          if (page === 'bots' && !phoneLayout && !isInAssistantPanel(focus) && botRouteCanZoom(getBotRoute())) {
+            e.preventDefault();
+            dispatchBotRoute({ type: 'zoom', on: !botRouteZoomed(getBotRoute()) });
+            return;
+          }
           if (page !== 'dashboard' || phoneLayout || tabPanes || isInAssistantPanel(focus)) return;
           const strip = openPanes.filter((id) => paneItems[id]?.kind !== 'browser');
           if (zoomedPane) { e.preventDefault(); zoomPane(null); }
@@ -720,6 +728,11 @@ export default function TerminalShell() {
         e.preventDefault();
         if (selection.size > 0) clearSelection();
         if (treeSelection.size > 0) clearTreeSelection();
+        return;
+      }
+      if (e.key === 'Escape' && page === 'bots' && !phoneLayout && botRouteZoomed(getBotRoute())) {
+        e.preventDefault();
+        dispatchBotRoute({ type: 'zoom', on: false });
         return;
       }
       // Escape exits the thread-scoped fullscreen pages back to the
@@ -891,9 +904,9 @@ export default function TerminalShell() {
   // phoneNavigation, sliding away with the finger; the drawer closes. Open
   // layers above register their own.
   const contentColRef = React.useRef<HTMLDivElement>(null);
-  // In Bot mode the page's Back first steps through the Bot route's pages (a task back to Tasks, the
-  // main chat back to the Bot list); from the Bot list it is the shell's again. One layer, so the
-  // swipe, the system Back and the topbar's button always agree.
+  // In Bot mode the page's Back first steps through the Bot route's pages (a conversation
+  // back to its task, a task to the Bot's conversation, that to the list); from the list it is the
+  // shell's again. One layer, so the swipe, the system Back and the topbar's button always agree.
   const botRoute = useBotRoute();
   const botPageBack = narrowMode && page === 'bots' && botRouteCanBack(botRoute) ? stepBotRouteBack : undefined;
   const phonePageBack = botPageBack ?? (phoneNavigation.canBack ? phoneNavigation.onBack : undefined);
@@ -1105,7 +1118,7 @@ export default function TerminalShell() {
               <ScheduledSidebar selectedJobId={scheduledJobId} onSelectJob={requestScheduledJobDetail} onNavigate={closeNarrowOverlay} />
             ) : area === 'bots' ? (
               // The Bot list in place of the conversation lists (no Recent in Bot mode, D12); `sidebarView` is untouched.
-              <React.Suspense fallback={null}><BotModeSidebar onSearch={openPaletteFromDrawer} /></React.Suspense>
+              <React.Suspense fallback={null}><BotModeSidebar /></React.Suspense>
             ) : undefined}
             workspaceReady={hydrated}
             activePage={page}
@@ -1121,10 +1134,11 @@ export default function TerminalShell() {
             onOverlayLeave={leaveForNarrowChoice}
             overlayHeader={<ShellAreaTabs area={area} settingsOpen={settingsOpen} botMode={botModeEnabled} onSelect={(next) => {
               selectArea(next);
-              // Settings opens its own drawer; other areas swap this drawer's
-              // list and the page under the panel, which would hide that page.
-              if (next === 'settings') setNarrowOverlayOpen(false);
-              else closeCompanionPanel();
+              // Settings opens its own drawer, and the Bots are a page of
+              // their own; other areas swap this drawer's list and the page
+              // under the panel, which would hide that page.
+              if (next === 'settings' || next === 'bots') setNarrowOverlayOpen(false);
+              if (next !== 'settings') closeCompanionPanel();
             }} />}
           />
         )}
@@ -1145,6 +1159,7 @@ export default function TerminalShell() {
               ) : <LoadingNote label="Loading workspaces…" onRetry={retryHydration} />}
             </div>
           ) : <>
+          <CompanionTodayLine narrow={narrowMode} />
           {page === 'home' && <TerminalHome onSubmitted={(nodeId) => { if (nodeId) markPaneEntrance(nodeId); setPage('dashboard'); }} />}
           {/* Pages has no window of its own: this tells the panel what Pages shows. */}
           <SpacesMetaChat active={area === 'spaces'} view={spacesChatView}>
@@ -1163,7 +1178,7 @@ export default function TerminalShell() {
             </LazyPage>
           )}
           {page === 'scheduled' && <LazyPage><TerminalScheduled onNav={handleNav} /></LazyPage>}
-          {page === 'bots' && botModeEnabled && <LazyPage><BotModeContent onSearch={openPaletteFromDrawer} /></LazyPage>}
+          {page === 'bots' && botModeEnabled && <LazyPage><BotModeContent /></LazyPage>}
           {page === 'profile' && PROFILE_PAGE_ENABLED && <LazyPage><TerminalProfile onNav={handleNav} /></LazyPage>}
           </>}
         </div>
@@ -1254,15 +1269,21 @@ export default function TerminalShell() {
   );
 }
 
+function useShellBadges(botMode: boolean): RailBadges {
+  const badges = useRailBadges();
+  const waiting = useNeedsYou().length;
+  return { ...badges, botsWaiting: botMode ? waiting : 0 };
+}
+
 /** The area rail and its native workspace badges. */
 function ShellRail({ area, onSelect, settingsOpen, botMode }: { area: ShellArea; onSelect: (area: ShellArea) => void; settingsOpen: boolean; botMode: boolean }) {
-  const badges = useRailBadges();
+  const badges = useShellBadges(botMode);
   return <AreaRail area={area} onSelect={onSelect} badges={badges} settingsOpen={settingsOpen} botMode={botMode} />;
 }
 
 /** The areas as the phone drawer's first row, with the same badges. */
 function ShellAreaTabs({ area, onSelect, settingsOpen, botMode }: { area: ShellArea; onSelect: (area: ShellArea) => void; settingsOpen: boolean; botMode: boolean }) {
-  const badges = useRailBadges();
+  const badges = useShellBadges(botMode);
   return <AreaTabs area={area} onSelect={onSelect} badges={badges} settingsOpen={settingsOpen} botMode={botMode} />;
 }
 

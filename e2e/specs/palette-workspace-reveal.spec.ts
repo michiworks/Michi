@@ -31,7 +31,7 @@ async function placeInList(page: Page, selector: string) {
 
 async function jumpTo(page: Page, name: string) {
   await page.keyboard.press('ControlOrMeta+k');
-  await page.getByPlaceholder('Search chats, commands, messages…').fill(name);
+  await page.getByPlaceholder('Find or do anything').fill(name);
   await page.getByRole('list', { name: 'Workspaces' }).locator('.ui-menu-item').first().click();
 }
 
@@ -57,7 +57,7 @@ for (const folds of [false, true]) {
 
     // The jump is over: a conversation opened next is shown by its own row again. ⌘K opens it, so the list scrolls by itself.
     await page.keyboard.press('ControlOrMeta+k');
-    await page.getByPlaceholder('Search chats, commands, messages…').fill('Michi thread 1');
+    await page.getByPlaceholder('Find or do anything').fill('Michi thread 1');
     await page.getByRole('list', { name: 'Chats', exact: true }).getByText('Michi thread 1', { exact: true }).click();
     await page.locator('.terminal-sidebar [data-sidebar-row="n-0-0"]').waitFor({ state: 'attached' });
     await expect.poll(async () => {

@@ -97,13 +97,15 @@ export function sdkCancelAsyncMessage(s: CancelCore): ((uuid: string) => Promise
  * right after, and this Michi turn goes on until that one ends
  * (holdTurnEnd), so the reply still belongs to it. command_lifecycle
  * frames (msg_lifecycle_v1) say which happened; Stop withdraws a steer the
- * CLI has not started. Chats only: Agent Runs take input on the next turn.
+ * CLI has not started. Chats only, a restricted one (a Bot's) included: it
+ * limits tools, not what the person may say. Agent Runs take input on the
+ * next turn.
  */
 export async function steer(s: CancelCore, text: string): Promise<SteerResult> {
   if (!text.trim()) return { accepted: false, reason: 'empty' };
   // A slash command would run as a command, not as input to this turn.
   if (text.trimStart().startsWith('/')) return { accepted: false, reason: 'not_queued' };
-  if (ownerMode(s.owner) !== 'interactive' || s.host.profile.isRestricted(s.toolProfile) || s.permissionBroker) {
+  if (ownerMode(s.owner) !== 'interactive' || s.permissionBroker) {
     return { accepted: false, reason: 'unsupported' };
   }
   const transport = s.transport;

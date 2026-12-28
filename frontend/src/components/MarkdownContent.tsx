@@ -15,6 +15,10 @@ import { rehypeLocalOnly } from './rehypeLocalOnly';
 import LegacyCodeBlock, { languageFromClassName } from './LegacyCodeBlock';
 import MarkdownFeatureTable from './MarkdownFeatureTable';
 import MarkdownMermaidBlock from './MarkdownMermaidBlock';
+import { ANSWER_UI_FENCE } from './answerUi/answerUiScope';
+import { AnswerUiPending } from './answerUi/AnswerUiPending';
+import { deferredComponent } from './deferredComponent';
+import type { AnswerUiBlockProps } from './answerUi/AnswerUiBlock';
 import { MarkdownPicture } from './MarkdownPicture';
 import { MarkdownStreamingTail } from './MarkdownStreamingTail';
 import { loadableImageUrl } from '../lib/pictureAddress';
@@ -29,6 +33,14 @@ import type { MarkdownBlockKind } from '../lib/streamingMarkdownBlocks';
 type KatexPlugin = typeof import('rehype-katex')['default'];
 let loadedKatex: KatexPlugin | null = null;
 
+// The components, the chart and the sandbox bridge load with the first ```ui fence.
+// Until its module loads a ```ui block shows the outline it will draw into, not its code;
+// a module that cannot load leaves the block its code.
+const AnswerUiBlock = deferredComponent<AnswerUiBlockProps>(
+  () => import('./answerUi/AnswerUiBlock').catch(() => ({ default: ({ fallback }: AnswerUiBlockProps) => <>{fallback}</> })),
+  <div className="michi-answer-ui" data-michi-answer-ui><AnswerUiPending /></div>,
+);
+
 const isLoadableImage = (src: string) => loadableImageUrl(src) !== null;
 
 export interface MarkdownFeatureProfile {
@@ -37,6 +49,8 @@ export interface MarkdownFeatureProfile {
   codeLineNumbers?: boolean;
   /** true: a finished ```mermaid fence draws as its diagram; while it streams, and if it cannot be drawn, it stays a code block. Default false. */
   mermaid?: boolean;
+  /** true: a ```ui fence draws as its interface (Answer UI) while it streams; one that cannot draw stays a code block. Default false. */
+  answerUi?: boolean;
   normalizeHtmlIndentation?: boolean;
   strikethrough?: boolean;
   tableControls?: boolean;
@@ -541,6 +555,12 @@ function MarkdownContentInner({
         );
         // The live tail and the reveal window are still being written:
         // they stay code, so a half-written diagram never draws.
+        if (features?.answerUi && language === ANSWER_UI_FENCE) {
+          return (
+            <AnswerUiBlock source={codeText.replace(/\n$/, '')} streaming={!!appendStreamingTail || !!revealEnabled}
+              offset={_node?.position?.start?.offset} fallback={codeBlock} />
+          );
+        }
         if (features?.mermaid && language === 'mermaid' && !appendStreamingTail && !revealEnabled) {
           return <MarkdownMermaidBlock source={codeText.replace(/\n$/, '')} fallback={codeBlock} />;
         }
@@ -552,7 +572,7 @@ function MarkdownContentInner({
         </code>
       );
     },
-  }), [appendStreamingTail, features?.codeDownload, features?.codeLineNumbers, features?.httpsLinksOnly, features?.mermaid, revealEnabled]);
+  }), [appendStreamingTail, features?.answerUi, features?.codeDownload, features?.codeLineNumbers, features?.httpsLinksOnly, features?.mermaid, revealEnabled]);
 
   useLayoutEffect(() => {
     if (probeEnabled) {

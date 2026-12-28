@@ -1,0 +1,10 @@
+/* Under a reply in the talk with a Bot (BotConversation.tsx): its tasks and
+   routines, one card each. */
+.bot-cards { display: grid; gap: 8px; margin-top: 8px; }
+/* The name's button covers the card's head and lines; its own controls sit above it. */
+.bot-cards .bot-routine { position: relative; }
+.bot-cards .bot-routine :is(.bot-routine__switch, .bot-routine__runs, .bot-routine__foot > .ui-btn) { position: relative; z-index: 1; }
+.bot-routine__open { max-width: 100%; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.bot-routine__open::after { content: ''; position: absolute; inset: 0; border-radius: var(--ui-radius); }
+.bot-routine__open:focus-visible { outline: 2px solid transparent; }
+.bot-routine__open:focus-visible::after { outline: var(--focus-ring); outline-offset: -2px; }

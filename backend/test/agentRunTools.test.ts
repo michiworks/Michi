@@ -160,6 +160,8 @@ function harness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', w
     listRuns: (_owner: string, query: { statuses?: AgentRunStatus[] }) => [...runs.values()]
       .filter((item) => !query.statuses || query.statuses.includes(item.status)),
     getWatch: (_owner: string, id: string) => watches.get(id) ?? null,
+    listWakeWatchesForRun: (_owner: string, runId: string) => [...watches.values()].filter((item) => item.runIds.includes(runId)
+      && item.completionMode === 'wake' && !!item.parentNodeId && (item.status === 'active' || item.status === 'fired')),
     latestPermissionDenial: () => null,
     listInteractions: (_owner: string, runId: string) => interactions.get(runId) ?? [],
     updateWatchCondition: (_owner: string, id: string, condition: any) => {
@@ -464,6 +466,51 @@ describe('generic Agent Run tools', () => {
       await h.bridge.invoke('wait_agent', { watchId: 'watch-w', timeoutMs: 25 }, { runtimeToolCallId: 'wait-2' });
       assert.deepEqual(h.consumed, expected.length ? ['watch-w', 'watch-w'] : [], parentTurnId);
     }
+  });
+
+  test('wait_agent or check_agent on an ended Run returns its result to the turn its wake Watch wakes: that wake is withdrawn, unless the Watch holds more', async () => {
+    const cases = [
+      { name: 'same turn', parentTurnId: 'turn-a', members: ['done'], expected: ['watch-w'], status: 'fired' },
+      { name: 'earlier turn', parentTurnId: 'turn-earlier', members: ['done'], expected: [], status: 'fired' },
+      { name: 'sibling still running', parentTurnId: 'turn-a', members: ['done', 'sibling'], expected: [], status: 'active' },
+    ] as const;
+    for (const item of cases) {
+      const h = harness();
+      h.runs.set('done', run('done', { status: AgentRunStatus.Completed, completedAt: 2 }));
+      h.runs.set('sibling', run('sibling'));
+      h.watches.set('watch-w', {
+        version: 1, id: 'watch-w', ownerUserId: 'owner-a', workspaceId: 'ws-a', runIds: [...item.members],
+        condition: { version: 1, kind: 'all' }, completionMode: 'wake', status: 'active', deliveryId: 'delivery-w',
+        requestedTurnId: 'agent-watch-watch-w', parentRunId: null, parentNodeId: 'node-a', parentTurnId: item.parentTurnId,
+        createdAt: 1, firedAt: null,
+      });
+      const result = await h.bridge.invoke('wait_agent', { runId: 'done', timeoutMs: 25, untilTerminal: true }, { runtimeToolCallId: 'wait-1' });
+      assert.equal(result.stillRunning, false, item.name);
+      assert.deepEqual(h.consumed, item.expected, item.name);
+      assert.equal(h.watches.get('watch-w')?.status, item.status, item.name);
+    }
+    // check_agent shows an ended Run's result too: the same turn is not woken with it again.
+    const checked = harness();
+    checked.runs.set('done', run('done', { status: AgentRunStatus.Completed, completedAt: 2 }));
+    checked.watches.set('watch-c', {
+      version: 1, id: 'watch-c', ownerUserId: 'owner-a', workspaceId: 'ws-a', runIds: ['done'],
+      condition: { version: 1, kind: 'all' }, completionMode: 'wake', status: 'active', deliveryId: 'delivery-c',
+      requestedTurnId: 'agent-watch-watch-c', parentRunId: null, parentNodeId: 'node-a', parentTurnId: 'turn-a', createdAt: 1, firedAt: null,
+    });
+    await checked.bridge.invoke('check_agent', { runId: 'done' }, { runtimeToolCallId: 'check-1' });
+    assert.deepEqual(checked.consumed, ['watch-c']);
+    // A Run still going leaves its wake owed.
+    const h = harness();
+    h.runs.set('going', run('going'));
+    h.watches.set('watch-g', {
+      version: 1, id: 'watch-g', ownerUserId: 'owner-a', workspaceId: 'ws-a', runIds: ['going'],
+      condition: { version: 1, kind: 'all' }, completionMode: 'wake', status: 'active', deliveryId: 'delivery-g',
+      requestedTurnId: 'agent-watch-watch-g', parentRunId: null, parentNodeId: 'node-a', parentTurnId: 'turn-a', createdAt: 1, firedAt: null,
+    });
+    await h.bridge.invoke('wait_agent', { runId: 'going', timeoutMs: 25 }, { runtimeToolCallId: 'wait-2' });
+    await h.bridge.invoke('check_agent', { runId: 'going' }, { runtimeToolCallId: 'check-2' });
+    assert.deepEqual(h.consumed, []);
+    assert.equal(h.watches.get('watch-g')?.status, 'active');
   });
 
   test('empty historical Watch is inert and non-fireable', async () => {

@@ -8,7 +8,7 @@ import { PrefsProvider } from '../../state/prefs';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
 import * as api from '../../services/api';
 import { receiveServerAttentionFrame, resetServerAttentionStore } from '../../services/serverAttentionStore';
-import { PhoneDrawerCloseContext, PhoneDrawerOpensContext } from './sidebar/phoneDrawer';
+import { PhoneDrawerCloseContext } from './sidebar/phoneDrawer';
 
 // Stub the API surface so workspacePersistence falls back to localStorage seed
 // instead of populating from a real backend (which the dev machine would hit).
@@ -114,11 +114,10 @@ function renderTree() {
 /** Where a row's title starts, from the sidebar edge: the row box starts
  *  the geometry's inset in, less what it bleeds on the left, and its left
  *  padding carries the rest. */
-const titleXIn = (phoneDrawer: boolean) => (el: HTMLElement) => {
-  const geom = sidebarRowGeom(phoneDrawer);
+const titleX = (el: HTMLElement) => {
+  const geom = sidebarRowGeom();
   return geom.inset - geom.bleedLeft + parseFloat(el.style.paddingLeft);
 };
-const titleX = titleXIn(false);
 
 describe('WorkspaceTree', () => {
   it('closes a branch menu on a second press of its ⋯', async () => {
@@ -745,72 +744,41 @@ describe('WorkspaceTree in the phone drawer (ST-36)', () => {
     return { nodes, projects };
   }
 
-  it('opens the conversation on screen by itself, and every other one only as the user set it', async () => {
-    // A was folded last time, B unfolded by hand; nobody touched P2's thread.
+  it('gives each conversation one line and lists no branch, whatever is unfolded on the desktop', async () => {
     localStorage.setItem('michi:v1:prefs', JSON.stringify({
-      sidebarExpanded: { workspaces: { p2: true }, threads: { tA: false, tB: true }, branches: {} },
+      sidebarExpanded: { workspaces: { p2: true }, threads: { tA: true, tB: true, tP2: true }, branches: {} },
     }));
     renderTreeWith(branching(), { phoneDrawer: true });
-    expect(await screen.findByText('Child of A')).toBeTruthy();
-    expect(row('childB')).not.toBeNull();
-    expect(screen.getByText('P2 thread')).toBeTruthy();
-    expect(row('childP2')).toBeNull();
+    await screen.findByText('P2 thread');
+    for (const branch of ['childA', 'childB', 'childP2']) expect(row(branch)).toBeNull();
+    // Nothing on the row folds; its name says how many branches it has.
+    expect(document.querySelector('[data-card-caret]')).toBeNull();
+    expect(row('rootA')!.hasAttribute('aria-expanded')).toBe(false);
+    expect(row('rootA')!.getAttribute('aria-label')).toBe('Active thread, 1 branch');
   });
 
-  it('opens a thread on a tap without folding it; its caret folds it until the current node moves', async () => {
-    renderTreeWith(branching(), { phoneDrawer: true });
-    await screen.findByText('Child of A');
-    expect(row('childB')).toBeNull();
-
-    // B opens itself while it is the current one; A shows what the user set.
-    fireEvent.click(screen.getByText('Other thread'));
-    expect(await screen.findByText('Child of B')).toBeTruthy();
-    expect(row('childA')).toBeNull();
-    // The tap that opened B set nothing on it.
-    fireEvent.click(screen.getByText('Active thread'));
-    expect(await screen.findByText('Child of A')).toBeTruthy();
-    expect(row('childB')).toBeNull();
-
-    fireEvent.click(row('rootA')!.querySelector('[data-card-caret]')!);
-    expect(row('childA')).toBeNull();
-    expect(row('rootA')!.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(screen.getByText('Other thread'));
-    await screen.findByText('Child of B');
-    fireEvent.click(screen.getByText('Active thread'));
-    expect(await screen.findByText('Child of A')).toBeTruthy();
-  });
-
-  it('draws every branch of a conversation one level in, oldest first, with no fold of its own', async () => {
-    const { nodes, projects } = fixture();
-    nodes.second = chat('second', 'p1', 'Second child');
-    nodes.grand = chat('grand', 'p1', 'Grandchild');
-    projects[0].chatIds.push('second', 'grand');
-    projects[0].edges = [
-      { source: 'rootA', target: 'childA', kind: 'branch', createdAt: 10 },
-      { source: 'rootA', target: 'second', kind: 'branch', createdAt: 20 },
-      { source: 'childA', target: 'grand', kind: 'branch', createdAt: 30 },
-    ];
+  // Owner 2026-12-23: the phone follows the desktop.
+  it('draws its rows as the desktop does: one spine, no folder glyph, the star after the title', async () => {
+    const { nodes, projects } = branching();
+    projects[0].trees[0].pinnedAt = 1;
     renderTreeWith({ nodes, projects }, { phoneDrawer: true });
-    await screen.findByText('Grandchild');
-    const branches = [...document.querySelectorAll<HTMLElement>('[data-sidebar-row]')]
-      .filter((el) => ['childA', 'second', 'grand'].includes(el.dataset.sidebarRow!));
-    expect(branches.map((el) => el.dataset.sidebarRow)).toEqual(['childA', 'second', 'grand']);
-    expect(branches.map(titleXIn(true))).toEqual([43, 43, 43]);
-    // The drawer keeps its folder glyph, and its threads sit past it.
-    expect(document.querySelector('[data-testid="workspace-folder-icon"]')).not.toBeNull();
-    expect(titleXIn(true)(row('rootA')!)).toBe(31);
-    expect(row('childA')!.hasAttribute('aria-expanded')).toBe(false);
-    expect(row('childA')!.querySelector('[data-card-caret]')).toBeNull();
+    await screen.findByText('Active thread');
+    const head = document.querySelector<HTMLElement>('[data-testid="workspace-row-p1"] .ws-head')!;
+    expect([titleX(head), titleX(row('rootA')!)]).toEqual([12, 12]);
+    expect(head.querySelector('svg.sb-pin, [data-testid="workspace-folder-icon"]')).toBeNull();
+    expect([head.style.color, head.style.fontSize]).toEqual(['var(--term-muted)', 'var(--fs-lg)']);
+    expect(row('rootA')!.querySelector('svg[aria-label="Pinned"]')!.previousElementSibling?.textContent).toBe('Active thread');
   });
 
-  it('marks only the current row, and its conversation while that row is folded away', async () => {
-    renderTreeWith(fixture(), { phoneDrawer: true });
-    fireEvent.click(await screen.findByText('Child of A'));
-    await waitFor(() => expect(row('childA')!.getAttribute('aria-current')).toBe('true'));
+  it('opens a conversation on a tap and lists no branch of it either', async () => {
+    renderTreeWith(branching(), { phoneDrawer: true });
+    fireEvent.click(await screen.findByText('Other thread'));
+    await waitFor(() => expect(row('rootB')!.getAttribute('aria-current')).toBe('true'));
     expect(row('rootA')!.hasAttribute('aria-current')).toBe(false);
-    fireEvent.click(row('rootA')!.querySelector('[data-card-caret]')!);
-    expect(row('childA')).toBeNull();
-    expect(row('rootA')!.getAttribute('aria-current')).toBe('true');
+    expect(row('childB')).toBeNull();
+    // The keyboard has nothing to unfold.
+    fireEvent.keyDown(row('rootB')!, { key: 'ArrowRight' });
+    expect(row('childB')).toBeNull();
   });
 
   // The drawer hides in the tap's own frame; the conversation, a whole
@@ -836,35 +804,5 @@ describe('WorkspaceTree in the phone drawer (ST-36)', () => {
     expect(row('rootB')!.hasAttribute('aria-current')).toBe(false);
     await waitFor(() => expect(order).toEqual(['close', 'open']));
     await waitFor(() => expect(row('rootB')!.getAttribute('aria-current')).toBe('true'));
-
-    fireEvent.click(await screen.findByText('Child of B'));
-    expect(order).toEqual(['close', 'open', 'close']);
-    await waitFor(() => expect(row('childB')!.getAttribute('aria-current')).toBe('true'));
-    expect(order).toEqual(['close', 'open', 'close', 'open']);
-  });
-
-  // The drawer stays mounted between opens: a new open, not a mount, puts the
-  // current conversation back open after its caret folded it.
-  it('opens the current conversation again on the next drawer open after its caret folded it', async () => {
-    const { nodes, projects } = branching();
-    localStorage.setItem('michi:v1:state', JSON.stringify({ version: 2, projects, nodes, activeProjectId: 'p1' }));
-    localStorage.setItem('michi:migrated', '1');
-    const tree = (opens: number) => (
-      <PrefsProvider>
-        <ChatProvider>
-          <PhoneDrawerOpensContext.Provider value={opens}>
-            <WorkspaceTree phoneDrawer />
-          </PhoneDrawerOpensContext.Provider>
-        </ChatProvider>
-      </PrefsProvider>
-    );
-    const { rerender } = render(tree(1));
-    await screen.findByText('Child of A');
-    fireEvent.click(row('rootA')!.querySelector('[data-card-caret]')!);
-    expect(row('childA')).toBeNull();
-    rerender(tree(1));
-    expect(row('childA')).toBeNull();
-    rerender(tree(2));
-    expect(await screen.findByText('Child of A')).toBeTruthy();
   });
 });

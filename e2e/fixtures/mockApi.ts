@@ -309,7 +309,7 @@ export function createCustomAgentsMockController() {
   const ensureSessionBodies: Array<Record<string, unknown>> = [];
   // The chat the Runs were spawned from, as the backend names it: the one whose session the page opened.
   let parentNodeId = 'mock-parent-node';
-  const continuedRunIds: string[] = [];
+  const openedRunIds: string[] = [];
 
   const effective = () => ({
     version: 1 as const,
@@ -399,7 +399,7 @@ export function createCustomAgentsMockController() {
 
   return {
     ensureSessionBodies,
-    continuedRunIds,
+    openedRunIds,
     denyWrite() { restriction = { tool: 'Write', reason: 'The file is outside this Run’s worktree.' }; },
     complete() { finished = true; },
     async handle(route: Route): Promise<boolean> {
@@ -450,12 +450,11 @@ export function createCustomAgentsMockController() {
       }
       const eventList = apiPath.match(/^\/agent-runs\/(run-saved|run-ephemeral)\/events$/);
       if (method === 'GET' && eventList) { await json(route, { events: events(eventList[1]).filter((event) => event.seq > Number(url.searchParams.get('afterSeq') ?? -1)) }); return true; }
-      const continuation = apiPath.match(/^\/agent-runs\/(run-saved|run-ephemeral)\/continue-as-branch$/);
-      if (method === 'POST' && continuation) {
-        continuedRunIds.push(continuation[1]);
-        await json(route, { version: 1, runId: continuation[1], workspaceId,
-          nodeId: 'continued-node', treeId: 'continued-tree', parentNodeId: 'mock-parent-node', mode: 'branch',
-          imported: { task: true, result: true, transcript: false } }, 201);
+      const openAsChat = apiPath.match(/^\/agent-runs\/(run-saved|run-ephemeral)\/open-as-chat$/);
+      if (method === 'POST' && openAsChat) {
+        openedRunIds.push(openAsChat[1]);
+        await json(route, { version: 1, runId: openAsChat[1], workspaceId,
+          nodeId: 'continued-node', treeId: 'continued-tree', parentNodeId: 'mock-parent-node', created: true }, 201);
         return true;
       }
       return false;
@@ -781,8 +780,13 @@ export async function openNewWorkspaceDialog(page: Page) {
 
 /** Picks a machine from New workspace's machine menu, e.g. 'Connect SSH…'. */
 export async function chooseMachine(page: Page, dialog: Locator, label: string) {
-  await dialog.getByRole('button', { name: /^Machine / }).click();
-  await page.getByRole('menu', { name: 'Machine' }).getByText(label, { exact: true }).click();
+  await chooseOption(page, dialog, 'Machine', label);
+}
+
+/** Picks an option from one of a dialog form's menus (ui/FormRows.tsx MenuField). */
+export async function chooseOption(page: Page, dialog: Locator, field: string, label: string) {
+  await dialog.getByRole('button', { name: new RegExp(`^${field} `) }).click();
+  await page.getByRole('menu', { name: field, exact: true }).getByText(label, { exact: true }).click();
 }
 
 /**
@@ -793,7 +797,7 @@ export async function bootWithWorkspace(page: Page, name = 'E2E Workspace') {
   await page.goto('/');
   const dialog = await openNewWorkspaceDialog(page);
   await dialog.getByRole('textbox').first().fill(name);
-  await dialog.getByRole('button', { name: 'Create workspace' }).click();
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
 
   // Wait for the TipTap-backed MentionEditor used by the Home composer.
   await composerEditor(page).first().waitFor({ state: 'visible', timeout: 10_000 });

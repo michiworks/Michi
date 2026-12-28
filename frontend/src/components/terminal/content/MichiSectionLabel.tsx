@@ -1,6 +1,6 @@
 import './michi.css';
 
-/** Michi's section caption: a small heading (sentence case; caps on the phone, mobile.css), mono count. */
+/** Michi's section caption: a small heading (sentence case), mono count. */
 export function MichiSectionLabel({
   label,
   count,

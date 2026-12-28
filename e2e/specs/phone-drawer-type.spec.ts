@@ -7,7 +7,8 @@ import { createSpacesLiveUpdatesMock, liveAssistant, liveWorkspace, LIVE_PAGE_ID
  * Drawer text sizes on a 390px phone at the 小 and 大 text-size presets:
  * Background work, Artifacts and Settings, as getComputedStyle reads them.
  * The body steps up; the header and a Pages view keep the preset's sizes. A
- * wide window's drawer keeps the desktop sizes.
+ * wide window's drawer keeps the desktop sizes. Nothing reads under 13px, on
+ * the phone or the desktop (owner 2026-12-23).
  */
 
 type Preset = 's' | 'l';
@@ -93,14 +94,20 @@ async function px(locator: Locator): Promise<number> {
 async function backgroundWork(page: Page) {
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('michi:open-background-work', { detail: { nodeId: 'pdt-node' } })));
   const drawer = page.getByRole('dialog', { name: 'Background work' });
-  const sizes = {
+  const row = drawer.getByTestId('background-work-row').filter({ hasText: 'Read probe' });
+  const list = {
     title: await px(drawer.locator('.ui-overlay-title')),
-    running: await px(drawer.getByTestId('background-work-running')),
-    scope: await px(drawer.getByRole('button', { name: /^Show background work for:/ })),
-    runDescription: await px(drawer.getByText(run.description, { exact: true })),
-    subagentName: await px(drawer.getByText('Map the auth flow', { exact: true })),
-    // What the run runs on and used sits in the open card's footer.
-    metaLine: await (async () => { await drawer.getByTestId('workflow-stage').first().click(); return px(drawer.locator('.wf-meta').first()); })(),
+    heading: await px(drawer.locator('.bgw-section__title').first()),
+    rowTitle: await px(row.locator('.bgw-row__title')),
+    rowEnd: await px(row.locator('.bgw-row__end')),
+  };
+  await row.click();
+  const sizes = {
+    ...list,
+    insideTitle: await px(drawer.locator('.bgw-head__title')),
+    stage: await px(drawer.getByTestId('workflow-stage').first()),
+    agent: await px(drawer.locator('.bgw-cell__title').first()),
+    metaLine: await px(drawer.getByTestId('background-work-meta')),
   };
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
@@ -142,18 +149,18 @@ async function settings(page: Page) {
 
 const EXPECTED: Record<Preset, unknown> = {
   s: {
-    backgroundWork: { title: 12, running: 12, scope: 12, runDescription: 14, subagentName: 14, metaLine: 12 },
-    artifacts: { title: 12, count: 12, name: 14, meta: 12 },
+    backgroundWork: { title: 16, heading: 14, rowTitle: 16, rowEnd: 14, insideTitle: 18, stage: 16, agent: 16, metaLine: 14 },
+    artifacts: { title: 16, count: 13, name: 14, meta: 13 },
     settings: {
-      list: { title: 12, groupLabel: 12, rowLabel: 14, rowValue: 14 },
-      appearance: { rowLabel: 14, rowDescription: 12, optionDescription: 12 },
+      list: { title: 16, groupLabel: 13, rowLabel: 14, rowValue: 14 },
+      appearance: { rowLabel: 14, rowDescription: 13, optionDescription: 13 },
     },
   },
   l: {
-    backgroundWork: { title: 12, running: 12, scope: 12, runDescription: 16, subagentName: 16, metaLine: 13 },
-    artifacts: { title: 12, count: 12, name: 16, meta: 13 },
+    backgroundWork: { title: 17, heading: 16, rowTitle: 18, rowEnd: 16, insideTitle: 19, stage: 18, agent: 18, metaLine: 16 },
+    artifacts: { title: 17, count: 13, name: 16, meta: 13 },
     settings: {
-      list: { title: 12, groupLabel: 13, rowLabel: 16, rowValue: 16 },
+      list: { title: 17, groupLabel: 13, rowLabel: 16, rowValue: 16 },
       appearance: { rowLabel: 16, rowDescription: 14, optionDescription: 14 },
     },
   },
@@ -175,7 +182,7 @@ for (const preset of ['s', 'l'] as const) {
 test('a wide window keeps the desktop drawer sizes', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await boot(page, 'l');
-  expect(await backgroundWork(page)).toEqual({ title: 12, running: 12, scope: 12, runDescription: 12, subagentName: 12, metaLine: 12 });
+  expect(await backgroundWork(page)).toEqual({ title: 16, heading: 13, rowTitle: 14, rowEnd: 13, insideTitle: 18, stage: 14, agent: 14, metaLine: 13 });
 });
 
 test('a Pages view in a phone drawer reads at the size of the page inline', async ({ page }) => {

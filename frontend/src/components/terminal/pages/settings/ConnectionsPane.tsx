@@ -175,8 +175,8 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
       return;
     }
     if (!(await confirmDialog({
-      title: 'Remove remote connection',
-      message: `Remove “${connection.name}”? The remote server and its data will not be changed.`,
+      title: `Remove “${connection.name}”?`,
+      message: 'The remote server and its data will not be changed.',
       confirmLabel: 'Remove',
     }))) return;
     try {

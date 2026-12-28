@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { installMockApi } from './mockApi';
 import type { AgentCapabilities, AgentModelInfo, AgentOptionsPatch, AgentStatus } from '../../frontend/src/services/api/agentRuntime';
 
@@ -76,4 +76,11 @@ export async function installComposerModels(page: Page, options: { failSave?: bo
     },
   });
   return { patches, ensures, catalogRequests, status, ultracodeSaves };
+}
+
+/** Picks a level in the open desktop picker by clicking its name, which lies under the slider's input. */
+export async function pickEffort(picker: Locator, name: string) {
+  const level = picker.locator('.composer-picker-levels').getByText(name, { exact: true });
+  const box = (await level.boundingBox())!;
+  await picker.page().mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }

@@ -293,6 +293,20 @@ test('real SDK: native token usage, same-turn steer through ChatHub, and /compac
       assert.equal(repo.listMessages(s.id).length, count);
       t.diagnostic(JSON.stringify({ scenario: 'steer', answer: answer.content, usage: usageOf(answer) }));
     });
+    await t.test('a restricted session, as a Bot\'s own conversation is, takes a steer', async () => {
+      const bot = await session('restricted-steer', { toolProfile: { restricted: true, allowedToolNames: [] } });
+      const started = await hub.startTurn({ chatId: bot.id, nodeId: bot.id, session: bot, text: 'Write the numbers from 1 to 150, one per line, and nothing else.' });
+      let steer: Awaited<ReturnType<typeof hub.steer>> | undefined;
+      const deadline = Date.now() + 60_000;
+      while (!steer?.accepted && Date.now() < deadline && hub.isActive(bot.id)) {
+        steer = await hub.steer(bot.id, 'Additional instruction: also write the word BANANA.');
+        if (!steer.accepted) await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      assert.equal(steer?.accepted, true, JSON.stringify(steer));
+      await started.done;
+      const messages = repo.listMessages(bot.id);
+      assert.match(messages.find(message => message.id === started.assistantId)?.content ?? '', /BANANA/);
+    });
     await t.test('/compact through ChatHub compacts natively and the conversation still recalls the code word', async () => {
       const result = await hub.compact(s.id, 'Keep the code word the user asked to remember.', s);
       assert.equal(result.started, true, JSON.stringify(result));

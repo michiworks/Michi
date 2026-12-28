@@ -212,7 +212,7 @@ test('the proxy forwards the request headers Michi\'s renderer sends', async (t)
   const gatewayAddress = gatewayServer.address();
   assert.ok(gatewayAddress && typeof gatewayAddress === 'object');
 
-  const response = await fetch(`http://127.0.0.1:${gatewayAddress.port}/api/backend-connections/${saved.id}/proxy/agent-runs/run-1/continue-as-branch`, {
+  const response = await fetch(`http://127.0.0.1:${gatewayAddress.port}/api/backend-connections/${saved.id}/proxy/agent-runs/run-1/open-as-chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-michi-window-id': 'window-1', 'x-idempotency-key': 'operation-1' },
     body: '{}',

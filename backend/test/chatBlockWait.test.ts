@@ -152,15 +152,19 @@ test('the SQL pre-filter admits every reply that shows a card, and none that sho
   assert.equal(admits(null), 0, 'no blocks');
 });
 
-test('buttons are named by their set\'s title; a poll or choice reads as the question it asks', () => {
+test('next-step buttons are an offer: the thread waits on nobody, and only a reader that asks for offers holds for them', () => {
   chat('actions', [{ replyBlocks: shows([ACTIONS], 'Next step') }]);
-  const waiting = chatBlockAsk('alice', 'actions')!.waiting!;
-  assert.deepEqual(waiting, { blockId: 'cb-actions', type: 'actions', title: 'Next step' });
-  assert.equal(chatBlockWaitSummary(waiting), 'Waiting for your answer: Next step');
+  assert.equal(chatBlockAsk('alice', 'actions')!.waiting, null);
+  assert.deepEqual(chatBlockAsk('alice', 'actions', { offers: true })!.waiting, { blockId: 'cb-actions', type: 'actions', title: 'Next step' });
+  submit('actions', 'cb-actions');
+  assert.equal(chatBlockAsk('alice', 'actions', { offers: true })!.waiting, null, 'pressed');
+});
+
+test('a poll or choice reads as the question it asks', () => {
   assert.equal(chatBlockWaitSummary({ blockId: 'f', type: 'form', title: '出差信息' }), 'Waiting for your answer: 出差信息');
   assert.equal(chatBlockWaitSummary({ blockId: 'p', type: 'poll', title: 'When?' }), 'Asked: When?');
   assert.equal(chatBlockWaitSummary({ blockId: 'c', type: 'choice', title: '选哪个方案？' }), 'Asked: 选哪个方案？');
-  assert.equal(chatBlockWaitSummary({ blockId: 'a', type: 'actions', title: '' }), 'Waiting for your answer');
+  assert.equal(chatBlockWaitSummary({ blockId: 'a', type: 'form', title: '' }), 'Waiting for your answer');
 });
 
 test('every read is the owner\'s: another owner\'s conversation, and submissions of another owner or workspace, count for nothing', () => {

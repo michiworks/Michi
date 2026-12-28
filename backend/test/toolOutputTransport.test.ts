@@ -7,7 +7,7 @@ import express from 'express';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { ChatStreamEvent } from 'michi-shared';
+import { WORK_TOOL, type ChatStreamEvent } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { saveMessage, saveNode, saveTree, saveWorkspace } from '../src/services/dbRepository';
 import { chatHub } from '../src/agents/chatHub';
@@ -193,6 +193,10 @@ describe('frontend parser contract', () => {
     }
   });
 
+  test('what a reply says of a task or a routine arrives whole: its card is drawn from it (bots/work/botReply.ts)', () => {
+    for (const name of [WORK_TOOL.open, WORK_TOOL.say, WORK_TOOL.steps, WORK_TOOL.routine]) assert.ok(isParsedOutputTool(`mcp__michi_internal__${name}`), name);
+  });
+
   test("the title rule matches the frontend's toolMatch", () => {
     const text = fs.readFileSync(path.join(frontendSrc, 'lib', 'turnPageReceipt.ts'), 'utf8');
     const body = /function toolMatch\([\s\S]*?\n}/.exec(text)?.[0] ?? '';
@@ -285,6 +289,12 @@ describe('display page bodies', () => {
       { id: 's', title: 'Bash', status: 'completed', detail: 'List files', inputJson: '{"command":"ls"}', output: 'a\nb' },
     ];
     for (const call of whole) assert.equal(deferToolCallBody(call), call, JSON.stringify(call).slice(0, 80));
+  });
+
+  test('a steps call keeps every step whole: the reply draws its card from them', () => {
+    const steps = { ...bash, title: 'mcp____michi_internal____steps', output: 'Shown.',
+      inputJson: JSON.stringify({ steps: [{ text: 's'.repeat(200), status: 'blocked', note: 'n'.repeat(200) }] }) };
+    assert.equal(deferToolCallBody(steps), steps);
   });
 
   test("a finished assistant message's calls are deferred; a running turn's message and other rows pass as projected", () => {

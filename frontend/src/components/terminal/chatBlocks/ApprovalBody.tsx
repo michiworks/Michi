@@ -59,9 +59,17 @@ function WeekStrip({ week }: { week: NonNullable<UserInputApproval['week']> }) {
   );
 }
 
+/** The action and what it acts on: the card's title. */
+export function ApprovalTitle({ approval }: { approval: UserInputApproval }) {
+  return (
+    <span className="ask-card-qtitle ask-approval-title">
+      <span className="ask-approval-verb">{approval.verb}</span> {approval.subject}
+    </span>
+  );
+}
+
 /**
- * An approval drawn from its presentation: the action and its subject as the
- * title, the week strip with when it next happens, the other facts as chips,
+ * An approval drawn from its presentation, under its title: the week strip with when it next happens, the other facts as chips,
  * and the long text approved (a prompt, a call's arguments) under them.
  */
 export function ApprovalBody({ approval, folded }: { approval: UserInputApproval; folded: React.ReactNode }) {
@@ -70,9 +78,6 @@ export function ApprovalBody({ approval, folded }: { approval: UserInputApproval
   const chips = facts.filter((fact) => !next.includes(fact));
   return (
     <>
-      <span className="ask-card-qtitle ask-approval-title">
-        <span className="ask-approval-verb">{approval.verb}</span> {approval.subject}
-      </span>
       {approval.week && (
         <div className="ask-approval-row">
           <WeekStrip week={approval.week} />

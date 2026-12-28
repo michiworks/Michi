@@ -14,13 +14,13 @@ import { mainThreadDb } from '../services/turnPersistence.mainAdapter';
 import type { TurnWriteSnapshot } from '../services/turnStreamEvents';
 import type { NodeCompletionFacts, TurnPersistence } from './chatHubTypes';
 import type { TurnLog } from './chatTurnLog';
-import { beginBotTaskTurn } from '../services/bots/taskLifecycle';
+import { beginBotTurn } from './botTurnPort';
 
 // A begin or a steer can claim a conversation the person did not start;
 // announcingClaims tells every window (services/conversationClaim.ts).
 export const repositoryTurnPersistence: TurnPersistence = {
   begin: announcingClaims((snapshot) => {
-    if (beginBotTaskTurn(snapshot, () => { beginTurn(snapshot); })) return;
+    if (beginBotTurn(snapshot, () => { beginTurn(snapshot); })) return;
     if (isDbWorkerReady()) {
       return dbWorker.beginTurn(snapshot).then(() => {});
     }

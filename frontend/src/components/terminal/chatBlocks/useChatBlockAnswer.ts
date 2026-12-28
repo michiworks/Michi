@@ -141,10 +141,6 @@ export interface ChatBlockAnswer {
   failedHere: boolean;
   /** The answer a receipt shows: the stored one, else what this window sent unstored. */
   answer: { value: unknown; at: number } | null;
-  /** The answer is a message in the transcript, or waits in the composer queue to be one; null: the card's place shows it. */
-  shownBy: 'message' | 'queue' | null;
-  /** A sent answer being changed (AnswerEditor): what sending it again does, and whether it can be sent now. */
-  editing?: { note: string; blocked: boolean };
   /** Answered by a message in the chat: scrolls to it; null while it is not known (or the thread is not). */
   showChatAnswer: (() => void) | null;
   /** Stores `value`, then sends `text` in the person's name as the answer to this block, titled `title`. */
@@ -305,7 +301,6 @@ export function useChatBlockAnswer({ block, messageId, nodeId, send, submissions
     error: stored ? null : local.error,
     failedHere: phase === 'send-failed' && local.unsent,
     answer: stored ? { value: stored.value, at: stored.submittedAt } : local.sent,
-    shownBy: !blockId || !reply ? null : reply.answered.has(blockId) ? 'message' : reply.queued.has(blockId) ? 'queue' : null,
     submit: (value, text, title) => { void submit(value, text, title); },
     skip: () => { void skip(); },
     resend,

@@ -1,24 +1,22 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AgentRunStatus, AgentRunWaitingReason, isAgentRunTerminal } from 'michi-shared';
-import type { AgentRunEventV1, AgentRunInteractionDtoV1, JsonValue } from 'michi-shared';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { isAgentRunTerminal } from 'michi-shared';
+import type { AgentRunEventV1, AgentRunInteractionDtoV1 } from 'michi-shared';
 import { useOptionalAgentDomain } from '../../../state/agentDomain';
 import { agentResourceKey } from '../../../state/agentIdentity';
-import { useOptionalChatActions } from '../../../state/chatStore';
-import { serverEntityId } from '../../../config/backendIdentity';
-import { respondAgentRunInteraction } from '../../../services/api';
-import {
-  continueAgentRunAsBranch, createAgentRunActionOperationId, getAgentRunChanges, type AgentRunChanges,
-} from '../../../services/api/agentRunActions';
+import { backendEntityId, serverEntityId } from '../../../config/backendIdentity';
+import type { AgentRunChanges } from '../../../services/api/agentRunActions';
 import { Button } from '../../ui/controls';
 import { ErrorDetails } from '../../ui/ErrorDetails';
 import type { BannerPermission } from '../PermissionBanner';
 import { DetailFold, DetailFooter } from '../subagents/detailParts';
-import { AgentRunInteractionCard, requestWords } from './AgentRunInteractions';
-import { agentRunIdentityOfSession, agentRunPermissionDenial, selectConversationAgentRuns } from './agentRunSubagent';
+import { AgentRunInteractionCard } from './AgentRunInteractions';
+import { agentRunIdentityOfSession, agentRunPermissionDenial } from './agentRunSubagent';
 import { agentRunNeedsYou } from '../../../state/agentRunParents';
-import { answerAgentRunPermission, requestSource, RUN_PERMISSION_OPTIONS } from './agentRunPermissionWaits';
+import { answerAgentRunPermission, RUN_PERMISSION_OPTIONS, useAgentRunPermissionWaits, type AgentRunPermissionWait } from './agentRunPermissionWaits';
 import { ACCESS_ICON, ACCESS_LABEL, accessLandsAtOnce } from '../delegation/delegationPresentation';
 import { environmentLabel, environmentTier, runIdentity, runtimeProfileLabel, serviceTierLabel, type LocatedAgentRun } from './agentRunSelectors';
+import { changedLines, hasWorktreeChanges, useRunChanges } from './runChanges';
+import { pendingAsks, useAnswerRun, useOpenRunAsChat, useStopRun } from './useRunActions';
 import './agentRuns.css';
 
 /**
@@ -27,7 +25,7 @@ import './agentRuns.css';
  * Background work detail), on its line the tier it ran on where its changes
  * land at once, and in that detail the worktree changes it made behind a
  * fold row, and the footer line: its tier and what runs it, with Stop while
- * it runs and Continue as branch once it ended.
+ * it runs and Open as chat.
  */
 
 const NO_INTERACTIONS: readonly AgentRunInteractionDtoV1[] = [];
@@ -72,7 +70,7 @@ export function AgentRunTierMark({ sessionId }: { sessionId: string }) {
  * interaction). Once per event the Run is at, so a failed read is retried
  * by the Run's next event, not in a loop.
  */
-function useWaitingInteractions(resource: LocatedAgentRun | null, interactions: readonly AgentRunInteractionDtoV1[]) {
+export function useWaitingInteractions(resource: LocatedAgentRun | null, interactions: readonly AgentRunInteractionDtoV1[]) {
   const reconcile = useOptionalAgentDomain()?.reconcileRun;
   const run = resource?.value;
   const waiting = !!run && agentRunNeedsYou(run);
@@ -90,41 +88,9 @@ function useWaitingInteractions(resource: LocatedAgentRun | null, interactions: 
   return refresh;
 }
 
-// ── Worktree changes, one copy per Run for every view of it ──
-
-type ChangesEntry = { status: 'loading' } | { status: 'ready'; value: AgentRunChanges } | { status: 'error'; error: string };
-const changes = new Map<string, ChangesEntry>();
-const listeners = new Set<() => void>();
-function setChanges(key: string, entry: ChangesEntry) { changes.set(key, entry); for (const listener of listeners) listener(); }
-function subscribeChanges(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
-
-function hasWorktreeChanges(resource: LocatedAgentRun): boolean {
-  const run = resource.value;
-  return run.archivedAt == null && run.status === AgentRunStatus.Completed && run.executionEnvironment.kind === 'git_worktree';
-}
-
-function useRunChanges(resource: LocatedAgentRun): ChangesEntry | undefined {
-  const { backendConnectionId } = resource;
-  const { id, workspaceId } = resource.value;
-  const key = agentResourceKey({ backendConnectionId, id });
-  const entry = useSyncExternalStore(subscribeChanges, () => changes.get(key));
-  useEffect(() => {
-    if (changes.has(key)) return;
-    setChanges(key, { status: 'loading' });
-    getAgentRunChanges({ backendConnectionId, id }, workspaceId).then(
-      (value) => setChanges(key, { status: 'ready', value }),
-      (error: unknown) => setChanges(key, { status: 'error', error: errorText(error) }),
-    );
-  }, [key, backendConnectionId, id, workspaceId]);
-  return entry;
-}
-
-function lineCounts(value: AgentRunChanges): { added: number; removed: number } {
-  return value.files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 });
-}
-
-function Counts({ value }: { value: AgentRunChanges }) {
-  const { added, removed } = lineCounts(value);
+/** "+226 −198". */
+export function ChangeCounts({ value }: { value: Pick<AgentRunChanges, 'files'> }) {
+  const { added, removed } = changedLines(value);
   return (
     <span className="agent-run-changes__counts">
       <span className="agent-run-changes__add">+{added}</span> <span className="agent-run-changes__del">−{removed}</span>
@@ -133,7 +99,7 @@ function Counts({ value }: { value: AgentRunChanges }) {
 }
 
 /** The files it changed with their counts, and how they ended. */
-function RunChanges({ value }: { value: AgentRunChanges }) {
+export function RunChanges({ value }: { value: AgentRunChanges }) {
   const files = value.files.length;
   const fileWord = `${files} ${files === 1 ? 'file' : 'files'}`;
   return (
@@ -151,7 +117,7 @@ function RunChanges({ value }: { value: AgentRunChanges }) {
         </ul>
       )}
       {value.status === 'pending' ? (
-        <span className="agent-run-changes__note">{fileWord} · <Counts value={value} /></span>
+        <span className="agent-run-changes__note">{fileWord} · <ChangeCounts value={value} /></span>
       ) : (
         <div className={`agent-run-changes__note${value.status === 'conflict' ? ' agent-run-changes__note--error' : ''}`} role="status">
           {value.status === 'applied' && `Applied ${fileWord}`}
@@ -181,7 +147,7 @@ function ChangesFold({ resource }: { resource: LocatedAgentRun }) {
   // The person's choice, once made; until then a conflict shows itself.
   const [chosen, setChosen] = useState<boolean | null>(null);
   if (entry?.status === 'error') {
-    return <div role="alert" className="agent-run-changes__note agent-run-changes__note--error agent-run-detail-alert">Changes could not be read<ErrorDetails text={entry.error} /></div>;
+    return <div role="alert" className="agent-run-changes__note agent-run-changes__note--error agent-run-detail-alert">Couldn’t read the changes<ErrorDetails text={entry.error} /></div>;
   }
   if (entry?.status !== 'ready') return null;
   const value = entry.value;
@@ -199,17 +165,7 @@ function ChangesFold({ resource }: { resource: LocatedAgentRun }) {
 
 /** Its pending approvals, answered in place. */
 function Approvals({ resource, pending, refresh }: { resource: LocatedAgentRun; pending: readonly AgentRunInteractionDtoV1[]; refresh: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const respond = (interaction: AgentRunInteractionDtoV1, response: JsonValue) => {
-    if (busy) return;
-    setBusy(true); setError(null);
-    const target = { identity: runIdentity(resource), workspaceId: resource.value.workspaceId, parentNodeId: resource.value.parentNodeId };
-    respondAgentRunInteraction(target, interaction.id, { version: 1, response })
-      .then(() => refresh())
-      .catch((reason: unknown) => setError(`The answer could not be confirmed: ${errorText(reason)}`))
-      .finally(() => setBusy(false));
-  };
+  const { respond, busy, error } = useAnswerRun(resource, refresh);
   return (
     <div className="agent-run-approvals">
       {pending.map((interaction) => <AgentRunInteractionCard key={interaction.id} interaction={interaction} busy={busy} onRespond={respond} />)}
@@ -218,55 +174,61 @@ function Approvals({ resource, pending, refresh }: { resource: LocatedAgentRun; 
   );
 }
 
-/** A Run's request as the pane's permission banner shows one, and its answer. */
+/**
+ * A request the pane's permission banner shows for work the conversation
+ * started, and its answer: a Run's, or a workflow's (useWorkflowPermission).
+ */
 export interface AgentRunPermission {
-  /** The interaction's id: a new request is a new banner. */
+  /** The request's own: a new request is a new banner. */
   key: string;
+  /** When it was asked (the backend's clock). */
+  since: number;
   permission: BannerPermission;
   respond: (optionId: string) => void;
   error: string | null;
 }
 
+/** The request that has waited longest, whichever kind it is; of two asked in the same moment, the first given. */
+export function longestWaiting(...requests: ReadonlyArray<AgentRunPermission | null>): AgentRunPermission | null {
+  return requests.reduce((first, request) => (request && (!first || request.since < first.since) ? request : first), null);
+}
+
 /**
  * The oldest request one of this conversation's Runs waits on the person
  * for, where a native subagent's permission prompt shows: the pane's bottom
- * banner. A workflow's steps ask on their workflow's card.
+ * banner. A workflow's steps ask through their workflow (useWorkflowPermission).
  */
 export function useAgentRunPermission(nodeId: string, backendConnectionId: string | undefined): AgentRunPermission | null {
-  const domain = useOptionalAgentDomain();
-  const runs = domain?.state.runs;
-  const eventsByRun = domain?.state.eventsByRun;
-  const interactionsByRun = domain?.state.interactionsByRun;
-  const resource = useMemo(() => {
+  const waits = useAgentRunPermissionWaits();
+  const reconcile = useOptionalAgentDomain()?.reconcileRun;
+  const wait = useMemo(() => {
     if (!backendConnectionId) return null;
-    return selectConversationAgentRuns(runs, eventsByRun, nodeId, backendConnectionId, interactionsByRun).find((entry) => entry.needsYou && !entry.workflowStep && entry.run.value.waitingReason === AgentRunWaitingReason.Permission)?.run ?? null;
-  }, [runs, eventsByRun, nodeId, backendConnectionId, interactionsByRun]);
-  const key = resource ? agentResourceKey(runIdentity(resource)) : null;
-  const interactions = (key && domain?.state.interactionsByRun[key]) || NO_INTERACTIONS;
-  const refresh = useWaitingInteractions(resource, interactions);
-  const interaction = interactions.find((item) => item.status === 'pending' && item.kind === 'permission') ?? null;
+    const owner = backendEntityId(backendConnectionId, serverEntityId(nodeId, backendConnectionId));
+    return waits.filter((item) => item.resource.backendConnectionId === backendConnectionId && item.nodeId === owner)
+      .reduce<AgentRunPermissionWait | null>((first, item) => (!first || item.since < first.since ? item : first), null);
+  }, [waits, nodeId, backendConnectionId]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [failure, setFailure] = useState<{ id: string; text: string } | null>(null);
+  const [failure, setFailure] = useState<{ key: string; text: string } | null>(null);
   const respond = useCallback((optionId: string) => {
-    if (!resource || !interaction || busy) return;
-    setBusy(interaction.id); setFailure(null);
-    answerAgentRunPermission(resource, interaction.id, optionId)
-      .then(() => refresh())
-      .catch((reason: unknown) => setFailure({ id: interaction.id, text: `The answer could not be confirmed: ${errorText(reason)}` }))
-      .finally(() => setBusy(null));
-  }, [resource, interaction, busy, refresh]);
+    if (!wait || busy === wait.key) return;
+    setBusy(wait.key); setFailure(null);
+    answerAgentRunPermission(wait.resource, wait.interactionId, optionId)
+      .then(() => reconcile?.(runIdentity(wait.resource)))
+      .catch((reason: unknown) => setFailure({ key: wait.key, text: `Couldn’t confirm the answer: ${errorText(reason)}` }))
+      .finally(() => setBusy((key) => (key === wait.key ? null : key)));
+  }, [wait, busy, reconcile]);
   return useMemo(() => {
-    if (!interaction) return null;
-    const { title, detail } = requestWords(interaction);
-    const source = requestSource(interaction.request);
+    if (!wait) return null;
     const permission: BannerPermission = {
-      title,
-      ...(detail ? { detail } : {}),
-      ...(source ? { source } : {}),
-      options: RUN_PERMISSION_OPTIONS.map((option) => ({ ...option, disabled: busy === interaction.id })),
+      toolCallId: wait.key,
+      title: wait.text,
+      ...(wait.detail ? { detail: wait.detail } : {}),
+      ...(wait.source ? { source: wait.source } : {}),
+      busy: busy === wait.key,
+      options: [...RUN_PERMISSION_OPTIONS],
     };
-    return { key: interaction.id, permission, respond, error: failure?.id === interaction.id ? failure.text : null };
-  }, [interaction, busy, failure, respond]);
+    return { key: wait.key, since: wait.since, permission, respond, error: failure?.key === wait.key ? failure.text : null };
+  }, [wait, busy, failure, respond]);
 }
 
 /** Whether the Run this session names waits on the person now: its request is the first thing in its detail. */
@@ -287,9 +249,7 @@ export function AgentRunDetailHead({ sessionId }: { sessionId: string }) {
   const refresh = useWaitingInteractions(resource, interactions);
   if (!found || !resource) return null;
   const run = resource.value;
-  const pending = agentRunNeedsYou(run)
-    ? interactions.filter((interaction) => interaction.status === 'pending' && interaction.kind === run.waitingReason)
-    : NO_INTERACTIONS;
+  const pending = pendingAsks(run, interactions);
   const denial = agentRunPermissionDenial(run, found.events, found.interactions);
   if (pending.length === 0 && !denial) return null;
   return (
@@ -312,7 +272,7 @@ export function AgentRunDetailHead({ sessionId }: { sessionId: string }) {
  * The detail's footer line for a Run: the tier it ran on first (the line
  * drops what does not fit from its end), then its runtime and model, its
  * speed and `counted` (the detail's own tokens and tool count), beside Stop
- * while it runs or Continue as branch once it ended. A Run this window has
+ * while it runs, and Open as chat. A Run this window has
  * not read yet shows `unread`, the line any subagent has.
  */
 export function AgentRunDetailFoot({ sessionId, counted = NO_ITEMS, unread = NO_ITEMS }: {
@@ -326,39 +286,21 @@ export function AgentRunDetailFoot({ sessionId, counted = NO_ITEMS, unread = NO_
 }
 
 function DetailFoot({ resource, counted }: { resource: LocatedAgentRun; counted: ReadonlyArray<string | undefined> }) {
-  const domain = useOptionalAgentDomain();
-  const chat = useOptionalChatActions();
   const run = resource.value;
-  const terminal = isAgentRunTerminal(run.status);
-  const identity = runIdentity(resource);
-  const stopping = !!domain?.state.optimisticCancel[agentResourceKey(identity)];
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ headline: string; detail: string } | null>(null);
-  const operation = useRef(createAgentRunActionOperationId());
-  const stop = () => {
-    if (!domain || stopping) return;
-    setError(null);
-    domain.cancel({ identity, workspaceId: run.workspaceId, parentNodeId: run.parentNodeId }, { version: 1, expectedAttemptId: run.activeAttemptId, reason: null })
-      .catch((reason: unknown) => setError({ headline: 'Stop could not be confirmed', detail: errorText(reason) }));
-  };
-  const continueAsBranch = () => {
-    if (busy) return;
-    setBusy(true); setError(null);
-    continueAgentRunAsBranch(identity, {
-      version: 1, workspaceId: run.workspaceId, includeTask: true, includeResult: !!run.resultBundle, includeTranscript: false, fallback: 'new_thread',
-    }, operation.current).then((result) => {
-      operation.current = createAgentRunActionOperationId();
-      chat?.revealNode(serverEntityId(result.nodeId, identity.backendConnectionId));
-    }).catch((reason: unknown) => setError({ headline: 'Couldn’t create branch', detail: errorText(reason) })).finally(() => setBusy(false));
-  };
+  const { stop, stopping, error: stopError } = useStopRun(resource);
+  const { open, opening, error: openError } = useOpenRunAsChat(resource);
+  const error = stopError ?? openError;
   return (
     <DetailFooter
       testId="agent-run-detail-foot"
       lead={environmentLabel(run)}
       items={[runtimeProfileLabel(run), serviceTierLabel(run), ...counted]}
-      action={terminal
-        ? <Button size="sm" busy={busy} busyLabel="Creating…" aria-disabled={busy || undefined} onClick={continueAsBranch}>Continue as branch</Button>
-        : <Button size="sm" busy={stopping} busyLabel="Stopping…" aria-disabled={stopping || undefined} onClick={stop}>Stop</Button>}
+      action={(
+        <>
+          {!isAgentRunTerminal(run.status) && <Button size="sm" variant="ghost" busy={stopping} busyLabel="Stopping…" onClick={stop}>Stop</Button>}
+          <Button size="sm" busy={opening} busyLabel="Opening…" onClick={open}>Open as chat</Button>
+        </>
+      )}
       alert={error && <div role="alert" className="agent-run-changes__note agent-run-changes__note--error agent-run-detail-alert">{error.headline}<ErrorDetails text={error.detail} /></div>}
     />
   );

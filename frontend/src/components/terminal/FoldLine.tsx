@@ -2,8 +2,8 @@ import { useId, type ReactNode } from 'react';
 import { TurningChevronRightIcon } from './icons';
 
 /**
- * A one-line note in the transcript whose text folds open under it: a
- * plan's results, a scheduled or automatic prompt
+ * A one-line note in the transcript whose text folds open under it: an
+ * answer to a card, a plan's results, a scheduled or automatic prompt
  * (UX-PD-02). The whole line toggles and its › turns 90°. The › is the
  * line's button, named by the caption; its ::after covers the line, and a
  * link in the caption sits above it (ST-20, index.css `.t-fold-line`).

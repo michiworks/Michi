@@ -3,24 +3,16 @@ import { backendApiBase } from '../../config/backendConnections';
 import { backendFetch } from './backendRequest';
 import type { AgentResourceIdentity } from '../../state/agentIdentity';
 
-export interface ContinueAgentRunActionRequest {
-  version: 1;
-  workspaceId: string;
-  includeTask: boolean;
-  includeResult: boolean;
-  includeTranscript: boolean;
-  fallback: 'error' | 'new_thread';
-}
-
-export interface ContinueAgentRunActionResult {
+/** Open as chat (POST /agent-runs/:runId/open-as-chat): the chat the Run now is. */
+export interface OpenAgentRunAsChatResult {
   version: 1;
   runId: string;
   workspaceId: string;
   nodeId: string;
   treeId: string;
   parentNodeId: string | null;
-  mode: 'branch' | 'new_thread';
-  imported: { task: boolean; result: boolean; transcript: boolean };
+  /** False when the Run already had its chat. */
+  created: boolean;
 }
 
 export class AgentRunActionApiError extends Error {
@@ -41,13 +33,19 @@ async function responseJson(response: Response, operation: string): Promise<Reco
   return body;
 }
 
-export async function continueAgentRunAsBranch(identity: AgentResourceIdentity,
-  request: ContinueAgentRunActionRequest, operationId: string, signal?: AbortSignal): Promise<ContinueAgentRunActionResult> {
-  const payload = await responseJson(await backendFetch(`${backendApiBase(identity.backendConnectionId)}/agent-runs/${encodeURIComponent(identity.id)}/continue-as-branch`, {
+function runUrl(identity: AgentResourceIdentity, action: string): string {
+  return `${backendApiBase(identity.backendConnectionId)}/agent-runs/${encodeURIComponent(identity.id)}/${action}`;
+}
+
+/** Makes the Run a chat the person can talk to, while it runs or once it ended. */
+export async function openAgentRunAsChat(identity: AgentResourceIdentity, workspaceId: string,
+  operationId: string, signal?: AbortSignal): Promise<OpenAgentRunAsChatResult> {
+  const payload = await responseJson(await backendFetch(runUrl(identity, 'open-as-chat'), {
     method: 'POST', headers: { 'Content-Type': 'application/json', [IDEMPOTENCY_KEY_HEADER]: operationId },
-    body: JSON.stringify(request), signal,
-  }), 'continueAgentRunAsBranch');
-  return payload as unknown as ContinueAgentRunActionResult;
+    body: JSON.stringify({ version: 1, workspaceId }), signal,
+  }), 'openAgentRunAsChat');
+  if (typeof payload.nodeId !== 'string' || !payload.nodeId) throw new Error('openAgentRunAsChat returned a malformed response');
+  return payload as unknown as OpenAgentRunAsChatResult;
 }
 
 /** A finished worktree Run's changes and what became of them (GET /agent-runs/:runId/changes). */
@@ -74,6 +72,13 @@ function parseChanges(body: Record<string, any>): AgentRunChanges {
 
 export async function getAgentRunChanges(identity: AgentResourceIdentity, workspaceId: string, signal?: AbortSignal): Promise<AgentRunChanges> {
   const query = new URLSearchParams({ workspaceId });
-  const url = `${backendApiBase(identity.backendConnectionId)}/agent-runs/${encodeURIComponent(identity.id)}/changes?${query}`;
-  return parseChanges(await responseJson(await backendFetch(url, { signal }), 'getAgentRunChanges'));
+  return parseChanges(await responseJson(await backendFetch(`${runUrl(identity, 'changes')}?${query}`, { signal }), 'getAgentRunChanges'));
+}
+
+/** Apply puts the Run's worktree changes into the workspace's checkout; Discard drops them. */
+export async function settleAgentRunChanges(identity: AgentResourceIdentity, workspaceId: string,
+  action: 'apply' | 'discard', signal?: AbortSignal): Promise<AgentRunChanges> {
+  return parseChanges(await responseJson(await backendFetch(runUrl(identity, action), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: 1, workspaceId }), signal,
+  }), action === 'apply' ? 'applyAgentRunChanges' : 'discardAgentRunChanges'));
 }

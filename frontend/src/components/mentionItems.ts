@@ -57,6 +57,9 @@ export const NO_MENTION_CANDIDATES: MentionCandidates = { sameTree: [], crossTre
 /** Pages the @ menu lists at most: the directory comes newest first, and typing finds the rest. */
 export const PAGE_MENTION_CAP = 50;
 
+/** Other threads' conversations the @ menu lists at most: they come newest first too, and typing finds the rest. */
+export const CROSS_TREE_MENTION_CAP = 50;
+
 function pageItem(id: string, label: string, kind: PageKind, alias: string | undefined): AtMentionItem {
   return {
     id: `page-${id}`,
@@ -101,7 +104,7 @@ function pageMentionItems(q: string, pages: readonly PageDirectoryEntry[], artif
  * Order: same-tree nodes → artifacts → cross-tree nodes. Nodes from the
  * thread you are already in are the most likely reference, so they lead.
  * Artifacts stay above cross-tree nodes because the cross-tree list is the
- * longest segment (capped at ~50) and would otherwise bury the handful of
+ * longest segment (CROSS_TREE_MENTION_CAP) and would otherwise bury the handful of
  * deliberately saved documents.
  *
  * Artifacts with a page, and `pages` (a backend with unified pages, its
@@ -138,8 +141,10 @@ export function buildAtMentionItems(
 
   // Cross-thread nodes — shown after artifacts, grouped by thread title
   if (crossTreeNodes) {
+    const listedMax = items.length + CROSS_TREE_MENTION_CAP;
     for (const { treeTitle, nodes } of crossTreeNodes) {
       for (const node of nodes) {
+        if (items.length >= listedMax) return items;
         if (node.nodeId === currentNodeId) continue;
         if (!hasMentionableContent(node)) continue;
         const title = nodeMentionLabel(node);

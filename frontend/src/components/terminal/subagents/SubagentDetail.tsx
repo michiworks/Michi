@@ -5,7 +5,7 @@ import { formatTokenCount } from 'michi-shared';
 import type { SubagentActivity, SubagentInfo } from '../../../state/chatTypes';
 import MarkdownContent from '../../MarkdownContent';
 import { formatDurationMs, isFailedStatus, isRunningStatus } from '../toolCallGrouping';
-import { subagentToolCount, subagentTone } from './subagentPresentation';
+import { stepParts, subagentToolCount, subagentTone } from './subagentPresentation';
 import { ClearedSteps } from './ClearedSteps';
 import { ClampedSection, DetailFold, DetailFooter } from './detailParts';
 import { CloseIcon, TurningChevronRightIcon } from '../icons';
@@ -33,11 +33,10 @@ const ellipsis: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOve
 
 /** A tool as a small label and its argument in quiet mono, like the row's summary. */
 function StepLine({ item, now }: { item: SubagentActivity; now: boolean }) {
-  if (item.kind === 'message') {
-    return <span style={{ ...ellipsis, flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--term-mid)' }}>{item.title}</span>;
+  const { tool, arg } = stepParts(item);
+  if (!tool) {
+    return <span style={{ ...ellipsis, flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--term-mid)' }}>{arg}</span>;
   }
-  const tool = item.toolKind || item.title.split(/\s+/)[0] || 'tool';
-  const arg = item.detail && item.detail !== item.title ? item.detail : item.title.slice(tool.length).trim();
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
       <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)', lineHeight: '16px', padding: '0 5px', borderRadius: 'var(--ui-radius-sm)', background: 'var(--term-alt)', color: 'var(--term-mid)' }}>{tool}</span>
@@ -259,7 +258,7 @@ export function SubagentDetail({ subagent, active, style, id }: {
         </ClampedSection>
       )}
       {note && <div className="subagent-note" data-quiet={note.quiet || undefined}>{note.text}</div>}
-      {/* What ran it and what it cost; an Agent Run's line names its runtime and carries Stop or Continue as branch. */}
+      {/* What ran it and what it cost; an Agent Run's line names its runtime and carries Stop and Open as chat. */}
       {agentRun
         ? <AgentRunDetailFoot sessionId={subagent.sessionId} counted={[tokens, tools]} unread={ownLine} />
         : <DetailFooter items={ownLine} />}

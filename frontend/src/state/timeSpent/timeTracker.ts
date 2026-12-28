@@ -12,7 +12,7 @@ import { sameTrackedItem, TODAY_ITEM, type TrackedItem } from './timeItem';
  * at the last input (ActivityWatch's AFK rule), so walking away adds nothing.
  */
 
-const PANEL_SELECTOR = '[data-companion-panel]';
+const PANEL_SELECTOR = '[data-companion-panel], [data-companion-caption]';
 const INPUT_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const;
 
 let users = 0;

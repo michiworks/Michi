@@ -63,6 +63,23 @@ describe('selectPendingWaits', () => {
     expect(wait.since).toBe(90);
   });
 
+  it('points at the message that asks, not one sent after it that waits for its turn', () => {
+    const [wait] = selectPendingWaits({
+      'n-1': node({
+        messages: [
+          { id: 'asking', role: 'assistant', text: '', blocks: [
+            { id: 'b0', kind: 'answer', rawText: 'Draft ready.', startedAt: 40, endedAt: 90 },
+            { id: 'b1', kind: 'user-input', requestId: 1, section: 'answer', rawOffset: 12 },
+          ] },
+          { id: 'u-waiting', role: 'user', text: 'Add it' },
+          { id: 'waiting', role: 'assistant', text: '', blocks: [] },
+        ] as never,
+        pendingUserInput: request(),
+      }),
+    });
+    expect(wait).toMatchObject({ anchorMessageId: 'asking', since: 90 });
+  });
+
   it('falls back to empty strings / null rather than throwing on sparse nodes', () => {
     const pending = selectPendingWaits({
       'n-1': node({

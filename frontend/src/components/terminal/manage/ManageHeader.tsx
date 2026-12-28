@@ -1,104 +1,57 @@
 import React from 'react';
-import { WorkspaceLocation } from '../../WorkspaceLocation';
-import { RollingCount } from '../content/db/views/RowBits';
-import { FolderIcon } from '../icons';
+import { WorkspaceTile } from '../pages/WorkspaceTile';
+import { displayPath } from '../pages/workspaceList';
+import { remoteMachineName } from '../../WorkspaceLocation';
+import { useBackendConnections } from '../../../state/useBackendConnections';
+import { InlineRenameInput } from '../../ui/InlineRenameInput';
+import { MoreIcon } from '../icons';
+import './manage.css';
 
 interface Props {
+  id: string;
   name: string;
   cwd?: string;
   backendConnectionId?: string;
-  chatsCount: number;
-  contextsCount: number;
-  branchesCount: number;
-  lastActiveAt: number;
-  /** A phone's narrower column: a smaller title. */
-  compact?: boolean;
+  renaming: boolean;
+  /** The name's field while it is renamed, for the opener to focus. */
+  renameRef: React.RefObject<HTMLInputElement | null>;
+  onRename: (name: string) => void;
+  onRenameEnd: () => void;
+  menuOpen: boolean;
+  onMenu: (trigger: HTMLElement) => void;
 }
 
-function relative(ts: number): string {
-  if (!ts) return '—';
-  const diff = Date.now() - ts;
-  const h = Math.floor(diff / 3_600_000);
-  if (h < 1) return 'just now';
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  if (d < 7) return `${d}d ago`;
-  return `${Math.floor(d / 7)}w ago`;
-}
-
-function titleCase(name: string): string {
-  return name
-    .split(/[-_\s]+/)
-    .filter(Boolean)
-    .map((s) => s[0].toUpperCase() + s.slice(1))
-    .join(' ');
-}
-
-const dot = (
-  <span aria-hidden="true" style={{ color: 'var(--term-faint, var(--term-muted))' }}>·</span>
-);
-
-export default function ManageHeader({
-  name,
-  cwd,
-  backendConnectionId,
-  chatsCount,
-  contextsCount,
-  branchesCount: _branchesCount,
-  lastActiveAt,
-  compact = false,
-}: Props) {
+/** A workspace page's head: its tile and name as written, where it lives, and its ⋯ menu. */
+export default function ManageHeader({ id, name, cwd, backendConnectionId, renaming, renameRef, onRename, onRenameEnd, menuOpen, onMenu }: Props) {
+  const machine = remoteMachineName(backendConnectionId, useBackendConnections()) ?? 'This computer';
   return (
-    <header
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: compact ? 8 : 10,
-        marginBottom: compact ? 18 : 24,
-        WebkitAppRegion: 'drag',
-      } as React.CSSProperties}
-    >
-      <h1
-        style={{
-          fontFamily: 'var(--ui-font)',
-          fontSize: compact ? 'var(--fs-5xl)' : 'var(--fs-6xl)',
-          lineHeight: 1.15,
-          fontWeight: 500,
-          letterSpacing: 'var(--ls-tight)',
-          margin: 0,
-          color: 'var(--term-fg)',
-          overflowWrap: 'anywhere',
-        }}
-      >
-        {titleCase(name)}
-      </h1>
-      <div
-        style={{
-          fontFamily: 'var(--ui-font)',
-          fontSize: 'var(--fs-lg)',
-          color: 'var(--term-muted)',
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 12,
-          alignItems: 'baseline',
-        }}
-      >
-        <WorkspaceLocation connectionId={backendConnectionId} />
-        {dot}
-        {cwd && (
-          // A long path wraps instead of pushing the page sideways.
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }}>
-            <FolderIcon style={{ flexShrink: 0 }} />
-            <span style={{ minWidth: 0 }}>{cwd}</span>
-          </span>
-        )}
-        {cwd && dot}
-        <span>
-          <RollingCount value={chatsCount} /> chats · <RollingCount value={contextsCount} /> artifacts
-        </span>
-        {dot}
-        <span>active {relative(lastActiveAt)}</span>
+    <header className="wm-head" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
+      <WorkspaceTile id={id} name={name} size="page" />
+      <div className="wm-head__text">
+        {renaming ? (
+          <InlineRenameInput
+            ref={renameRef}
+            className="wm-head__field"
+            aria-label="Workspace name"
+            value={name}
+            onCommit={onRename}
+            onEnd={onRenameEnd}
+          />
+        ) : <h1 className="wm-head__name" title={name}>{name}</h1>}
+        <div className="wm-head__place" title={cwd ? `${machine} · ${cwd}` : machine}>
+          {machine}{cwd && ` · ${displayPath(cwd)}`}
+        </div>
       </div>
+      <button
+        type="button"
+        className="t-icon-btn wm-head__more"
+        aria-label="Workspace actions"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={(event) => onMenu(event.currentTarget)}
+      >
+        <MoreIcon aria-hidden="true" />
+      </button>
     </header>
   );
 }

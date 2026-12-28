@@ -3,6 +3,7 @@
  * ensure-session and load routes (routes/michi.ts) and the backend's own
  * restore (ChatManager.ensureParentSession).
  */
+import { agentRunOfChat } from 'michi-shared';
 import { NativeResumeFailedError } from 'michi-runtime/internal/contract/errors';
 import type { AgentSession } from '../agents/types';
 import { sessionReplayTranscript } from '../agents/sessionReplayView';
@@ -12,6 +13,18 @@ import { getNode, getNodeSessionBinding, getWorkspace, listMessages, type NodeRo
 import { log } from './logger';
 import { buildCompatibleResumeContext } from './resumeStrategy';
 import { getCompanionSettings } from './companion/settings';
+import { requestAgentOwner } from './agentOwner';
+import { readApplyRecord } from './agentRunActions';
+import { AgentRunsRepository } from './agentRunsRepository';
+
+/** Where the Run behind an opened chat worked and what became of its changes; null for one that worked in the workspace. */
+function agentRunWorktreeLine(runId: string, userId: string | undefined): string | null {
+    const owner = userId ?? requestAgentOwner(undefined);
+    const run = new AgentRunsRepository().getRun(owner, runId);
+    if (run?.executionEnvironment.kind !== 'git_worktree') return null;
+    const { status } = readApplyRecord(owner, run.id);
+    return `You worked in ${JSON.stringify(run.executionEnvironment.cwd)}; your changes there are ${status === 'conflict' ? 'pending (they conflicted when applied)' : status}.`;
+}
 
 /** The durable ancestor prefixes of a text rebuild, oldest first. */
 export function rebuildInheritance(input: {
@@ -23,6 +36,8 @@ export function rebuildInheritance(input: {
     /** Background restores omit an unavailable cut, just like multi-model forks. */
     ignoreUnavailableBoundary?: boolean;
 }): { parentChatId: string | undefined; context: string | null } {
+    const run = agentRunOfChat(input.row?.origin_job_id);
+    if (run) return { parentChatId: undefined, context: agentRunWorktreeLine(run, input.userId) };
     if (input.row?.fresh_context === 1) return { parentChatId: undefined, context: null };
     const contexts: string[] = [];
     const visited = new Set<string>();

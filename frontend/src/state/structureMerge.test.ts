@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { NODE_OUTLINE_COLUMNS } from 'michi-shared';
 import { hydrateBackendWorkspaces } from './chatHydration';
 import type { ChatNodeState, Project } from './chatTypes';
 import { reconcileWorkspaceStructure, type StructureEditGuards, type StructureMergeInput } from './structureMerge';
 import { backendEntityId } from '../config/backendIdentity';
 import { serializedEdgeId } from './workspacePersistence';
+import { outlined } from '../test/structureGuardsStub';
 
 interface RawNode {
   id: string;
@@ -65,18 +65,6 @@ const quiet = (overrides: Partial<StructureEditGuards> = {}): StructureEditGuard
 function store(...workspaces: ReturnType<typeof raw>[]) {
   const hydrated = hydrateBackendWorkspaces(workspaces);
   return { projects: hydrated.projects, nodes: hydrated.nodes };
-}
-
-/** The same workspace as an outline read answers it: whole rows only for `whole`. */
-function outlined(workspace: ReturnType<typeof raw>, whole: (nodeId: string) => boolean) {
-  return {
-    ...workspace,
-    nodes: workspace.nodes.filter((node) => whole(node.id)),
-    nodeOutlines: workspace.nodes.filter((node) => !whole(node.id)).map((node) => {
-      const row: Record<string, unknown> = node;
-      return Object.fromEntries(NODE_OUTLINE_COLUMNS.filter((column) => row[column] != null).map((column) => [column, row[column]]));
-    }),
-  };
 }
 
 /** Merges a whole read, and checks that an outline read merges to the same. */

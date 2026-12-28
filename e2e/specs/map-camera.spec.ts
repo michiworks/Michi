@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
+import { openThreadFromSidebar } from '../fixtures/shell';
 
 // Map camera: default framing (small graphs enlarge, larger graphs frame the
 // root + its first three branches) and cursor-anchored pinch zoom that never
@@ -42,7 +43,8 @@ async function boot(page: Page, shape: Shape, beforeOpen?: () => Promise<void>) 
     }] }));
   }, shape);
   await page.goto('/');
-  await page.getByText('root conversation', { exact: true }).first().click();
+  // From the sidebar: Home lists no recent threads, and a phone's sidebar is its drawer.
+  await openThreadFromSidebar(page, 'root conversation');
   await beforeOpen?.();
   await page.keyboard.press('ControlOrMeta+m');
   await expect(card(page, 'root')).toBeVisible();

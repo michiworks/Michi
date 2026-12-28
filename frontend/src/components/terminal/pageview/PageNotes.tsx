@@ -8,13 +8,16 @@
  * itself never changes.
  */
 import { useMemo, useState } from 'react';
-import { noteAnchorKey, type PageBlock } from 'michi-shared';
+import { BOT_HUES, noteAnchorKey, type PageBlock } from 'michi-shared';
 import type { PageApplyResult } from '../../../state/pages/usePage';
 import { CloseIcon, ChevronRightIcon, NoteIcon, PinIcon } from '../icons';
 import { HoverTip } from '../../ui/Popover';
 import { NoteField, NoteRuns, type NoteActions } from './NoteItems';
 import { addNote, editNote, isDone, markDone, noteAnchor, removeNote, spotLabel, type NoteWrite } from './noteModel';
 import type { SpotPlaces } from './useNoteSpots';
+import { NoteEdits, NoteStandingRow } from './BotNotes';
+import { hasNote, type PageBot } from './pageBot';
+import type { EditVersions } from './useEditPreview';
 
 /** Open notes shown before the rest fold into Earlier. */
 const LATEST = 3;
@@ -25,8 +28,11 @@ export const NOTE_FAILURE: Record<Exclude<PageApplyResult, 'ok'>, string> = {
   failed: 'Couldn’t save the note. Your text is kept.',
 };
 
+/** The field's hint where a note is said to a Bot. */
+export const tellBot = (bot: PageBot): string => `Tell ${bot.name} what to change`;
+
 /** Done, Edit and Delete for notes, through `write`; `onFailure` hears how a refused change ended. */
-export function noteActions(write: (change: NoteWrite) => Promise<PageApplyResult>, onFailure: (message: string | null) => void): Required<NoteActions> {
+export function noteActions(write: (change: NoteWrite) => Promise<PageApplyResult>, onFailure: (message: string | null) => void): Required<Omit<NoteActions, 'fixed'>> {
   const run = async (change: NoteWrite) => {
     const result = await write(change);
     onFailure(result === 'ok' ? null : NOTE_FAILURE[result]);
@@ -39,7 +45,7 @@ export function noteActions(write: (change: NoteWrite) => Promise<PageApplyResul
   };
 }
 
-export function PageNotes({ id, notes, readOnly, pinnable, places, conversationTitle, write, onReveal, onRepin, toChat, onClose, sheet = false }: {
+export function PageNotes({ id, notes, readOnly, pinnable, places, conversationTitle, write, onReveal, onRepin, toChat, onClose, sheet = false, bot = null, versions, onAdded }: {
   /** The list's id, which the viewer's Notes button controls. */
   id: string;
   notes: readonly PageBlock[];
@@ -57,12 +63,17 @@ export function PageNotes({ id, notes, readOnly, pinnable, places, conversationT
   onClose: () => void;
   /** Inside a phone's bottom sheet, which is the dialog itself. */
   sheet?: boolean;
+  /** The Bot that made the page, where notes are said to it. */
+  bot?: PageBot | null;
+  versions?: EditVersions;
+  /** A note was saved. */
+  onAdded?: (text: string) => void;
 }) {
   const [earlier, setEarlier] = useState(false);
   const [showLost, setShowLost] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const actions = useMemo(() => (readOnly ? {} : noteActions(write, setFailure)), [readOnly, write]);
+  const actions = useMemo(() => (readOnly ? {} : { ...noteActions(write, setFailure), fixed: (note: PageBlock) => hasNote(bot, note.id) }), [readOnly, write, bot]);
 
   const newest = useMemo(() => [...notes].reverse(), [notes]);
   const lostKey = (note: PageBlock) => {
@@ -71,7 +82,10 @@ export function PageNotes({ id, notes, readOnly, pinnable, places, conversationT
   };
   const open = newest.filter((note) => !isDone(note) && !lostKey(note));
   const lost = newest.filter((note) => !isDone(note) && lostKey(note));
-  const done = newest.filter(isDone);
+  const editsOf = (note: PageBlock) => versions?.edits.filter((edit) => edit.noteId === note.id) ?? [];
+  // A note its Bot marked done stays in the open while its versions can be changed.
+  const changed = newest.filter((note) => isDone(note) && editsOf(note).length > 0);
+  const done = newest.filter((note) => isDone(note) && !changed.includes(note));
   const shown = earlier ? open : open.slice(0, LATEST);
 
   const where = (note: PageBlock) => {
@@ -87,12 +101,20 @@ export function PageNotes({ id, notes, readOnly, pinnable, places, conversationT
         </span>
       );
     }
-    if (lost || isDone(note)) return <span className="pv-where" data-lost={lost ? '' : undefined}>{spotLabel(anchor)}</span>;
+    if (lost || (isDone(note) && (!editsOf(note).length || places?.get(key)?.fit === 'lost'))) return <span className="pv-where" data-lost={lost ? '' : undefined}>{spotLabel(anchor)}</span>;
     return <button type="button" className="pv-where" onClick={() => onReveal(key)}>{spotLabel(anchor)}</button>;
   };
 
+  const extra = (note: PageBlock) => (
+    <>
+      {where(note)}
+      {bot && <NoteStandingRow bot={bot} note={note} readOnly={readOnly} />}
+      {versions && editsOf(note).length > 0 && <NoteEdits note={note} edits={editsOf(note)} versions={versions} />}
+    </>
+  );
+
   return (
-    <div id={id} className="pv-list" data-sheet={sheet || undefined} {...(sheet ? {} : { role: 'dialog', 'aria-label': 'Notes' })}>
+    <div id={id} className="pv-list" data-sheet={sheet || undefined} data-hue={bot && !bot.builtin ? bot.hue % BOT_HUES : undefined} {...(sheet ? {} : { role: 'dialog', 'aria-label': 'Notes' })}>
       <header className="pv-list__head">
         <h2 className="pv-list__title">Notes</h2>
         <span className="pv-count" data-zero={open.length + lost.length === 0 || undefined}>{open.length + lost.length}</span>
@@ -109,11 +131,11 @@ export function PageNotes({ id, notes, readOnly, pinnable, places, conversationT
       </header>
       {!readOnly && (
         <div className="pv-list__add">
-          <NoteField label="Add a note" placeholder="Add a note to the page…" failure={failure}
+          <NoteField label="Add a note" placeholder={bot ? tellBot(bot) : 'Add a note to the page…'} submitLabel={bot ? 'Send' : undefined} failure={failure}
             onSubmit={async (text) => {
               const result = await write(addNote(text));
               setFailure(result === 'ok' ? null : NOTE_FAILURE[result]);
-              if (result === 'ok') setEarlier(false);
+              if (result === 'ok') { setEarlier(false); onAdded?.(text); }
               return result === 'ok';
             }} />
         </div>
@@ -126,22 +148,24 @@ export function PageNotes({ id, notes, readOnly, pinnable, places, conversationT
           </div>
         ) : (
           <>
-            {open.length === 0 && <p className="pv-list__none">Nothing open.</p>}
-            <NoteRuns notes={shown} conversationTitle={conversationTitle} actions={actions} extra={where} />
+            {open.length + changed.length === 0 && <p className="pv-list__none">Nothing open.</p>}
+            <NoteRuns notes={shown} conversationTitle={conversationTitle} actions={actions} extra={extra} />
             {open.length > LATEST && (
               <Fold open={earlier} onToggle={() => setEarlier((on) => !on)} label={earlier ? 'Show fewer' : `Earlier · ${open.length - LATEST}`} />
             )}
+            {changed.length > 0 && <NoteRuns notes={changed} conversationTitle={conversationTitle} actions={{}} extra={extra} />}
             {lost.length > 0 && (
               <>
                 <Fold open={showLost} onToggle={() => setShowLost((on) => !on)} label={`Spot not found · ${lost.length}`}
                   title="The file changed, and these notes’ spots are no longer in it." />
-                {showLost && <NoteRuns notes={lost} conversationTitle={conversationTitle} actions={actions} extra={where} />}
+                {showLost && <NoteRuns notes={lost} conversationTitle={conversationTitle} actions={actions} extra={extra} />}
               </>
             )}
             {done.length > 0 && (
               <>
                 <Fold open={showDone} onToggle={() => setShowDone((on) => !on)} label={`Done · ${done.length}`} />
-                {showDone && <NoteRuns notes={done} conversationTitle={conversationTitle} actions={actions} extra={where} done />}
+                {showDone && <NoteRuns notes={done} conversationTitle={conversationTitle} actions={actions} done
+                  extra={(note) => <>{where(note)}{bot && <NoteStandingRow bot={bot} note={note} readOnly={readOnly} />}</>} />}
               </>
             )}
           </>

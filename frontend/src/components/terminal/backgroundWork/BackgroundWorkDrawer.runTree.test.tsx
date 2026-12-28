@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { AgentRunInvocationMode, AgentRunStatus, type AgentRunDtoV1, type RunSummaryV1, type WorkflowRunDtoV1 } from 'michi-shared';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { AgentRunInvocationMode, AgentRunStatus, AgentRunWaitingReason, type AgentRunDtoV1, type RunSummaryV1, type WorkflowRunDtoV1 } from 'michi-shared';
 import { ChatNodeStoreContext } from '../../../state/chatStore';
 import type { ChatMessage, ChatNodeState } from '../../../state/chatTypes';
 import { AgentDomainProvider, useOptionalAgentDomain, type AgentDomainApi, type AgentDomainContextValue } from '../../../state/agentDomain';
@@ -13,9 +13,9 @@ import type { OpenBackgroundWorkDetail } from './backgroundWorkEvents';
 import { COMPARE_RUN_ID, startedCompareRun } from '../multiModel/compareRunTestData';
 
 /**
- * The Background work drawer with the unified Run tree: a Compare's card
- * lists the Runs started under it (through its branch chats too), and an
- * Agent Run listed there is not listed again on its own.
+ * The Background work drawer with the unified Run tree: a row has the Runs
+ * started under it (through a Compare's branch chats too), and an Agent Run
+ * listed there is not listed again on its own.
  */
 
 const project = vi.hoisted(() => ({
@@ -97,7 +97,7 @@ function setup(request: OpenBackgroundWorkDetail, compare: WorkflowRunDtoV1 | nu
   };
   const agentApi: AgentDomainApi = {
     subscribe: vi.fn(() => () => {}), listRuns: vi.fn(async () => []),
-    getDetail: vi.fn(async () => ({ backendConnectionId: 'local', value: { run: agentRun().value, events: [], interactions: [], attempts: [], delegation: null } })),
+    getDetail: vi.fn(async () => ({ backendConnectionId: 'local', value: { run: runs[0].value, events: [], interactions: [], attempts: [], delegation: null } })),
     getEvents: vi.fn(async () => []), cancelRun: vi.fn(),
   };
   const feeds: RunsFeedHandlers[] = [];
@@ -117,7 +117,7 @@ function setup(request: OpenBackgroundWorkDetail, compare: WorkflowRunDtoV1 | nu
     </ChatNodeStoreContext.Provider>,
   );
   act(() => { agents!.dispatch({ type: 'upsert-runs', resources: runs }); });
-  return { ...view, feeds, runsApi, snapshot: (runs: RunSummaryV1[]) => act(() => feeds[0].onSnapshot(runs)) };
+  return { ...view, feeds, runsApi, snapshot: (values: RunSummaryV1[]) => act(() => feeds[0].onSnapshot(values)) };
 }
 
 function chooseScope(name: 'This chat' | 'Whole thread') {
@@ -125,84 +125,82 @@ function chooseScope(name: 'This chat' | 'Whole thread') {
   fireEvent.click(screen.getByRole('menuitemradio', { name }));
 }
 
-const nested = () => screen.queryAllByTestId('background-run-child').map((row) => [
-  row.getAttribute('data-run-id'),
-  row.getAttribute('data-depth'),
-  within(row).getByTestId('background-run-child-name').textContent,
-  within(row).getByTestId('background-run-child-status').textContent,
-]);
-const subagentIds = () => screen.queryAllByTestId('background-subagent-row').map((row) => row.getAttribute('data-subagent-id'));
+const rowsIn = (root: ParentNode) => Array.from(root.querySelectorAll<HTMLElement>('[data-testid="background-work-row"]'));
+const idOf = (row: HTMLElement) => (JSON.parse(row.dataset.workKey!) as string[]).at(-1)!.replace(/^agent-run:local:/, '');
+/** The Runs under a row: their id, how far they step in, their name, and how they stand. */
+const nested = () => screen.queryAllByTestId('background-work-nested').flatMap(rowsIn)
+  .map((row) => [idOf(row), row.style.getPropertyValue('--bgw-depth') || '0', row.querySelector('.bgw-row__title')!.textContent, row.dataset.state]);
+/** Agents with a row of their own. */
+const agentIds = () => rowsIn(document).filter((row) => row.dataset.kind === 'agent' && !row.closest('[data-testid="background-work-nested"]')).map(idOf);
 
 beforeEach(() => { Element.prototype.scrollIntoView = vi.fn(); });
 afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView; });
 
 describe('BackgroundWorkDrawer with the Run tree', () => {
-  it("nests the Runs a Compare's branches started under its card, by name and unified status, with their count", () => {
+  it("nests the Runs a Compare's branches started under its row, by name and unified status", () => {
     const { runsApi, snapshot } = setup({ nodeId: 'caller' });
     expect(runsApi.subscribe).toHaveBeenCalledWith('ws', expect.anything());
-    // Before the tree arrives, the card stands alone.
-    expect(screen.queryByTestId('background-run-children')).toBeNull();
+    // Before the tree arrives, the row stands alone.
+    expect(nested()).toEqual([]);
     snapshot(tree);
-    const family = screen.getByTestId('background-run-family');
-    const children = within(family).getByTestId('background-run-children');
-    expect(within(family).getByTestId('background-workflow-row').getAttribute('data-run-key')).toBe(JSON.stringify(['local', COMPARE_RUN_ID]));
-    expect(within(children).getByTestId('background-run-children-count').textContent).toBe('Runs · 3');
-    // The branches are the card's own rows; their Runs come up to the branch's level. A Run without a title goes by its runtime.
+    // The branches are inside it; their Runs come up to the branch's level. A Run without a title goes by its runtime.
     expect(nested()).toEqual([
-      ['agent', '0', 'Crash recovery check', 'Running'],
-      ['probe', '1', 'Probe the worker', 'Done'],
-      ['direct', '0', 'Pi', 'Waiting'],
+      ['agent', '1', 'Crash recovery check', 'running'],
+      ['probe', '2', 'Probe the worker', 'done'],
+      ['direct', '1', 'Pi', 'waiting'],
     ]);
   });
 
-  it('shows the server count even when the snapshot contains none of the children', () => {
-    const { snapshot, feeds } = setup({ nodeId: 'caller' });
-    const card = { ...tree[0], childCounts: { total: 7, active: 2 } };
-    snapshot([card]);
-    expect(screen.getByTestId('background-run-children-count').textContent).toBe('Runs · 7');
-    act(() => feeds[0].onSummary({ ...card, childCounts: { total: 6, active: 2 } }));
-    expect(screen.getByTestId('background-run-children-count').textContent).toBe('Runs · 6');
-    expect(nested()).toEqual([]);
-  });
-
-  it("opens a nested Agent Run's detail in place, from the agent domain", () => {
+  it('goes into a nested Agent Run, and back to its row', async () => {
     const { snapshot } = setup({ nodeId: 'caller' });
     snapshot(tree);
-    const row = screen.getAllByTestId('background-run-child')[0];
-    const button = within(row).getByRole('button', { name: 'Crash recovery check, Running' });
-    expect(button.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(button);
-    expect(button.getAttribute('aria-expanded')).toBe('true');
-    expect(within(row).getByTestId('subagent-detail').textContent).toContain('Check crash recovery in the extraction worker.');
-    // A Run only the feed knows has no detail to open.
-    expect(within(screen.getAllByTestId('background-run-child')[2]).queryByRole('button')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Crash recovery check/ })); });
+    expect(screen.getByTestId('background-work-task').textContent).toContain('Check crash recovery in the extraction worker.');
+    // What it started is on its page too.
+    expect(nested()).toEqual([['probe', '0', 'Probe the worker', 'done']]);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to All' }));
+    expect(idOf(document.activeElement as HTMLElement)).toBe('agent');
   });
 
-  it("does not list the branch's Agent Run again in the whole thread, and lists it as before without the tree", () => {
+  it("does not list the branch's Agent Run again in the whole thread, and lists it on its own without the tree", () => {
     const { snapshot, feeds } = setup({ nodeId: 'caller' });
     chooseScope('Whole thread');
-    // Without the tree: the branch's own row, as today.
-    expect(subagentIds()).toEqual(['agent-run:local:agent']);
+    expect(agentIds()).toEqual(['agent']);
     snapshot(tree);
-    expect(subagentIds()).toEqual([]);
+    expect(agentIds()).toEqual([]);
     expect(nested().map(([id]) => id)).toEqual(['agent', 'probe', 'direct']);
     // The backend turns out to have no feed (its own 404): everything is as before.
     act(() => feeds[0].onDisconnect?.(new SseHttpError(404)));
     expect(nested()).toEqual([]);
-    expect(subagentIds()).toEqual(['agent-run:local:agent']);
+    expect(agentIds()).toEqual(['agent']);
   });
 
-  it("nests an Agent Run's own Runs under its row when no card is above it", () => {
+  it("nests an Agent Run's own Runs under its row when no workflow is above it", () => {
     const { snapshot } = setup({ nodeId: 'n-t1' }, null);
     snapshot(tree);
-    expect(subagentIds()).toEqual(['agent-run:local:agent']);
-    const card = screen.getByTestId('background-subagent-card');
-    const children = within(card).getByTestId('background-run-children');
-    expect(children.getAttribute('data-placement')).toBe('row');
-    expect(nested()).toEqual([['probe', '0', 'Probe the worker', 'Done']]);
+    expect(agentIds()).toEqual(['agent']);
+    expect(nested()).toEqual([['probe', '1', 'Probe the worker', 'done']]);
   });
 
-  it("lists a workflow step's Run its card's Open run opened on, though the card draws that step itself", () => {
+  it('gives a nested Agent Run that asks its own card, and lists it once', () => {
+    const { snapshot } = setup({ nodeId: 'caller' }, undefined, [agentRun({ status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.UserInput })]);
+    chooseScope('Whole thread');
+    snapshot(tree);
+    const cards = screen.getAllByTestId('background-work-card').map((card) => card.getAttribute('aria-label'));
+    expect(cards).toContain('Crash recovery check');
+    expect(nested().map(([id]) => id)).not.toContain('agent');
+    expect(nested().map(([id]) => id)).toContain('direct');
+  });
+
+  it('keeps an ended Agent Run among the running ones while a Run it started still runs', () => {
+    const { snapshot } = setup({ nodeId: 'n-t1' }, null, [agentRun({ status: AgentRunStatus.Completed, completedAt: 30 })]);
+    snapshot(tree.map((run) => (run.id === 'agent' ? { ...run, status: 'completed' as const, endedAt: 30 }
+      : run.id === 'probe' ? { ...run, status: 'running' as const, endedAt: null } : run)));
+    const running = screen.getAllByTestId('background-work-section').find((section) => section.dataset.section === 'running')!;
+    expect(rowsIn(running).map((row) => [idOf(row), row.dataset.state])).toEqual([['agent', 'done'], ['probe', 'running']]);
+  });
+
+  it("goes into a workflow step's Run a request names, though the workflow has it as a step", async () => {
     const script: WorkflowRunDtoV1 = {
       version: 1, id: 'wfr_audit', runtime: 'michi', nativeId: 'wfs_audit', workspaceId: 'ws', nodeId: 'caller', parentToolCallId: 'toolu_1',
       name: 'full-review', status: 'running', revision: 1, startedAt: 1, updatedAt: 1, actions: [], log: [],
@@ -213,18 +211,18 @@ describe('BackgroundWorkDrawer with the Run tree', () => {
       ],
     };
     const step = agentRun({
-      id: 'step', parentNodeId: 'caller', parentMessageId: 'a1', workflowRunId: 'wfr_audit', title: 'auditor', task: 'Audit the AFAPI adapters.',
+      id: 'step', parentNodeId: 'caller', parentMessageId: 'a1', workflowRunId: 'wfr_audit', title: 'auditor', task: 'Audit the adapters.',
       status: AgentRunStatus.Completed, completedAt: 20,
     });
     const { snapshot } = setup({ nodeId: 'caller', focus: { kind: 'subagent', sessionId: 'agent-run:local:step' } }, script, [step]);
+    await act(async () => {});
     snapshot([
       summary('wfr_audit', { executor: 'script', skin: 'workflow', rootRunId: 'wfr_audit', title: 'full-review' }),
       summary('step', { parentRunId: 'wfr_audit', rootRunId: 'wfr_audit', title: 'auditor', status: 'completed', endedAt: 20 }),
     ]);
-    expect(subagentIds()).toEqual(['agent-run:local:step']);
-    const row = screen.getByTestId('background-subagent-row');
-    expect(within(row).getByTestId('subagent-detail').textContent).toContain('Audit the AFAPI adapters.');
-    // The card does not draw it a second time among its Runs.
+    expect(screen.getByTestId('background-work-task').textContent).toContain('Audit the adapters.');
+    // On the list the workflow does not draw it a second time among its Runs.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to All' }));
     expect(nested()).toEqual([]);
   });
 });

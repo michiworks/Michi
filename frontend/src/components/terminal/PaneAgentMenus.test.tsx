@@ -59,7 +59,7 @@ describe('PaneAgentMenus model catalog states', () => {
       />,
     );
 
-    expect(screen.getAllByText("Couldn't load models").length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Couldn’t load models').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /^Retry (?!favorites)/ }));
     await waitFor(() => expect(onRetryModels).toHaveBeenCalledTimes(1));
   });

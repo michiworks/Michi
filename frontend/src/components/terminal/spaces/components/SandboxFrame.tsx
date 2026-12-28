@@ -5,6 +5,7 @@ import { Button } from '../../../ui/controls';
 import './components.css';
 import { SkeletonBlock } from '../../../ui/Loading';
 import { componentFrameHeight } from './componentFrameHeight';
+import { sandboxUrl } from '../../../../lib/sandboxUrl';
 
 export interface SandboxFrameProps {
   connectionId: string;
@@ -40,16 +41,7 @@ function safePost(win: Window, payload: unknown): boolean { try { win.postMessag
 
 /** Iframe navigations have no Origin header. Keep local dev requests same-site so the API guard can accept them. */
 export function componentSandboxUrl(apiBase: string, rendererUrl: string): string {
-  const src = `${apiBase}/component-sandbox-wrapper`;
-  const backend = new URL(src, rendererUrl);
-  const renderer = new URL(rendererUrl);
-  const localHosts = new Set(['localhost', '127.0.0.1']);
-  if (backend.protocol === renderer.protocol && backend.hostname !== renderer.hostname
-    && localHosts.has(backend.hostname) && localHosts.has(renderer.hostname)) {
-    backend.hostname = renderer.hostname;
-    return backend.href;
-  }
-  return src;
+  return sandboxUrl(apiBase, rendererUrl, 'component-sandbox-wrapper');
 }
 
 /** The palette and type where the frame sits: the theme variables it inherits, those with safe values. */

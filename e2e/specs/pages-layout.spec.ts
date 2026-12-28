@@ -5,7 +5,7 @@ import { createSpacesHomeMock } from '../fixtures/spacesHomeFixtures';
 import { openArea } from '../fixtures/shell';
 
 for (const width of [390, 1440]) {
-  test(`Pages lead measure and creation checkbox at ${width}px`, async ({ browser, baseURL }, info) => {
+  test(`Pages lead measure and creation switch at ${width}px`, async ({ browser, baseURL }, info) => {
     const context = await browser.newContext({
       baseURL, viewport: { width, height: 900 }, hasTouch: width === 390, isMobile: width === 390,
     });
@@ -40,27 +40,20 @@ for (const width of [390, 1440]) {
     if (width === 390 && await openSidebar.isVisible()) await openSidebar.click();
     await page.locator('.spaces-side').getByRole('button', { name: 'New page', exact: true }).click();
     const dialog = page.locator('.spaces-modal');
-    const checkbox = dialog.getByRole('checkbox', { name: /Keep up to date from this workspace’s threads/ });
-    await expect(checkbox).toBeVisible();
-    const check = (await checkbox.boundingBox())!;
-    expect(check.width).toBeGreaterThanOrEqual(13);
-    expect(check.width).toBeLessThanOrEqual(14);
-    expect(check.height).toBeGreaterThanOrEqual(13);
-    expect(check.height).toBeLessThanOrEqual(14);
-    const text = (await dialog.getByText(/^Keep up to date from this workspace’s threads/).first().boundingBox())!;
-    expect(text.x).toBeGreaterThan(check.x + check.width);
-    expect(Math.abs(text.y - check.y)).toBeLessThan(5);
-    expect(await checkbox.evaluate(el => {
-      const probe = document.createElement('span');
-      probe.style.color = 'var(--term-accent)';
-      el.parentElement!.append(probe);
-      const accent = getComputedStyle(probe).color;
-      probe.remove();
-      return getComputedStyle(el).accentColor === accent;
-    })).toBe(true);
-    const checked = await checkbox.isChecked();
-    await dialog.getByText(/^Keep up to date from this workspace’s threads/).first().click();
-    await expect(checkbox).toBeChecked({ checked: !checked });
+    const toggle = dialog.getByRole('switch', { name: 'Keep up to date from threads' });
+    await expect(toggle).toBeVisible();
+    // The dialog grows to its size as it opens: measured once a field has its own height.
+    await expect.poll(async () => (await dialog.getByLabel('Name', { exact: true }).boundingBox())!.height).toBe(width === 390 ? 44 : 36);
+    // The switch starts where the fields do, its words beside it.
+    const knob = (await toggle.boundingBox())!;
+    const field = (await dialog.getByLabel('Name', { exact: true }).boundingBox())!;
+    const text = (await dialog.getByText('Keep up to date from threads', { exact: true }).boundingBox())!;
+    expect(Math.abs(knob.x - field.x)).toBeLessThanOrEqual(1);
+    expect(text.x).toBeGreaterThan(knob.x + knob.width);
+    expect(Math.abs(text.y + text.height / 2 - knob.y - knob.height / 2)).toBeLessThan(3);
+    const on = await toggle.getAttribute('aria-checked');
+    await dialog.getByText('Keep up to date from threads', { exact: true }).click();
+    await expect(toggle).toHaveAttribute('aria-checked', on === 'true' ? 'false' : 'true');
     await expect(dialog.getByLabel('Name', { exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath(`pages-create-${width}.png`), animations: 'disabled' });
     await context.close();

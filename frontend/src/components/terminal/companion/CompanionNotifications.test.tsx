@@ -176,8 +176,8 @@ describe('the Topbar button (DESIGN-v2 §1.2)', () => {
       counts: { needsYou: 2, newItems: 2, unreadMessages: 1 },
     }) });
     render(<CompanionTopbarButton />);
-    // The name says the count on every layout. The number is the phone's: the desktop
-    // does not draw it (companionTopbarBadge.css.test.js), and no reader hears it twice.
+    // The name says the count on every layout. No layout draws the number
+    // (companionTopbarBadge.css.test.js), and no reader hears it twice.
     const button = screen.getByRole('button', { name: 'Michi, 2 new' });
     expect(button.textContent).toBe('2');
     expect(button.querySelector('.companion-topbar-btn__badge')?.getAttribute('aria-hidden')).toBe('true');
@@ -200,7 +200,7 @@ describe('the Topbar button (DESIGN-v2 §1.2)', () => {
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab });
   });
 
-  it('caps the phone’s badge at 9+ under the full count in the name, and shows no dot or new label before the first open', () => {
+  it('caps the undrawn badge at 9+ under the full count in the name, and shows no dot or new label before the first open', () => {
     resetCompanionStoreForTests({ assistant: ready, snapshot: companionSnapshot({ items: Array.from({ length: 12 }, (_, index) => companionItem(`i-${index}`)) }) });
     const view = render(<CompanionTopbarButton />);
     expect(screen.getByRole('button', { name: 'Michi, 12 new' }).textContent).toBe('9+');

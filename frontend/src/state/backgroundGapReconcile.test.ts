@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChatNodeState, Project } from './chatTypes';
 import {
   BackgroundGapRetries,
+  NEEDS_WHOLE_READ,
   backgroundReplayCursor,
   nodePageInstallable,
   nodePageLimit,
@@ -16,7 +17,7 @@ import {
 import { hydrateBackendWorkspaces } from './chatHydration';
 import { backendEntityId } from '../config/backendIdentity';
 import { indexBackendProjects, workspaceBackendApiBase, nodeBackendApiBase } from '../config/backendConnections';
-import { quietStructureGuards as quiet, quietStructureRead as read } from '../test/structureGuardsStub';
+import { outlined, quietStructureGuards as quiet, quietStructureRead as read } from '../test/structureGuardsStub';
 
 function node(overrides: Partial<ChatNodeState> = {}): ChatNodeState {
   return {
@@ -424,6 +425,28 @@ describe('background gap reconciliation from a structure read and one node page'
     expect(result.nodes.child).toMatchObject({ messagesLoaded: false, messageCount: 5, messages: [] });
   });
 
+  it('installs the same from an outline of the threads this window holds, and nothing when one would arrive', () => {
+    const install = (rawWorkspace: unknown, currentNodes: Record<string, ChatNodeState>) => reconcileBackgroundWorkspaceSnapshot({
+      ...read, currentProjects: [project], currentNodes, rawWorkspace,
+      page: {
+        messages: [row(4, 'question'), row(5, 'answer')],
+        pages: [{ nodeId: 'parent', total: 6, before: { seq: 4, id: 'parent-m4' } }],
+        turns: [turn('turn-a', 'active', 20)],
+      },
+      gap: { chatId: 'parent', nodeId: 'parent', turnId: 'turn-a', seq: 12 },
+    })!;
+    const outline = outlined(structure(), (id) => id === 'parent');
+    const alone = { parent: local() };
+    const refused = install(outline, alone);
+    expect(refused).toMatchObject({ needsWholeRead: true });
+    expect(refused.nodes).toBe(alone);
+
+    const both = install(structure(), alone).nodes;
+    const whole = install(structure(), both);
+    expect(whole.needsWholeRead).toBeUndefined();
+    expect(install(outline, both)).toEqual(whole);
+  });
+
   it('takes the turn that started while it read, and the end of one that finished', () => {
     const started = reconcileBackgroundWorkspaceSnapshot({
       ...read,
@@ -617,6 +640,28 @@ describe('reading a node to install it', () => {
     missing.store.node = undefined;
     await expect(readAndInstallNode(missing.options)).resolves.toBe('gone');
     await expect(readAndInstallNode({ ...missing.options, nodeHeld: false })).resolves.toEqual({ installed: 'installed local' });
+  });
+
+  it('asks for this node\'s whole row only, and for every thread of the assistant\'s system workspace', async () => {
+    const wholeRows = (options: NodeInstallReadOptions<string>) => vi.mocked(options.fetchStructure).mock.calls.map((call) => call[2]);
+    const ordinary = reader();
+    await readAndInstallNode(ordinary.options);
+    expect(wholeRows(ordinary.options)).toEqual([['parent']]);
+    const system = reader();
+    system.store.project = { ...project, system: 'assistant' };
+    await readAndInstallNode(system.options);
+    expect(wholeRows(system.options)).toEqual([undefined]);
+  });
+
+  it('reads the structure whole, once and as no attempt, when the install needs another thread\'s row', async () => {
+    const install = vi.fn<NodeInstallReadOptions<string>['install']>().mockReturnValueOnce(NEEDS_WHOLE_READ).mockReturnValueOnce('installed');
+    const { options } = reader({ attempts: 1, install });
+    await expect(readAndInstallNode(options)).resolves.toEqual({ installed: 'installed' });
+    expect(vi.mocked(options.fetchStructure).mock.calls.map((call) => call[2])).toEqual([['parent'], undefined]);
+
+    const never = reader({ install: () => NEEDS_WHOLE_READ });
+    await expect(readAndInstallNode(never.options)).rejects.toThrow('whole structure read');
+    expect(never.options.fetchStructure).toHaveBeenCalledTimes(2);
   });
 
   it('rejects once its signal aborts', async () => {

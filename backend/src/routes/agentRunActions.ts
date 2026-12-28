@@ -1,6 +1,5 @@
 import type express from 'express';
-import { AgentRunActionsService, type AgentRunChangesRequestV1, type ContinueAgentRunRequestV1,
-  type SaveAgentRunAsDefinitionRequestV1 } from '../services/agentRunActions';
+import { AgentRunActionsService, type AgentRunChangesRequestV1, type SaveAgentRunAsDefinitionRequestV1 } from '../services/agentRunActions';
 import { agentRouteError } from './agentRouteErrors';
 
 export interface AgentRunActionRouteDeps {
@@ -19,17 +18,6 @@ function routeId(req: express.Request, key: string): string {
   return Array.isArray(value) ? value[0] ?? '' : value;
 }
 
-function continueRequest(value: unknown): ContinueAgentRunRequestV1 {
-  const raw = object(value);
-  if (raw.version !== 1 || typeof raw.workspaceId !== 'string' || !raw.workspaceId.trim()) throw new Error('invalid Continue request');
-  for (const key of ['includeTask', 'includeResult', 'includeTranscript'] as const) {
-    if (typeof raw[key] !== 'boolean') throw new Error(`${key} must be boolean`);
-  }
-  if (raw.fallback !== 'error' && raw.fallback !== 'new_thread') throw new Error('fallback must be error or new_thread');
-  return { version: 1, workspaceId: raw.workspaceId.trim(), includeTask: raw.includeTask,
-    includeResult: raw.includeResult, includeTranscript: raw.includeTranscript, fallback: raw.fallback };
-}
-
 function saveRequest(value: unknown): SaveAgentRunAsDefinitionRequestV1 {
   const raw = object(value);
   if (raw.version !== 1 || typeof raw.workspaceId !== 'string' || !raw.workspaceId.trim()) throw new Error('invalid Save request');
@@ -43,9 +31,9 @@ function changesRequest(value: unknown): AgentRunChangesRequestV1 {
   return { version: 1, workspaceId: raw.workspaceId.trim() };
 }
 
-function object(value: unknown): Record<string, any> {
+function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('request body must be an object');
-  return value as Record<string, any>;
+  return value as Record<string, unknown>;
 }
 
 function sendError(req: express.Request, res: express.Response, error: unknown): void {
@@ -54,10 +42,10 @@ function sendError(req: express.Request, res: express.Response, error: unknown):
 }
 
 export function mountAgentRunActionRoutes(router: express.Router, deps: AgentRunActionRouteDeps): void {
-  router.post('/agent-runs/:runId/continue-as-branch', async (req, res) => {
+  router.post('/agent-runs/:runId/open-as-chat', async (req, res) => {
     try {
-      const result = await deps.actions.continueAsBranch(owner(req), routeId(req, 'runId'), continueRequest(req.body), deps.operationId(req));
-      res.status(201).json(result);
+      const result = await deps.actions.openAsChat(owner(req), routeId(req, 'runId'), changesRequest(req.body), deps.operationId(req));
+      res.status(result.created ? 201 : 200).json(result);
     } catch (error) { sendError(req, res, error); }
   });
   router.post('/agent-runs/:runId/save-as-agent', async (req, res) => {

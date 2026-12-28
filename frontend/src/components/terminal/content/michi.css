@@ -21,7 +21,7 @@
   color: var(--term-muted);
   font-family: var(--font-mono);
   font-size: var(--fs-md);
-  /* Room for the desktop's 13px name; a phone keeps 14px (mobile.css). */
+  /* Room for its 13px name. */
   line-height: 15px;
   letter-spacing: 0;
   white-space: nowrap;

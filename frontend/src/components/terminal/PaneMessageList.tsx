@@ -29,7 +29,8 @@ import { latestAssistantMessageId, messageSubagentRoster, workflowMessageResolve
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { inlineSubagentRoster } from './subagents/subagentPresentation';
 import { BackgroundWorkNodeContext, openWorkflowRunDrawer } from './backgroundWork/backgroundWorkEvents';
-import { BackgroundCommandsLine } from './backgroundWork/BackgroundCommandsLine';
+import { AtWorkCard } from './subagents/AtWorkCard';
+import { AtWorkAgents } from './subagents/atWorkAgents';
 import { MichiLinkConnectionContext } from './assistant/linkConnection';
 import { agentRunRosterByMessage, linkRunsToSpawnCalls, selectConversationAgentRuns } from './agentRuns/agentRunSubagent';
 import type { AgentResourceIdentity } from '../../state/agentIdentity';
@@ -191,6 +192,10 @@ function sameEntries(merged: readonly SubagentInfo[], base: readonly SubagentInf
 interface PaneMessageListProps {
   node: ChatNodeState;
   messageTimes?: PaneCapabilities['messageTimes'];
+  /** 'shown': no turn folds into "Talked with …". */
+  threadTurns?: PaneCapabilities['threadTurns'];
+  /** How a reply is made is left out (PaneCapabilities `process`). */
+  quiet?: boolean;
   /**
    * The first message to mount (TPane's progressiveMount): those above it
    * come in later batches. 0, the default, mounts them all.
@@ -282,6 +287,8 @@ function MessageTimeDivider({ createdAt }: { createdAt: number }) {
 function PaneMessageListInner({
   node: liveNode,
   messageTimes = 'actions',
+  threadTurns = 'folded',
+  quiet = false,
   mountFrom = 0,
   unreadFrom,
   loadingOlder = false,
@@ -376,7 +383,7 @@ function PaneMessageListInner({
     () => sameChatQuoteOrigins(node.nodeId, messages, replyQuotes),
     [node.nodeId, messages, replyQuotes],
   );
-  // Background agents, the Runs the turn did not wait for among them, as one line under the newest reply that reports them.
+  // Background agents, the Runs the turn did not wait for among them, as one card under the newest reply that reports them.
   const inlineSubagents = React.useMemo(() => inlineSubagentRoster(node, runRoster), [node, runRoster]);
   // Workflow runs this chat launched, attached to the message whose tool
   // call launched them. A run without a known launcher goes to the last
@@ -565,8 +572,8 @@ function PaneMessageListInner({
     return () => replacement.signal.removeEventListener('abort', abandon);
   }, [replacement]);
   const collabFolds = React.useMemo(
-    () => planCollabFolds(node.messages, node.status === 'streaming', inHeader),
-    [node.messages, node.status, inHeader],
+    () => (threadTurns === 'shown' ? new Map<number, CollabFold>() : planCollabFolds(node.messages, node.status === 'streaming', inHeader)),
+    [node.messages, node.status, inHeader, threadTurns],
   );
   const tailHidden = !!hideMessage && !!tailMessage && hideMessage(tailMessage, node.messages.length - 1, node.messages);
   // The follow-ups' heading is the toggle at the end of the answer's meta
@@ -594,8 +601,21 @@ function PaneMessageListInner({
       : undefined),
     [showSection, tailShowsMeta, shownFollowUps, followUpsCollapsed, followUpsContentId, toggleFollowUps],
   );
+  // The one card of agents and commands at work stands under the roster's
+  // reply. A reply folded into a collaboration line would hide it, so it
+  // stands at the end then; one a window leaves out keeps its agents out too.
+  const rosterAt = rosterMetaId && !quiet ? node.messages.findIndex((message) => message.id === rosterMetaId) : -1;
+  const rosterPlace = rosterAt < 0 || hideMessage?.(node.messages[rosterAt], rosterAt, node.messages) ? null
+    : [...collabFolds.values()].some((fold) => rosterAt >= fold.start && rosterAt < fold.end) ? 'tail' : 'reply';
+  const inlineAgents = inlineSubagents?.subagents;
+  const cardAgents = rosterPlace ? inlineAgents : undefined;
   // The tail chrome below takes only the fields it shows, so chunk commits skip it.
-  const activity = deriveStreamActivity(node, { showThoughts: prefs.showThoughts });
+  // Where the process is left out, the reply's own dots say it is there until it says something.
+  const activity = quiet && tailMessage?.role === 'assistant' ? null : deriveStreamActivity(node, {
+    showThoughts: prefs.showThoughts,
+    stepsFrom: prefs.enableSteps ? steers.byReply.get(tailMessage?.id ?? '')?.at(-1)?.at ?? 0 : undefined,
+    cardAgents,
+  });
 
   // A steered message that a reply shows inside renders there, through
   // SteerSlotContext, and is left out of the list (steerPlacement), as
@@ -719,10 +739,11 @@ function PaneMessageListInner({
             actionsAtRest={m.role !== 'user' && i === node.messages.length - 1}
             followUpsToggle={i === node.messages.length - 1 ? followUpsToggle : undefined}
             // Agents no delegation chip claims (Crew runs, background
-            // completions, legacy rosters): one roster, at the end of the
+            // completions, legacy rosters): one card, at the end of the
             // newest run that lists one. Once all are Done the meta line
             // counts them instead.
-            rosterSubagents={rosterMetaId === m.id ? inlineSubagents?.subagents : undefined}
+            rosterSubagents={!quiet && rosterMetaId === m.id ? inlineAgents : undefined}
+            rosterCard={rosterPlace === 'reply'}
             finishedAt={ownDuration !== undefined && m.createdAt ? m.createdAt + ownDuration : undefined}
             changesReceipt={!isUser && node.status !== 'streaming' && !tailAnswerSmoothing && i === node.messages.length - 1}
             changesReceiptEnters={streamedHereRef.current.has(rowKey)}
@@ -766,19 +787,20 @@ function PaneMessageListInner({
             planStep={isErrorTail && inFailedStep ? planStep : undefined}
             freshContext={isUser && m.threadMessage?.plan ? node.freshContext : undefined}
             showThoughts={prefs.showThoughts}
+            showSteps={prefs.enableSteps}
             density={messageDensity(prefs.sidebarDensity)}
             usageInfo={endsRun
               ? mergeRunUsage(runParts!.map((_, k) => replyUsageInfo(node, run.start + k)))
               : replyUsageInfo(node, i)}
             retries={endsRun && !isErrorTail ? throttledRetriesIn(node.messages, run.start, i) : 0}
-            subagents={roster}
+            subagents={quiet ? undefined : roster}
             runtimeId={node.runtimeId}
             quoteAnchors={anchorsForMsg.some((a) => a.quotedText) ? anchorsForMsg : undefined}
             replyQuotes={isUser ? undefined : replyQuotes.get(m.id)}
             quoteOrigin={!isUser ? undefined : branchQuote?.messageId === m.id ? branchQuote.origin : quoteOrigins.get(m.id)}
             onOpenQuoteOrigin={isUser ? onOpenQuoteOrigin : undefined}
             turnAnchors={anchorsForMsg.length > 0 ? anchorsForMsg : undefined}
-            workflowRuns={isUser ? undefined : workflowsByMessage.get(m.id)}
+            workflowRuns={isUser || quiet ? undefined : workflowsByMessage.get(m.id)}
             onOpenWorkflowRun={openWorkflowRun}
             onOpenBranch={onOpenBranch}
             contextNames={contextNames}
@@ -936,7 +958,7 @@ function PaneMessageListInner({
         <MessagesLoadingPlaceholder key={node.nodeId} nodeId={node.nodeId} connectionId={backendConnectionId}
           reduceMotion={prefs.reduceMotion} />
       )}
-      {rows}
+      <AtWorkAgents nodeId={nodeId} roster={cardAgents}>{rows}</AtWorkAgents>
 
       {inheritedCount > 0 && inheritedCount === node.messages.length && (
         <InheritedHistoryDivider inheritedCount={inheritedCount} forkedFromNodeId={node.forkedFromNodeId} />
@@ -949,12 +971,14 @@ function PaneMessageListInner({
           label={activity?.label}
           detail={activity?.detail}
           waiting={activity?.waiting}
+          quiet={quiet}
           streamingStartedAt={node.streamingStartedAt}
           live={node.status === 'streaming' && !node.visibleResponseComplete}
         />
       )}
-      {node.kind === 'chat' && !tailHidden && (
-        <BackgroundCommandsLine workspaceId={node.projectId} nodeId={nodeId} streaming={node.status === 'streaming'} />
+      {node.kind === 'chat' && !tailHidden && !quiet && (
+        <AtWorkCard nodeId={nodeId} workspaceId={node.projectId} agents={rosterPlace === 'tail' ? inlineAgents : undefined}
+          tail={{ streaming: node.status === 'streaming', elsewhere: rosterPlace === 'reply' ? inlineAgents : undefined }} />
       )}
       <McpServerError error={node.mcpServerError} />
       <RuntimeWarningBanner nodeId={nodeId} />
@@ -1008,11 +1032,13 @@ function sameNodeToList(prev: ChatNodeState, next: ChatNodeState): boolean {
 export const PaneMessageList = React.memo(PaneMessageListInner, (prev, next) =>
   sameNodeToList(prev.node, next.node) &&
   (prev.messageTimes ?? 'actions') === (next.messageTimes ?? 'actions') &&
+  prev.threadTurns === next.threadTurns &&
   prev.unreadFrom === next.unreadFrom &&
   (prev.mountFrom ?? 0) === (next.mountFrom ?? 0) &&
   (prev.loadingOlder ?? false) === (next.loadingOlder ?? false) &&
   prev.mergeSources === next.mergeSources &&
   prev.prefs === next.prefs &&
+  prev.quiet === next.quiet &&
   prev.contentStyle === next.contentStyle &&
   prev.streaming === next.streaming &&
   prev.onRetryTurn === next.onRetryTurn &&

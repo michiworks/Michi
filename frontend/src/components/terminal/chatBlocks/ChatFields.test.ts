@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FormField } from 'michi-shared';
 import { CHAT_BLOCK_STRINGS as en } from './chatBlockLocale';
-import { chatAnswerOf, fieldProblem, fieldStart, fieldValueText, rangeText, settledNumber, settledTime, sliderStops, stepperRange, typedTime } from './ChatFields';
+import { chatAnswerOf, fieldPlaces, fieldProblem, fieldValueText, rangeText, settledNumber, settledTime, sliderStops, typedTime } from './ChatFields';
 
 const nights: FormField = { key: 'n', label: 'Nights', type: 'number', min: 1, max: 14, unit: 'nights' };
 const time: FormField = { key: 't', label: 'Time', type: 'time' };
@@ -40,10 +40,10 @@ describe('chatAnswerOf', () => {
   const region: FormField = { key: 'r', label: 'Region', type: 'select', options: ['NA', 'EU'] };
   const tags: FormField = { key: 'm', label: 'Tags', type: 'multiselect', options: ['Red', 'Blue'] };
 
-  it('sends a select’s own words in place of its option, once there are any', () => {
-    expect(chatAnswerOf(region, 'EU', '')).toBe('EU');
+  it('sends a select’s own words once its Other entry is chosen, and nothing while they are empty', () => {
+    expect(chatAnswerOf(region, 'EU', null)).toBe('EU');
     expect(chatAnswerOf(region, 'EU', ' JP ')).toBe('JP');
-    expect(chatAnswerOf(region, 'EU', ' ')).toBe('EU');
+    expect(chatAnswerOf(region, 'EU', ' ')).toBeNull();
   });
 
   it('puts a multiselect’s own words after the ticked options, once, and leaves out empty ones', () => {
@@ -83,35 +83,23 @@ describe('sliderStops', () => {
   });
 });
 
-describe('stepperRange', () => {
-  it('covers a whole number of a short range, not an open, long or uneven one', () => {
-    expect(stepperRange(nights)).toEqual({ min: 1, max: 14, step: 1 });
-    expect(stepperRange({ ...nights, min: undefined })).toBeNull();
-    expect(stepperRange({ ...nights, max: 500 })).toBeNull();
-    expect(stepperRange({ ...nights, step: 0.5 })).toBeNull();
-    expect(stepperRange({ ...nights, min: 0, max: 5, step: 2 })).toBeNull();
-  });
-});
-
-describe('fieldStart', () => {
-  it('puts a sent answer back in its control, what no option names as the person’s own words', () => {
-    const tags: FormField = { key: 'm', label: 'Tags', type: 'multiselect', options: ['Red', 'Blue'], default: ['Red'] };
-    const region: FormField = { key: 'r', label: 'Region', type: 'select', options: ['NA', 'EU'], default: 'NA' };
-    expect(fieldStart(region, 'EU')).toEqual({ raw: 'EU', own: '' });
-    expect(fieldStart(region, 'JP')).toEqual({ raw: null, own: 'JP' });
-    // Sent empty is empty, not the agent's default again.
-    expect(fieldStart(region, null)).toEqual({ raw: null, own: '' });
-    expect(fieldStart(tags, ['Blue', 'Green'])).toEqual({ raw: ['Blue'], own: 'Green' });
-    expect(fieldStart(nights, null)).toEqual({ raw: '', own: '' });
-    expect(fieldStart(nights, 3)).toEqual({ raw: 3, own: '' });
-  });
-});
-
 describe('rangeText', () => {
   it('says a number box’s bounds, and nothing without them', () => {
     expect(rangeText(nights)).toBe('1–14');
     expect(rangeText({ key: 'n', label: 'N', type: 'number', min: 0 })).toBe('≥ 0');
     expect(rangeText({ key: 'n', label: 'N', type: 'number', max: 10 })).toBe('≤ 10');
     expect(rangeText({ key: 'n', label: 'N', type: 'number' })).toBeUndefined();
+  });
+});
+
+describe('fieldPlaces', () => {
+  const of = (...types: FormField['type'][]) => types.map((type, i): FormField => ({ key: String(i), label: String(i), type }));
+  it('puts fields two by two, and gives the row to several lines, a multiselect and one left alone', () => {
+    expect(fieldPlaces(of('multiselect', 'select', 'slider', 'text', 'date', 'checkbox'))).toEqual(['row', 'half', 'half', 'half', 'half', 'row']);
+    expect(fieldPlaces(of('text', 'textarea', 'text'))).toEqual(['row', 'row', 'row']);
+  });
+  it('gives the row to a select too wide for half of it, and levels a tick with the control beside it', () => {
+    expect(fieldPlaces(of('select', 'select', 'text'), new Set([0]))).toEqual(['row', 'half', 'half']);
+    expect(fieldPlaces(of('number', 'checkbox', 'checkbox', 'checkbox'))).toEqual(['half', 'level', 'half', 'half']);
   });
 });

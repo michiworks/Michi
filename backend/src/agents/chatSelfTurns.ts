@@ -23,7 +23,8 @@ import {
   assertPostIdentity, assertRequestedTurnAllowed, assertRequestedTurnIdentity, assertTurnCanStart, preparePost, TurnGuardError, type PreparedPost,
 } from './chatTurnGuards';
 import { prepareModelTurn, runSelfTurn } from './chatTurnRun';
-import { prepareBotTurnContext } from './botTurnContext';
+import { prepareBotTurnContext } from './botTurnPort';
+import { AgentRunChatSession } from './runs/agentRunChatSession';
 
 type SelfTurnCore = ChatHubCore;
 
@@ -303,6 +304,10 @@ async function runRequestedSelfTurn(
       yield { kind: 'turn_end', stopReason: 'cancelled' };
       return;
     }
+    if (args.session instanceof AgentRunChatSession) {
+      yield* args.session.send('');
+      return;
+    }
     const prepared = prepareModelTurn(hub, args.chatId, log, args.session);
     if (prepared !== args.session) {
       args.session = await prepared;
@@ -321,7 +326,7 @@ async function runRequestedSelfTurn(
     // Pages maintenance gets no Michi Memory; a turn whose caller brings its
     // own (a check-in's) sends that; every other requested turn runs in an
     // ordinary chat.
-    const bot = prepareBotTurnContext(log, hub.botServices);
+    const bot = prepareBotTurnContext(log);
     const memory = args.maintenanceContext || args.memoryContext !== undefined ? null : prepareMemory(hub.memoryInjector, args.session, log);
     const memoryContext = args.maintenanceContext ? null : args.memoryContext ?? memory?.text ?? null;
     const instructions = args.maintenanceContext ? null : prepareInstructions(hub.instructionsInjector, args.session, log);
@@ -331,6 +336,7 @@ async function runRequestedSelfTurn(
     yield* args.session.send(args.text, {
       assistantMessageId: assistantId,
       ...(log.snapshot.userMessage?.id ? { userMessageId: log.snapshot.userMessage.id } : {}),
+      ...(args.userMetadata?.attachments?.length ? { attachments: args.userMetadata.attachments } : {}),
       ...(instructionsText ? { instructionsContext: instructionsText } : {}),
       ...(memoryContext ? { memoryContext } : {}),
       ...(pageContext ? { pageContext } : {}),

@@ -7,9 +7,8 @@
 import React from 'react';
 import { vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { BotListItem, BotNodeBindingDto, BotTaskRef } from 'michi-shared';
-
-const TASK: BotTaskRef = { workspaceId: 'ws-1', databaseId: 'tasks', rowId: 'fix-keyboard' };
+import type { BotConversationPlace } from 'michi-shared';
+import { bot, fixtureSnapshot } from '../components/terminal/bots/work/workFixtures';
 
 const api = vi.hoisted(() => {
   const node = (id: string, treeId: string, at: number, botId: string | null, parent: string | null = null) => ({
@@ -31,8 +30,8 @@ const api = vi.hoisted(() => {
   });
   return {
     raw,
-    fetchBotNodeBinding: vi.fn(),
-    fetchBots: vi.fn(),
+    fetchConversationPlace: vi.fn(),
+    fetchBotsSnapshot: vi.fn(),
   };
 });
 
@@ -58,16 +57,16 @@ vi.mock('../services/api', () => ({
   fetchWorkspaceStructure: vi.fn(),
   takeHydrationStructureCursor: () => ({ epoch: 'e1', seq: 0 }),
 }));
-vi.mock('../services/api/bots', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../services/api/bots')>(),
-  fetchBotNodeBinding: api.fetchBotNodeBinding,
-  fetchBots: api.fetchBots,
+vi.mock('../services/api/botWork', async (importOriginal) => ({
+  ...await importOriginal<object>(),
+  fetchConversationPlace: api.fetchConversationPlace,
+  fetchBotsSnapshot: api.fetchBotsSnapshot,
 }));
 
 import { navPageEvent } from './appEvents';
-import { botDestinationIn, registerBotDestinationLookup } from './bots/botDestination';
+import { registerBotNodeParents } from './bots/botDestination';
 import { dispatchBotRoute, forgetBotRouteForTests, getBotRoute } from './bots/botRoute';
-import { getBotStore, loadBots, resetBotStoreForTests } from './bots/botStore';
+import { getWorkStore, openWork, resetWorkStoreForTests } from './bots/workStore';
 import { ChatProvider, useChatNodeReader, useChatPanes, useChatStore } from './chatStore';
 import { PREFS_KEY, PrefsProvider } from './prefs';
 import { resetStructureCompletenessForTests } from './structureCompleteness';
@@ -89,11 +88,12 @@ function wrapper({ children }: { children: React.ReactNode }) {
   );
 }
 
-const BINDINGS: Record<string, BotNodeBindingDto> = {
-  'n-session': { botId: 'bot-builder', role: 'task', task: TASK },
-  'n-branch': { botId: 'bot-builder', role: 'branch', task: TASK },
-  'n-main': { botId: 'bot-builder', role: 'main', task: null },
-  'n-main-branch': { botId: 'bot-builder', role: 'branch', task: null },
+const TASK = { taskId: 'fix-keyboard', stepId: null };
+const PLACES: Record<string, BotConversationPlace> = {
+  'n-session': { botId: 'bot-builder', at: 'task', ...TASK },
+  'n-branch': { botId: 'bot-builder', at: 'aside', ...TASK },
+  'n-main': { botId: 'bot-builder', at: 'main', taskId: null, stepId: null },
+  'n-main-branch': { botId: 'bot-builder', at: 'aside', taskId: null, stepId: null },
 };
 
 describe('revealNode and a Bot’s conversation', () => {
@@ -105,6 +105,8 @@ describe('revealNode and a Bot’s conversation', () => {
     const view = renderHook(() => ({ store: useChatStore(), panes: useChatPanes(), readNode: useChatNodeReader() }), { wrapper });
     await waitFor(() => expect(view.result.current.store.activeProject?.chatIds).toEqual(['n1', 'n-session', 'n-branch', 'n-main', 'n-main-branch']));
     expect(view.result.current.store.activeProject?.activeTreeId).toBe('t1');
+    // The active thread's own pane opens a moment after the conversations are read.
+    await waitFor(() => expect(view.result.current.panes.openPanes).toEqual(['n1']));
     pages = [];
     return view.result;
   }
@@ -114,22 +116,24 @@ describe('revealNode and a Bot’s conversation', () => {
     sessionStorage.clear();
     resetStructureCompletenessForTests();
     forgetBotRouteForTests();
-    resetBotStoreForTests();
+    resetWorkStoreForTests();
     vi.spyOn(window, 'focus').mockImplementation(() => {});
-    api.fetchBotNodeBinding.mockReset().mockImplementation(async (nodeId: string) => BINDINGS[nodeId] ?? null);
-    api.fetchBots.mockReset().mockResolvedValue([{ id: 'bot-builder', mainNodeId: 'n-main', archivedAt: null } as BotListItem]);
+    api.fetchConversationPlace.mockReset().mockImplementation(async (nodeId: string) => PLACES[nodeId] ?? null);
+    api.fetchBotsSnapshot.mockReset().mockResolvedValue({ ...fixtureSnapshot(), bots: [bot('bot-builder', 'Builder', 0, { nodeId: 'n-main' })], tasks: [], decisions: [] });
     stopListening = navPageEvent.subscribe(({ page }) => { pages.push(page); });
   });
   afterEach(() => stopListening());
 
-  it('with Bots on, opens the task session in the Bots area: no pane, no thread switch, no Dashboard', async () => {
+  it('with Bots on, opens a task’s conversation in the Bots area: its page, and for a message the conversation over it; no pane, no thread switch, no Dashboard', async () => {
     const result = await mount(true);
     const panesBefore = result.current.panes.openPanes;
     let taken = false;
-    act(() => { taken = result.current.store.revealNode('n-session', { messageId: 'm3' }); });
+    act(() => { taken = result.current.store.revealNode('n-session'); });
     expect(taken).toBe(true);
     await waitFor(() => expect(pages).toEqual(['bots']));
-    expect(getBotRoute()).toMatchObject({ hostBotId: 'bot-builder', panel: { kind: 'task', task: TASK } });
+    expect(getBotRoute()).toMatchObject({ botId: 'bot-builder', side: [{ kind: 'task', ...TASK }] });
+    act(() => { result.current.store.revealNode('n-session', { messageId: 'm3' }); });
+    await waitFor(() => expect(getBotRoute().side).toEqual([{ kind: 'task', ...TASK }, { kind: 'conversation', nodeId: 'n-session' }]));
     expect(result.current.store.activeProject?.activeTreeId).toBe('t1');
     expect(result.current.panes.openPanes).toEqual(panesBefore);
     expect(result.current.panes.openPanes).not.toContain('n-session');
@@ -140,7 +144,7 @@ describe('revealNode and a Bot’s conversation', () => {
     act(() => { result.current.store.revealNode('n1'); });
     expect(pages).toEqual(['dashboard']);
     expect(result.current.panes.focusedPane).toBe('n1');
-    expect(api.fetchBotNodeBinding).not.toHaveBeenCalled();
+    expect(api.fetchConversationPlace).not.toHaveBeenCalled();
   });
 
   it('with Bots on, opens a Bot’s branch in the Bots area, a task’s and a main chat’s alike: no pane, no thread switch, no Dashboard', async () => {
@@ -150,7 +154,7 @@ describe('revealNode and a Bot’s conversation', () => {
       pages = [];
       act(() => { result.current.store.revealNode(nodeId); });
       await waitFor(() => expect(pages).toEqual(['bots']));
-      expect(getBotRoute()).toMatchObject({ hostBotId: 'bot-builder', panel: { kind: 'branch', nodeId } });
+      expect(getBotRoute()).toMatchObject({ botId: 'bot-builder', side: [{ kind: 'conversation', nodeId }] });
       expect(result.current.store.activeProject?.activeTreeId).toBe('t1');
       expect(result.current.panes.openPanes).toEqual(panesBefore);
     }
@@ -159,9 +163,9 @@ describe('revealNode and a Bot’s conversation', () => {
   it('with Bots on, a branch made under a Bot’s conversation is that Bot’s at once, joins no pane, opens in the Bots area right away, and again from its row before the backend knows it', async () => {
     const result = await mount(true);
     // Bot mode on screen: it answers from the Bots it has read and the conversations this window holds.
-    await loadBots();
-    const remove = registerBotDestinationLookup(
-      (nodeId) => botDestinationIn(getBotStore(), nodeId, (id) => result.current.readNode(id)?.parentNodeId));
+    const close = openWork();
+    await waitFor(() => expect(getWorkStore().status).toBe('ready'));
+    const remove = registerBotNodeParents((nodeId) => result.current.readNode(nodeId)?.parentNodeId);
     try {
       const { openPanes: panesBefore, focusedPane: focusBefore } = result.current.panes;
       let branchId = '';
@@ -169,22 +173,23 @@ describe('revealNode and a Bot’s conversation', () => {
       expect(result.current.readNode(branchId)).toMatchObject({ parentNodeId: 'n-main', botId: 'bot-builder' });
       expect(result.current.panes.openPanes).toEqual(panesBefore);
       expect(result.current.panes.focusedPane).toBe(focusBefore);
-      // It opens in the panel as it is made (spec UI16), the main chat staying.
+      // It opens on the right as it is made (spec UI16), the main chat staying.
       expect(pages).toEqual(['bots']);
-      expect(getBotRoute()).toMatchObject({ hostBotId: 'bot-builder', panel: { kind: 'branch', nodeId: branchId } });
+      expect(getBotRoute()).toMatchObject({ botId: 'bot-builder', side: [{ kind: 'conversation', nodeId: branchId }] });
 
       // Its row under the reply it was made from opens it again (TPane's embedded panes go through revealNode).
-      act(() => { dispatchBotRoute({ type: 'openPanel', panel: 'tasks' }); });
+      act(() => { dispatchBotRoute({ type: 'close' }); });
       pages = [];
-      api.fetchBotNodeBinding.mockRejectedValue(new Error('Conversation not found'));
+      api.fetchConversationPlace.mockRejectedValue(new Error('Conversation not found'));
       act(() => { result.current.store.revealNode(branchId); });
       expect(pages).toEqual(['bots']);
-      expect(getBotRoute()).toMatchObject({ hostBotId: 'bot-builder', panel: { kind: 'branch', nodeId: branchId } });
-      expect(api.fetchBotNodeBinding).not.toHaveBeenCalled();
+      expect(getBotRoute()).toMatchObject({ botId: 'bot-builder', side: [{ kind: 'conversation', nodeId: branchId }] });
+      expect(api.fetchConversationPlace).not.toHaveBeenCalled();
       expect(result.current.store.activeProject?.activeTreeId).toBe('t1');
       expect(result.current.panes.openPanes).toEqual(panesBefore);
     } finally {
       remove();
+      close();
     }
   });
 
@@ -193,7 +198,7 @@ describe('revealNode and a Bot’s conversation', () => {
     const panesBefore = result.current.panes.openPanes;
     act(() => { result.current.store.openPanesSideBySide('n-session', ['n-branch'], { focusNodeId: 'n-branch' }); });
     await waitFor(() => expect(pages).toEqual(['bots']));
-    expect(getBotRoute()).toMatchObject({ hostBotId: 'bot-builder', panel: { kind: 'branch', nodeId: 'n-branch' } });
+    expect(getBotRoute()).toMatchObject({ botId: 'bot-builder', side: [{ kind: 'conversation', nodeId: 'n-branch' }] });
     expect(result.current.store.activeProject?.activeTreeId).toBe('t1');
     expect(result.current.panes.openPanes).toEqual(panesBefore);
   });
@@ -213,7 +218,7 @@ describe('revealNode and a Bot’s conversation', () => {
     expect(pages).toEqual(['dashboard']);
     expect(result.current.store.activeProject?.activeTreeId).toBe('t-bot');
     expect(result.current.panes.openPanes).toContain('n-session');
-    expect(api.fetchBotNodeBinding).not.toHaveBeenCalled();
-    expect(getBotRoute().hostBotId).toBeNull();
+    expect(api.fetchConversationPlace).not.toHaveBeenCalled();
+    expect(getBotRoute().botId).toBeNull();
   });
 });

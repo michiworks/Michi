@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { reduceNodes } from './chatReducers';
-import { branchSubtreeHasUnread, countUnread, isNodeUnread, selectUnreadTotal, treeHasUnread, workspaceHasUnread } from './sidebarSelectors';
+import { countUnread, isNodeUnread, selectUnreadTotal, treeHasUnread, workspaceHasUnread } from './sidebarSelectors';
 import { NodeStatusIndex } from './nodeStatusIndex';
 import type { ChatNodeState, Project, Tree, ProjectEdge } from './chatTypes';
 
@@ -140,20 +140,6 @@ describe('treeHasUnread / workspaceHasUnread', () => {
       c: n({ nodeId: 'c', projectId: 'p1', lastAssistantAt: 5, viewedAt: 1 }),
     };
     expect(treeHasUnread(tree, deep, nodes, null)).toBe(false);
-  });
-});
-
-describe('branchSubtreeHasUnread', () => {
-  const sub = { nodeId: 'b', depth: 1, children: [{ nodeId: 'c', depth: 2, children: [] }] };
-
-  it('finds an unread node at any depth below, ignoring the focused one', () => {
-    const nodes = {
-      b: n({ nodeId: 'b', lastAssistantAt: 5, viewedAt: 5 }),
-      c: n({ nodeId: 'c', lastAssistantAt: 5, viewedAt: 1 }),
-    };
-    expect(branchSubtreeHasUnread([sub], nodes, null)).toBe(true);
-    expect(branchSubtreeHasUnread([sub], nodes, 'c')).toBe(false);
-    expect(branchSubtreeHasUnread([], nodes, null)).toBe(false);
   });
 });
 

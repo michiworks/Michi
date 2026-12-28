@@ -1,7 +1,13 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ellipsize } from 'michi-shared';
 import { ModalShell } from './ui/ModalShell';
-import { BranchIcon } from './terminal/icons';
+import { MenuItem } from './ui/Popover';
+import { foundRange, Marked, usePaletteList } from './ui/paletteList';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { isImeComposing } from '../lib/ime';
+import { relativeTime } from '../lib/relativeTime';
+import { useChatNodesSnapshot, useChatProjects } from '../state/chatStore';
+import { workspaceLastUsedAt } from '../state/home/homeWorkspaceOrder';
 import type { MoveTargetWorkspace } from '../state/moveTargets';
 
 interface Props {
@@ -12,63 +18,63 @@ interface Props {
   onPick: (targetProjectId: string) => void;
 }
 
-const PROMPT_ROW: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  padding: '10px 14px',
-  borderBottom: '1px solid var(--term-line)',
-  background: 'var(--term-surface)',
-  flexShrink: 0,
-};
+/** How much of the thread's title the placeholder has room for, in Latin letters; a wide (CJK) one takes two. */
+const TITLE_ROOM = 36;
+const TITLE_ROOM_PHONE = 22;
 
-const PROMPT_GLYPH: React.CSSProperties = {
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--fs-lg)',
-  color: 'var(--term-mauve, var(--term-accent))',
-  flexShrink: 0,
-};
+/** `title` cut to `room`, so the words after it in the placeholder stay in view. */
+function shortTitle(title: string, room: number): string {
+  let used = 0;
+  let end = 0;
+  for (const char of title) {
+    used += /[\u1100-\u115f\u2e80-\uffdc]|[\u{1f000}-\u{3ffff}]/u.test(char) ? 2 : 1;
+    if (used > room) return ellipsize(title, end);
+    end += char.length;
+  }
+  return title;
+}
 
-const PROMPT_INPUT: React.CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  border: 'none',
-  outline: 'none',
-  background: 'transparent',
-  fontFamily: 'var(--ui-font)',
-  fontSize: 'var(--fs-xl)',
-  color: 'var(--term-fg)',
-  padding: 0,
-};
-
+/**
+ * Pick the workspace a thread moves to. It wears the command palette's look
+ * (Menu.css, ui/paletteList.tsx); the input's placeholder is its title.
+ */
 export default function MoveThreadDialog({ open, threadLabel, targets, onClose, onPick }: Props) {
+  return (
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      anchor="top"
+      motion="enter"
+      width={480}
+      maxHeight="min(78vh, 720px)"
+      aria-label={`Move “${threadLabel}” to a workspace`}
+    >
+      <MoveTargets threadLabel={threadLabel} targets={targets} onClose={onClose} onPick={onPick} />
+    </ModalShell>
+  );
+}
+
+/** The dialog's content: mounted while it is open, so each opening starts with an empty input. */
+function MoveTargets({ threadLabel, targets, onClose, onPick }: Omit<Props, 'open'>) {
+  const { projects } = useChatProjects();
+  const nodes = useChatNodesSnapshot();
+  const phone = usePhoneLayout();
+  const listId = useId();
   const [filter, setFilter] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [at, setAt] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => { inputRef.current?.focus(); }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    setFilter('');
-    setActiveIndex(0);
-    const t = setTimeout(() => inputRef.current?.focus(), 0);
-    return () => clearTimeout(t);
-  }, [open]);
-
+  // Read once, when the dialog opens.
+  const [usedAt] = useState(() => new Map(projects.map((project) => [project.id, workspaceLastUsedAt(project, nodes)])));
+  const words = filter.trim();
   const filtered = useMemo(() => {
-    const q = filter.trim().toLowerCase();
+    const q = words.toLowerCase();
     if (!q) return targets;
     return targets.filter((t) => (t.name || 'Untitled').toLowerCase().includes(q));
-  }, [targets, filter]);
-
-  useEffect(() => {
-    if (activeIndex >= filtered.length) setActiveIndex(Math.max(0, filtered.length - 1));
-  }, [filtered.length, activeIndex]);
-
-  // ↑/↓ keep the highlighted row in view; the list jumps, it never glides.
-  useLayoutEffect(() => {
-    listRef.current?.children[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
-  }, [activeIndex]);
+  }, [targets, words]);
+  const active = Math.min(at, Math.max(0, filtered.length - 1));
+  const { listRef, pointerSetActive, syncClipped } = usePaletteList({ active, count: filtered.length, view: filter, onActive: setAt });
 
   const commit = (idx: number) => {
     const t = filtered[idx];
@@ -77,131 +83,63 @@ export default function MoveThreadDialog({ open, threadLabel, targets, onClose, 
     onClose();
   };
 
-  // Move-thread role color, with accent fallback for themes that don't define it.
-  const mauve = 'var(--term-mauve, var(--term-accent))';
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setAt(Math.min(filtered.length - 1, active + 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setAt(Math.max(0, active - 1)); }
+    else if (e.key === 'Enter') { e.preventDefault(); commit(active); }
+  };
 
   return (
-    <ModalShell
-      open={open}
-      onClose={onClose}
-      title="Move thread"
-      titleGlyph={<BranchIcon size="sm" />}
-      accent={mauve}
-      width={480}
-      headerTrailing={
-        <span
-          title={threadLabel}
-          style={{
-            color: 'var(--term-mid)',
-            fontFamily: 'var(--ui-font)',
-            fontSize: 'var(--fs-sm)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            maxWidth: 200,
-          }}
-        >
-          {threadLabel}
-        </span>
-      }
-    >
-      <div style={PROMPT_ROW}>
-        <span style={PROMPT_GLYPH} aria-hidden>›_</span>
+    <>
+      <div className="palette-prompt">
         <input
           ref={inputRef}
-          type="text"
+          className="palette-input"
           value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            setActiveIndex(0);
-          }}
-          onKeyDown={(e) => {
-            if (isImeComposing(e)) return;
-            if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              setActiveIndex((i) => Math.min(filtered.length - 1, i + 1));
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              setActiveIndex((i) => Math.max(0, i - 1));
-            } else if (e.key === 'Enter') {
-              e.preventDefault();
-              commit(activeIndex);
-            }
-          }}
-          placeholder="filter workspaces…"
-          style={PROMPT_INPUT}
+          placeholder={`Move “${shortTitle(threadLabel, phone ? TITLE_ROOM_PHONE : TITLE_ROOM)}” to…`}
+          role="combobox"
+          aria-label="Find a workspace"
+          aria-expanded={filtered.length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={filtered.length > 0 ? `${listId}-${active}` : undefined}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => { setFilter(e.target.value); setAt(0); }}
+          onKeyDown={onKeyDown}
         />
       </div>
-
       <div
-        className="term-scrollbar"
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: 'auto',
-          background: 'var(--term-bg)',
-          padding: '6px 0',
-        }}
+        ref={listRef}
+        style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}
+        className="hide-sb michi-menu-scope"
+        data-menu="palette"
+        onScroll={syncClipped}
       >
-        {filtered.length === 0 ? (
-          <div
-            style={{
-              padding: '10px 14px',
-              color: 'var(--term-mid)',
-              fontSize: 'var(--fs-md)',
-              fontStyle: 'italic',
-            }}
-          >
-            No matching workspaces
-          </div>
-        ) : (
-          <ul ref={listRef} style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {filtered.map((t, idx) => {
-              const active = idx === activeIndex;
-              return (
-                <li key={t.id}>
-                  <button
-                    type="button"
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => commit(idx)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'baseline',
-                      gap: 8,
-                      width: '100%',
-                      textAlign: 'left',
-                      border: 'none',
-                      background: active ? 'var(--term-alt)' : 'transparent',
-                      color: 'var(--term-fg)',
-                      fontFamily: 'var(--ui-font)',
-                      fontSize: 'var(--fs-xl)',
-                      padding: '7px 14px',
-                      cursor: 'pointer',
-                      borderLeft: active
-                        ? '2px solid var(--term-accent)'
-                        : '2px solid transparent',
-                    }}
-                  >
-                    <span
-                      aria-hidden
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        color: active ? 'var(--term-accent)' : 'var(--term-muted)',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {active ? '›' : '>'}
-                    </span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {t.name || 'Untitled'}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        {filtered.length === 0 && <div className="palette-empty" role="status">No matching workspaces</div>}
+        <ul id={listId} role="listbox" aria-label="Workspaces" className="michi-menu-list" hidden={filtered.length === 0}>
+          {filtered.map((t, idx) => {
+            const used = usedAt.get(t.id);
+            const name = t.name || 'Untitled';
+            return (
+              <MenuItem
+                key={t.id}
+                id={`${listId}-${idx}`}
+                role="option"
+                aria-selected={idx === active}
+                active={idx === active}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseMove={(e) => pointerSetActive(idx, e)}
+                onClick={() => commit(idx)}
+              >
+                <span className="michi-menu-label"><Marked text={name} ranges={foundRange(name, words)} /></span>
+                {used ? <span className="palette-state">{relativeTime(used)}</span> : null}
+              </MenuItem>
+            );
+          })}
+        </ul>
       </div>
-    </ModalShell>
+    </>
   );
 }

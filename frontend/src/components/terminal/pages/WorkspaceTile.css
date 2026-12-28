@@ -1,0 +1,91 @@
+/* The surfaces of the Workspaces list and of a workspace's page: a card sits
+   one step above the page's ground, and a field or a hover inside a card one
+   step above that. Both are mixes of the palette's own tokens. */
+.ws-surface {
+  --ws-card: color-mix(in srgb, var(--term-surface) 50%, var(--term-alt));
+  --ws-card-up: color-mix(in srgb, var(--term-alt) 50%, var(--term-alt2));
+}
+
+/* A workspace's initial (WorkspaceTile). The letter is the same accent, mixed
+   into the text colour, so it reads on its tint in the light and the dark
+   palettes. */
+.ws-tile {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ui-radius);
+  background: color-mix(in srgb, var(--tile-accent) 18%, var(--ws-card));
+  color: color-mix(in srgb, var(--tile-accent) 45%, var(--term-fg));
+  font-family: var(--ui-font);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1;
+}
+.ws-tile[data-size='page'] {
+  width: 48px;
+  height: 48px;
+  font-size: var(--fs-4xl);
+}
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .ws-tile[data-size='page'] { width: 44px; height: 44px; }
+}
+
+/* A quiet button with a fill and no line (New workspace, Workspaces, Add source). */
+.ws-fill-btn.ui-btn {
+  min-height: 32px;
+  border-color: transparent;
+  background: var(--ws-card);
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .ws-fill-btn.ui-btn:hover:not(:disabled) { background: var(--ws-card-up); }
+}
+.ws-fill-btn.ui-btn:not(:disabled):active { background: var(--ws-card-up); }
+
+/* A search icon that opens its field in place (InlineSearch). */
+.ws-search.ui-search {
+  flex: 0 1 280px;
+  height: 32px;
+  border-color: transparent;
+  background: var(--ws-card);
+}
+.ws-search.ui-search input { font-size: var(--fs-xl); }
+.ws-search.ui-search input::placeholder { color: var(--term-mid); }
+.ws-search-btn.t-icon-btn { flex: none; min-width: 32px; min-height: 32px; color: var(--term-muted); }
+
+/* "Archived 3 ›": opens the archived rows in place. */
+.ws-archived-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: color var(--t-quick) var(--t-ease);
+}
+@media (hover: hover) {
+  .ws-archived-toggle:hover { color: var(--term-fg); }
+}
+.ws-archived-toggle:active { color: var(--term-fg); }
+.ws-archived-toggle:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .ws-fill-btn.ui-btn { min-height: 44px; }
+  .ws-search-btn.t-icon-btn { min-width: 44px; min-height: 44px; }
+  /* The open field takes a line of its own under the row it was opened from. */
+  .ws-search.ui-search { order: 1; flex: 1 0 100%; box-sizing: border-box; height: 44px; }
+  .ws-search.ui-search input { font-size: var(--fs-2xl); }
+  .ws-search.ui-search button { width: 44px; height: 44px; margin-right: -10px; }
+  .ws-archived-toggle { min-height: 44px; }
+}

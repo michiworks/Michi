@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { openArea } from '../fixtures/shell';
+import { companionHead, openArea } from '../fixtures/shell';
 import { createSpacesHomeMock } from '../fixtures/spacesHomeFixtures';
 import { companionItem, createCompanionMock } from '../fixtures/companionFixtures';
 
@@ -53,7 +53,7 @@ test('the Pages Home says how many things need you and opens Today', async ({ pa
 
   await line.getByRole('button', { name: 'Open Today' }).click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-  await expect(panel.getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(companionHead(page).getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByText('CR-123456 has 2 comments waiting for your reply')).toBeVisible();
   expect(errors).toEqual([]);
 });

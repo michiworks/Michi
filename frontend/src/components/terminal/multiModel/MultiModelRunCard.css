@@ -767,3 +767,10 @@
   color: var(--term-mauve);
   vertical-align: -1px;
 }
+/* Inside Background work the page has the frame and the heading. */
+.mm-card[data-in-drawer] {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}

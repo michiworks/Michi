@@ -34,3 +34,12 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 export function joinAnd(items: readonly string[]): string {
   return items.length < 3 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
+
+/** The sentence a row shows: up to the first sentence end of `text`, on one line. */
+export function firstSentence(text: string | null | undefined): string | null {
+  const line = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (!line) return null;
+  // A full stop followed by a space or the end (not "v1.2" or "index.css"), or a CJK sentence end.
+  const end = /[.!?](?=\s|$)|[。！？]/.exec(line);
+  return end ? line.slice(0, end.index + 1) : line;
+}

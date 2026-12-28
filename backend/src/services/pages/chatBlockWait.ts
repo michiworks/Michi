@@ -4,7 +4,9 @@ import { getDb } from '../db';
 
 /**
  * Whether a conversation waits on the user's answer to a chat block: a form,
- * poll, choice or set of buttons an agent showed in its reply (show_blocks).
+ * poll or choice an agent showed in its reply (show_blocks). Next-step buttons
+ * (`actions`) are an offer, not a question (owner 2026-12-24: no Skip, no
+ * Needs you): only a reader that would carry on in the user's place holds for them.
  * The user answers one from its card, which stores a submission and sends a
  * message, or skips it, which stores a submission and sends nothing
  * (block_submissions, services/pages/blockSubmissions.ts). The Spaces Home
@@ -64,7 +66,7 @@ export interface ChatBlockAsk {
   /** Its turn, and when that turn ended: what a reader of an older reply's card shows and keys it by. */
   turnId: string | null;
   at: number;
-  /** Its first interactive block still waiting on the user; null once each has its answer or the person wrote after the reply. */
+  /** Its first block still waiting on the user, buttons only for a reader that asks for `offers`; null once each has its answer or the person wrote after the reply. */
   waiting: ChatBlockWaiting | null;
 }
 
@@ -134,8 +136,13 @@ export function conversationShowsCardSql(node: string): string {
     AND c.seq>${lastPersonSeqSql(node)} AND c.role='assistant' AND ${replyShowsCardSql('c')})`;
 }
 
-/** What the node asks through chat blocks; null when no reply since the person's last message shows an interactive block, or the node is not the owner's. */
-export function chatBlockAsk(ownerUserId: string, nodeId: string): ChatBlockAsk | null {
+/**
+ * What the node asks through chat blocks; null when no reply since the person's
+ * last message shows an interactive block, or the node is not the owner's.
+ * `offers`: next-step buttons nobody pressed wait too, for auto-continue and
+ * the Companion's follow-ups, which must not pick a step for the user.
+ */
+export function chatBlockAsk(ownerUserId: string, nodeId: string, { offers = false }: { offers?: boolean } = {}): ChatBlockAsk | null {
   const db = getDb();
   const node = db.prepare(`SELECT n.workspace_id,${lastPersonSeqSql('n')} AS last_person FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
     WHERE n.id=? AND ${ownerMatchSql()}`).get(nodeId, ...ownerMatchParams(ownerUserId)) as { workspace_id: string; last_person: number } | undefined;
@@ -155,7 +162,7 @@ export function chatBlockAsk(ownerUserId: string, nodeId: string): ChatBlockAsk 
     const submitted = new Set((db.prepare('SELECT block_id FROM block_submissions WHERE owner_user_id=? AND workspace_id=? AND host_key=?')
       .all(ownerUserId, node.workspace_id, blockSubmissionHostKey({ kind: 'chat', nodeId, messageId: reply.id })) as Array<{ block_id: string }>)
       .map((row) => row.block_id));
-    const waiting = blocks.find((block) => !submitted.has(block.blockId)) ?? null;
+    const waiting = blocks.find((block) => !submitted.has(block.blockId) && (offers || block.type !== 'actions')) ?? null;
     const ask = { messageId: reply.id, turnId: reply.turn_id, at: reply.at, waiting };
     if (waiting) return ask;
     newest ??= ask;
@@ -163,7 +170,7 @@ export function chatBlockAsk(ownerUserId: string, nodeId: string): ChatBlockAsk 
   return newest;
 }
 
-/** How the Home and Today word it: a poll or choice by its question, as a reply that asks one; a form or buttons by their title. */
+/** How the Home and Today word it: a poll or choice by its question, as a reply that asks one; a form by its title. */
 export function chatBlockWaitSummary(waiting: ChatBlockWaiting): string {
   const title = oneLine(waiting.title, TITLE_MAX);
   if (!title) return 'Waiting for your answer';

@@ -4,16 +4,19 @@ import { isChatInteractiveBlockType, type BlockSubmissionHost, type MichiPageBlo
 import type { AssistantBlock } from '../../state/chatTypes';
 import { useBlockSubmissions, type BlockSubmissions } from '../../state/pages/useBlockSubmissions';
 import { DUR, EASE } from '../../motion/tokens';
-import { MichiBlock, UnknownBlock } from './content/page/MichiBlock';
+import './WorkRow.css';
+import { MichiBlock } from './content/page/MichiBlock';
+import { asRichBlock, UnknownBlock } from './content/page/richBlock';
+import { list, str } from './content/page/michiPageModel';
 import type { MichiBlockCtx } from './content/page/blockTypes';
 import type { ChatBlockFollowUps } from './chatBlocks/chatBlockFollowUps';
 import type { ChatBlockSend, ChatCardHost } from './chatBlocks/useChatBlockAnswer';
-import { chatAskOf } from './chatBlocks/chatAsk';
 import { ChatFormCard } from './chatBlocks/ChatFormCard';
 import { ChatChoiceCard } from './chatBlocks/ChatChoiceCard';
 import { ChatActionsCard } from './chatBlocks/ChatActionsCard';
 import { ChatStats } from './chatBlocks/ChatStats';
 import './ChatBlocksView.css';
+import './chatBlocks/displayBlocks.css';
 
 /**
  * What a chat pane gives the blocks its replies show (show_blocks): where an
@@ -54,8 +57,8 @@ type Item =
 /**
  * Cards one by one: a block a person answers (shared isChatInteractiveBlockType,
  * the list show_blocks and the backend's Waiting on you read too) is a card of
- * its own. Stats that come in a row side by side; every other block as the page
- * draws it.
+ * its own. Stats that come in a row side by side; every other block by the
+ * page's renderer, on a ground of its own (NO_GROUND: those without).
  */
 function itemsOf(blocks: readonly MichiPageBlock[]): Item[] {
   const items: Item[] = [];
@@ -76,13 +79,23 @@ class CardBoundary extends Component<{ block: MichiPageBlock; children: React.Re
   render() { return this.state.failed ? <UnknownBlock block={this.props.block} /> : this.props.children; }
 }
 
-/** One interactive block as its chat card. */
+/** One interactive block as its chat card, read as the page renderers read it, so a stored answer keeps its key. */
 function ChatCard({ block, host }: { block: MichiPageBlock; host: ChatCardHost }) {
-  const ask = useMemo(() => chatAskOf(block), [block]);
-  if (!ask) return <UnknownBlock block={block} />;
-  if (ask.kind === 'form') return <ChatFormCard form={ask.form} host={host} />;
-  if (ask.kind === 'actions') return <ChatActionsCard actions={ask.actions} host={host} />;
-  return <ChatChoiceCard ask={ask} host={host} />;
+  if (block.type === 'choice') {
+    const question = str(block.question).trim();
+    const options = list(block.options).map(str).filter((option) => option.trim());
+    if (!question || options.length === 0) return <UnknownBlock block={block} />;
+    return <ChatChoiceCard kind="choice" block={block} question={question} options={options} multi={false}
+      preset={typeof block.selected === 'number' ? block.selected : undefined} host={host} />;
+  }
+  const read = asRichBlock(block, 0);
+  if (read?.type === 'form') return <ChatFormCard form={read} host={host} />;
+  if (read?.type === 'poll') {
+    return <ChatChoiceCard kind="poll" block={read} question={read.question} options={read.options}
+      multi={!!read.multi} host={host} />;
+  }
+  if (read?.type === 'actions') return <ChatActionsCard actions={read} host={host} />;
+  return <UnknownBlock block={block} />;
 }
 
 /**
@@ -109,8 +122,18 @@ function useEnters(id: string, live: boolean, drawn: DrawnBlockSets): boolean {
   return enters;
 }
 
-// Display blocks are drawn as on a page, at the top level: they send nothing, and a reply has no page to save picks to.
-const DISPLAY_CTX: MichiBlockCtx = { depth: 0 };
+// Display blocks take the page's renderers at the top level, in the conversation's look: they send nothing, and a reply has no page to save picks to.
+const DISPLAY_CTX: MichiBlockCtx = { depth: 0, conversation: true };
+
+/**
+ * Display blocks with no ground under them: a chart stands in the reply like
+ * its stats, and the rest are a surface of their own (code, a picture, a
+ * card that is a link), a line, or hold other blocks.
+ */
+const NO_GROUND: ReadonlySet<string> = new Set([
+  'chart', 'code', 'diff', 'image', 'before-after', 'carousel', 'gallery', 'embed', 'link', 'tags', 'divider',
+  'heading', 'markdown', 'text', 'metrics', 'table', 'database', 'columns', 'grid', 'tabs', 'toggle',
+]);
 
 /** One show_blocks call: its cards and display blocks in the reply's flow. Its title names the set; the agent's lead-in heads it. */
 const ShownBlockSet = memo(function ShownBlockSet({ shown, messageId, nodeId, send, submissions, followUps, live, drawn }: {
@@ -155,7 +178,7 @@ const ShownBlockSet = memo(function ShownBlockSet({ shown, messageId, nodeId, se
           );
         }
         return (
-          <div key={id ?? index} className="t-chat-blocks__item" data-block-id={id}>
+          <div key={id ?? index} className={NO_GROUND.has(item.block.type) ? 't-chat-blocks__item' : 't-chat-blocks__item chat-ground'} data-block-id={id}>
             <MichiBlock block={item.block} ctx={DISPLAY_CTX} />
           </div>
         );

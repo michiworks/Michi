@@ -30,7 +30,7 @@ for (const layout of LAYOUTS) {
   test.describe(layout, () => {
     useLayout(layout);
 
-    test('the plan card numbers meta.phases; a model button edits meta and View script marks the line', async ({ page }, info) => {
+    test('the plan card is a row per meta.phases; a model button edits meta and View script marks the line', async ({ page }, info) => {
       const { message, requests, errors } = await openScriptChat(page, scriptRun(), {
         next: {
           edit: () => scriptRun({ revision: 2, scriptPlan: planView({ roles: swapped, script: reviewScript({ runtime: 'pi', model: 'gemini-3.1-pro' }), proposedScript: reviewScript() }) }),
@@ -40,12 +40,9 @@ for (const layout of LAYOUTS) {
       const card = message.getByTestId('workflow-plan-card');
       await expect(card).toHaveAttribute('data-revision', '1');
       await expect(card.getByTestId('workflow-plan-step')).toHaveText([
-        '1Opus 5.5✎ drafts the design',
-        '2GPT-6.1 sol and Sonnet 5 review it',
-        '3If either wants changes, Opus 5.5 revises and goes back to 2, up to 3 times',
-        '4You decide whether to take it',
+        'Drafts the designOpus 5.5', 'Review itGPT-6.1 sol,Sonnet 5',
+        'If either wants changes, revises and goes back to 2, up to 3 timesOpus 5.5', 'You decide whether to take it',
       ]);
-      await expect(card.getByTestId('workflow-plan-origin')).toHaveText('not saved');
       await card.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-plan-card.png`), animations: 'disabled' });
 
@@ -58,15 +55,15 @@ for (const layout of LAYOUTS) {
       await expect.poll(() => requests.filter((entry) => entry.command === 'edit').map((entry) => [entry.path, entry.body]))
         .toEqual([[`/workflow-scripts/${RUN_ID}/edit`, { script: reviewScript({ runtime: 'pi', model: 'gemini-3.1-pro' }), expectedRevision: 1 }]]);
       await expect(card).toHaveAttribute('data-revision', '1');
-      await expect(card.getByTestId('workflow-plan-step').nth(1)).toHaveText('2GPT-6.1 sol and Gemini 3.1 Pro review it');
+      await expect(card.getByTestId('workflow-plan-step').nth(1)).toHaveText('Review itGPT-6.1 sol,Gemini 3.1 Pro');
 
       await card.getByRole('button', { name: 'View script' }).click();
-      await expect(card.getByTestId('workflow-plan-script-changes')).toHaveText('Edited before Start · +1 −1 lines');
+      await expect(card.getByTestId('workflow-plan-script-changes')).toHaveText('Edited before Start +1 −1');
       await expect(card.getByTestId('workflow-plan-script').locator('mark')).toHaveText(["    kiroRev:  { runtime: 'pi', model: 'gemini-3.1-pro', access: 'read-only' },"]);
       await card.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-plan-script.png`), animations: 'disabled' });
       if (layout === 'phone') {
-        // Touch targets: Start is 40px; a model button shows 32 and its ::after grows the hit area to 40 (ST-21).
+        // Touch targets: Start is 40px; a model button shows 20 and its ::after grows the hit area to 40 (ST-21).
         const start = await card.getByRole('button', { name: 'Start' }).boundingBox();
         expect(start?.height).toBeGreaterThanOrEqual(40);
         const chip = card.getByRole('button', { name: /^codexRev: Codex · GPT-6\.1 sol/ });
@@ -79,7 +76,7 @@ for (const layout of LAYOUTS) {
       await card.getByRole('button', { name: 'Cancel' }).click();
       await expect.poll(() => requests.filter((entry) => entry.command === 'cancel').map((entry) => entry.path)).toEqual([`/workflow-scripts/${RUN_ID}/cancel`]);
       await expect(message.getByTestId('workflow-plan-card')).toHaveAttribute('data-phase', 'cancelled');
-      await expect(message.getByTestId('workflow-plan-card')).toContainText('Plan cancelled');
+      await expect(message.getByTestId('workflow-plan-card')).toContainText('cancelled');
       expect(errors).toEqual([]);
     });
 
@@ -104,8 +101,7 @@ for (const layout of LAYOUTS) {
       const reply = page.locator('[data-msg-id]').filter({ hasText: 'Changed: Gemini 3.1 Pro reviews instead of Kiro.' });
       const card = reply.getByTestId('workflow-plan-card');
       await expect(card).toHaveAttribute('data-revision', '2');
-      await expect(card.getByTestId('workflow-plan-origin')).toHaveText('version 2 · not saved');
-      await expect(message.getByTestId('workflow-plan-revised')).toContainText('Plan revised below (version 2)');
+      await expect(message.getByTestId('workflow-plan-revised')).toContainText('revised below, version 2');
       await expect(page.getByTestId('workflow-plan-card')).toHaveCount(1);
       await page.screenshot({ path: info.outputPath(`${layout}-revised-plan.png`), animations: 'disabled' });
 
@@ -115,7 +111,7 @@ for (const layout of LAYOUTS) {
       // The run card takes the plan's place under the same reply; the earlier reply keeps its one line: one card for the run.
       await expect(reply.getByTestId('workflow-run-card')).toBeVisible();
       await expect(reply.getByTestId('workflow-plan-card')).toHaveCount(0);
-      await expect(message.getByTestId('workflow-plan-revised')).toContainText('Plan revised below (version 2)');
+      await expect(message.getByTestId('workflow-plan-revised')).toContainText('revised below, version 2');
       await expect(message.getByTestId('workflow-run-card')).toHaveCount(0);
       await expect(page.getByTestId('workflow-run-card')).toHaveCount(1);
       await page.screenshot({ path: info.outputPath(`${layout}-revised-started.png`), animations: 'disabled' });
@@ -165,11 +161,12 @@ for (const layout of LAYOUTS) {
         tool: RUN_WORKFLOW, output: toolOutput(proposal()),
       });
       const card = message.getByTestId('workflow-plan-card');
-      await expect(card.getByTestId('workflow-plan-origin')).toHaveText('your recipe /compare-abc · trusted');
       await expect(card.getByTestId('workflow-plan-why')).toHaveText('Needs your Start: this turn read a web page, so /compare-abc won’t start on its own.');
-      await expect(card.getByTestId('workflow-plan-step').first()).toHaveText('1GPT-6.1 sol, Gemini 3.1 Pro and Sonnet 5 each answer the question');
+      await expect(card.getByTestId('workflow-plan-step').first()).toHaveText('Each answer the questionGPT-6.1 sol,Gemini 3.1 Pro,Sonnet 5');
       await card.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-recipe-needs-start.png`), animations: 'disabled' });
+      await card.getByRole('button', { name: 'View script' }).click();
+      await expect(card.getByTestId('workflow-plan-origin')).toHaveText('your recipe /compare-abc · trusted');
       expect(errors).toEqual([]);
     });
   });

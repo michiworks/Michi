@@ -14,7 +14,7 @@ import { ReportedRuntimeError } from 'michi-runtime/internal/contract/errors';
 import { isAssistantNode } from '../assistant/identity';
 import { assistantCwd } from '../assistant/store';
 import { prepareAssistantAttachments } from '../assistant/attachments';
-import { prepareBotTurnContext } from './botTurnContext';
+import { prepareBotTurnContext } from './botTurnPort';
 import { decodeMichiHostEvent } from "./hostEvents";
 import { RuntimeRecoveryRequiredError } from './runtimeLifecycle';
 import type { AgentSession } from "./types";
@@ -25,11 +25,12 @@ import { finishWithDone, finishWithError } from './chatTurnFinish';
 import {
   injectedContexts, instructionsContext, prepareDelegation, prepareInstructions, prepareMemory, type InjectedTurnContext,
 } from './chatTurnContext';
+import { isAgentRunChatTurn, AGENT_RUN_CHAT_RESTARTED } from '../services/agentRunChatIdentity';
 
 type RunCore = Pick<ChatHubCore, 'turns' | 'retainedTurns' | 'retentionMs' | 'subscribers' | 'backgroundSubscribers' | 'activeSessions'
   | 'cancelledTurnIds' | 'cancelRequestedAt' | 'cancelTimers' | 'shuttingDown' | 'persistence' | 'turnFinalizedListeners'
   | 'pageManifestBuilder' | 'memoryInjector' | 'instructionsInjector' | 'delegationInjector'
-  | 'prepareModelTurn' | 'noteMaybeFree' | 'forgetInjectedMemory' | 'persistError' | 'botServices'>;
+  | 'prepareModelTurn' | 'noteMaybeFree' | 'forgetInjectedMemory' | 'persistError'>;
 
 /** The runtime reported a non-empty branch overview (set_branch_overview), so the turn need not derive one. */
 function reportsBranchOverview(ev: NormalizedEvent): boolean {
@@ -67,7 +68,7 @@ export async function runTurn(hub: RunCore, chatId: string, log: TurnLog, sessio
       now: Date.now(),
       turnId: log.turnId,
     });
-    const bot = prepareBotTurnContext(log, hub.botServices);
+    const bot = prepareBotTurnContext(log);
     const memory = prepareMemory(hub.memoryInjector, session, log);
     const instructions = prepareInstructions(hub.instructionsInjector, session, log);
     const delegation = prepareDelegation(hub.delegationInjector, session, log);
@@ -185,7 +186,7 @@ function finishRuntimeTurn(
   // turn_end. Only the hub knows whether Stop was requested for this turn.
   if (hub.cancelledTurnIds.has(log.turnId)) return finishWithDone(hub, chatId, log, 'cancelled');
   if (hub.shuttingDown && (!end || reason === 'cancel' || reason === 'cancelled' || reason === 'error')) {
-    return finishWithError(hub, chatId, log, BACKEND_RESTARTED_ERROR);
+    return finishWithError(hub, chatId, log, isAgentRunChatTurn(log.turnId) ? AGENT_RUN_CHAT_RESTARTED : BACKEND_RESTARTED_ERROR);
   }
   const stopReason = end ? reason : 'end_turn';
   if (stopReason !== 'error' && stopReason !== 'cancelled' && stopReason !== 'cancel') {

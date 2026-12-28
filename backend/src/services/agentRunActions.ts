@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   AgentDefinitionStatus,
+  ARCHIVE_GROUP_PREFIX,
   edgeRowId,
   isAgentRunTerminal,
   WORKFLOW_LIMITS,
@@ -12,6 +13,7 @@ import {
   type RuntimeProfileV1,
   type WorkflowChangedFileDto,
   type WorkflowChangesDto,
+  agentRunChatSource,
 } from 'michi-shared';
 import {
   GitWorktreeEnvironment,
@@ -30,33 +32,20 @@ import type { WorkflowApplyHook, WorkflowWritingRun } from './workflows/executor
 import type { AgentRunWorkspaceResolver } from '../agents/runs/ports';
 import type { RunGitHandoff } from '../agents/runs/runGitHandoff';
 import { log } from './logger';
-import { getRuntime } from '../agents/registry';
-import { withDeadline } from '../agents/runtimeLifecycle';
 import { writeNodeServiceTier } from './chatServiceTier';
+import type { ChatHub } from '../agents/chatHub';
+import type { AgentRunCoordinator } from '../agents/runs/agentRunCoordinator';
+import { AgentRunChatSession } from '../agents/runs/agentRunChatSession';
+import { agentRunChatTurnId } from './agentRunChatIdentity';
+import { acquireSessionRestoreLock } from './nativeResume';
+import { registerSession, peekLiveSession, dropSession } from '../agents/sessionRegistry';
+import { getNode, getWorkspace, isTreeArchived } from './dbRepository';
+import { structureEvents } from './structureEvents';
 
-/** How long Continue as branch waits for the Run's model list before keeping the Parent's model. */
-const CONTINUE_MODEL_LIST_TIMEOUT_MS = 5_000;
-
-export type AgentRunContinueFallback = 'error' | 'new_thread';
-
-export interface ContinueAgentRunRequestV1 {
-  version: 1;
-  workspaceId: string;
-  includeTask: boolean;
-  includeResult: boolean;
-  includeTranscript: boolean;
-  fallback: AgentRunContinueFallback;
-}
-
-export interface ContinueAgentRunResultV1 {
-  version: 1;
-  runId: string;
-  workspaceId: string;
-  nodeId: string;
-  treeId: string;
-  parentNodeId: string | null;
-  mode: 'branch' | 'new_thread';
-  imported: { task: boolean; result: boolean; transcript: boolean };
+export interface OpenAgentRunChatRequestV1 { version: 1; workspaceId: string }
+export interface OpenAgentRunChatResultV1 {
+  version: 1; runId: string; workspaceId: string; nodeId: string; treeId: string;
+  parentNodeId: string | null; created: boolean;
 }
 
 export interface SaveAgentRunAsDefinitionRequestV1 {
@@ -113,6 +102,7 @@ interface RunSource {
   getRun(ownerUserId: string, runId: string): AgentRunDtoV1 | null;
   listAttempts(ownerUserId: string, runId: string): AgentRunAttemptDtoV1[];
   listEvents(ownerUserId: string, runId: string, afterSeq?: number, limit?: number): AgentRunEventV1[];
+  getInteraction: AgentRunsRepository['getInteraction'];
 }
 
 interface DefinitionCreator {
@@ -121,6 +111,7 @@ interface DefinitionCreator {
 
 export interface AgentRunActionsDeps {
   runs?: RunSource;
+  chat?: { hub: Pick<ChatHub, 'startRequestedSelfTurn' | 'requestedTurnStatus' | 'onTurnFinalized'>; coordinator: AgentRunCoordinator };
   definitions?: DefinitionCreator;
   worktrees?: WorktreeChangesPort;
   now?: () => number;
@@ -134,7 +125,7 @@ export class AgentRunActionsService {
   private readonly now: () => number;
   private readonly nextId: (kind: 'node' | 'tree') => string;
 
-  constructor(deps: AgentRunActionsDeps = {}) {
+  constructor(private readonly deps: AgentRunActionsDeps = {}) {
     this.runs = deps.runs ?? new AgentRunsRepository();
     this.definitions = deps.definitions ?? new AgentDefinitionService();
     this.worktrees = deps.worktrees ?? new GitWorktreeEnvironment({ dataRoot: getMichiDataDir() });
@@ -142,60 +133,88 @@ export class AgentRunActionsService {
     this.nextId = deps.nextId ?? ((kind) => `${kind[0]}-${randomUUID()}`);
   }
 
-  async continueAsBranch(ownerUserId: string, runId: string, request: ContinueAgentRunRequestV1,
-    operationId: string): Promise<ContinueAgentRunResultV1> {
+  async openAsChat(ownerUserId: string, runId: string, request: OpenAgentRunChatRequestV1,
+    operationId: string): Promise<OpenAgentRunChatResultV1> {
     const run = this.requireRun(ownerUserId, runId, request.workspaceId);
-    if (!request.includeTask && !request.includeResult && !request.includeTranscript) {
-      throw new AgentRunActionError('invalid_action', 'Select at least one Run context item to import.');
-    }
-    const profile = await this.continuationProfile(ownerUserId, run);
-    const parent = this.resolveParent(ownerUserId, run);
-    if (!parent && request.fallback === 'error') {
-      throw new AgentRunActionError('parent_unavailable',
-        'The Parent conversation is unavailable. Continue as a new thread instead.');
-    }
-    const events = request.includeTranscript ? this.runs.listEvents(ownerUserId, runId, -1, 1_000) : [];
-    const prompt = buildContinuationPrompt(run, events, request);
-    return runInTransaction(() => {
+    const chat = this.deps.chat;
+    if (!chat) throw new Error('Agent Run chat is unavailable.');
+    const profile = this.continuationProfile(ownerUserId, run);
+    const result = runInTransaction((): OpenAgentRunChatResultV1 => {
       const workspace = ownedWorkspace(ownerUserId, request.workspaceId);
       const now = this.now();
-      return withCommandReceipt({
-        ledgerId: workspace.id, operationId: `agent-run-action:continue:${operationId}`, request: { runId, request }, now,
-      }, (): ContinueAgentRunResultV1 => {
-        const nodeId = this.nextId('node');
-        const treeId = parent?.treeId ?? this.nextId('tree');
-        const edgeId = parent ? edgeRowId('branch', parent.nodeId, nodeId) : null;
-        if (!parent) saveTree({ id: treeId, workspace_id: workspace.id, root_node_id: nodeId, last_active_at: now, created_at: now });
-        // saveNode and saveEdge give the branch what every branch inherits: its parent's
-        // Scheduled-only and maintenance markers and the fork boundary.
-        saveNode({
-          id: nodeId, workspace_id: workspace.id, tree_id: treeId, parent_node_id: parent?.nodeId ?? null, kind: 'chat',
-          // A new thread's name is its root's title.
-          title: `${parent ? 'Continue' : 'Run'} · ${run.effectiveDefinition.name}`,
-          status: 'idle', minimized: 0, spawned_by_agent: 0,
-          composer_draft: JSON.stringify({ value: prompt, mentions: [] }), created_at: now,
-          ...(profile ? {
-            runtime_id: profile.runtimeId, provider_id: profile.providerId ?? null,
-            model_id: profile.modelId ?? null, reasoning: profile.reasoning ?? null,
-          } : {}),
-        });
-        if (profile) writeNodeServiceTier(nodeId, profile.serviceTier ?? null, ownerUserId);
-        if (parent && edgeId) {
-          saveEdge({ id: edgeId, workspace_id: workspace.id, source_node_id: parent.nodeId, target_node_id: nodeId,
-            kind: 'branch', anchor_message_id: run.parentMessageId, created_at: now });
-        }
-        getDb().prepare('UPDATE trees SET last_active_at = ? WHERE id = ? AND workspace_id = ?')
-          .run(now, treeId, workspace.id);
-        getDb().prepare('UPDATE workspaces SET active_tree_id = ?, persistence_version = 2 WHERE id = ?')
-          .run(treeId, workspace.id);
-        const result: ContinueAgentRunResultV1 = {
-          version: 1, runId, workspaceId: workspace.id, nodeId, treeId,
-          parentNodeId: parent?.nodeId ?? null, mode: parent ? 'branch' : 'new_thread',
-          imported: { task: request.includeTask, result: request.includeResult, transcript: request.includeTranscript },
-        };
-        return result;
+      // Receipts validate key reuse. The living node, not an old receipt, decides
+      // the answer after deletion and whether this call created it.
+      withCommandReceipt({ ledgerId: workspace.id, operationId: `agent-run-action:open:${operationId}`,
+        request: { runId, request }, now }, () => true);
+      const existing = getDb().prepare(`SELECT id, tree_id, parent_node_id FROM nodes
+        WHERE workspace_id = ? AND origin_job_id = ? AND (deleted_at IS NULL OR deletion_group_id GLOB ?) AND purged_at IS NULL`)
+        .get(workspace.id, agentRunChatSource(runId), `${ARCHIVE_GROUP_PREFIX}*`) as { id: string; tree_id: string; parent_node_id: string | null } | undefined;
+      if (existing) return { version: 1, runId, workspaceId: workspace.id, nodeId: existing.id,
+        treeId: existing.tree_id, parentNodeId: existing.parent_node_id, created: false };
+      getDb().prepare('UPDATE nodes SET origin_job_id = NULL WHERE workspace_id = ? AND origin_job_id = ?').run(workspace.id, agentRunChatSource(runId));
+      const parent = this.resolveParent(ownerUserId, run);
+      const nodeId = this.nextId('node');
+      const treeId = parent?.treeId ?? this.nextId('tree');
+      if (!parent) saveTree({ id: treeId, workspace_id: workspace.id, root_node_id: nodeId, last_active_at: now, created_at: now });
+      // The existing branch writer inherits restrictions and records the fork boundary.
+      saveNode({
+        id: nodeId, workspace_id: workspace.id, tree_id: treeId, parent_node_id: parent?.nodeId ?? null,
+        kind: 'chat', title: run.title || run.effectiveDefinition.name, status: 'idle', minimized: 0,
+        spawned_by_agent: 0, created_at: now,
+        ...(profile ? { runtime_id: profile.runtimeId, provider_id: profile.providerId ?? null,
+          model_id: profile.modelId ?? null, reasoning: profile.reasoning ?? null } : {}),
       });
+      // Person-opened, so no scheduled/Michi origin or draft. No native Run binding is adopted.
+      // Fresh: the agent knew its task, never the conversation that started it.
+      getDb().prepare('UPDATE nodes SET origin_job_id = ?, fresh_context = 1 WHERE id = ?').run(agentRunChatSource(runId), nodeId);
+      if (profile) writeNodeServiceTier(nodeId, profile.serviceTier ?? null, ownerUserId);
+      if (parent) saveEdge({ id: edgeRowId('branch', parent.nodeId, nodeId), workspace_id: workspace.id,
+        source_node_id: parent.nodeId, target_node_id: nodeId, kind: 'branch',
+        anchor_message_id: run.parentMessageId, created_at: now });
+      getDb().prepare('UPDATE trees SET last_active_at = ? WHERE id = ? AND workspace_id = ?').run(now, treeId, workspace.id);
+      getDb().prepare('UPDATE workspaces SET active_tree_id = ?, persistence_version = 2 WHERE id = ?').run(treeId, workspace.id);
+      return { version: 1, runId, workspaceId: workspace.id, nodeId, treeId, parentNodeId: parent?.nodeId ?? null, created: true };
     });
+    const release = await acquireSessionRestoreLock(result.nodeId);
+    try {
+      const turnId = agentRunChatTurnId(result.nodeId);
+      const node = getNode(result.nodeId);
+      if (chat.hub.requestedTurnStatus(turnId) !== null || node?.deleted_at || node?.status === 'archived' || isTreeArchived(result.treeId)) return result;
+      const session = new AgentRunChatSession(result.nodeId, run, this.runs, chat.coordinator.events, chat.coordinator,
+        profile ?? run.effectiveDefinition.runtimeProfile);
+      registerSession(session, ownerUserId, undefined, { onDrop: () => session.detach() });
+      // Without an owner: on the desktop no change names one, and a frame is matched by its workspace here.
+      const stopStructure = structureEvents.subscribe({ send: event => {
+        if (!event.changes.some(change => change.workspaceId === result.workspaceId)) return;
+        const node = getNode(result.nodeId);
+        const workspace = getWorkspace(result.workspaceId);
+        if (!node || node.deleted_at || node.purged_at || node.status === 'archived'
+          || !workspace || workspace.deleted_at || workspace.archived_at || isTreeArchived(result.treeId)) session.detach();
+      } });
+      let stopFinalized = () => {};
+      const releaseSession = () => {
+        stopStructure();
+        stopFinalized();
+        session.detach();
+        if (peekLiveSession(result.nodeId) === session) dropSession(result.nodeId);
+      };
+      // A forced Stop can finalize the turn before its iterator settles.
+      stopFinalized = chat.hub.onTurnFinalized(turn => { if (turn.turnId === turnId) releaseSession(); });
+      try {
+        const started = await chat.hub.startRequestedSelfTurn({
+          nodeId: result.nodeId, chatId: result.nodeId, ownerUserId, turnId, session,
+          text: run.task, displayText: run.task,
+          ...(result.parentNodeId ? { userMetadata: { startedFrom: { kind: 'thread' as const,
+            fromNodeId: result.parentNodeId, fromTitle: getNode(result.parentNodeId)?.title ?? '', agentRun: true as const } } } : {}),
+          shouldStart: () => { const current = getNode(result.nodeId); return !!current && !current.deleted_at && !current.purged_at && !isTreeArchived(result.treeId); },
+        });
+        void started.done.finally(releaseSession).catch(() => {});
+      } catch (error) {
+        releaseSession();
+        throw error;
+      }
+    } finally { release(); }
+    return result;
   }
 
   async saveAsAgent(ownerUserId: string, runId: string, request: SaveAgentRunAsDefinitionRequestV1,
@@ -323,26 +342,9 @@ export class AgentRunActionsService {
     return run;
   }
 
-  private async continuationProfile(ownerUserId: string, run: AgentRunDtoV1): Promise<RuntimeProfileV1 | undefined> {
-    // listAttempts is ordered by attempt_index, including retries and fallbacks.
-    // activeAttemptId can be cleared when the Run ends.
-    const attempts = this.runs.listAttempts(ownerUserId, run.id);
-    const profile = attempts.at(-1)?.runtimeProfile ?? run.effectiveDefinition.runtimeProfile;
-    try {
-      const runtime = getRuntime(profile.runtimeId);
-      if (!runtime || runtime.checkAvailability?.().available === false) return undefined;
-      if (profile.modelId && runtime.listModels) {
-        const models = await withDeadline(runtime.listModels({
-          provider: profile.providerId ?? undefined,
-          ...(process.env.MICHI_CLOUD === '1' ? { ownerUserId } : {}),
-        }), CONTINUE_MODEL_LIST_TIMEOUT_MS, `${profile.runtimeId} model list timed out`);
-        if (!models.some((model) => model.id === profile.modelId)) return undefined;
-      }
-      return profile;
-    } catch {
-      // A removed runtime or an unreadable or slow catalog must not prevent importing the Run.
-      return undefined;
-    }
+  private continuationProfile(ownerUserId: string, run: AgentRunDtoV1): RuntimeProfileV1 {
+    // Preserve the last actual attempt even if its runtime is temporarily unavailable.
+    return this.runs.listAttempts(ownerUserId, run.id).at(-1)?.runtimeProfile ?? run.effectiveDefinition.runtimeProfile;
   }
 
   private resolveParent(ownerUserId: string, initial: AgentRunDtoV1): { nodeId: string; treeId: string } | null {
@@ -350,14 +352,22 @@ export class AgentRunActionsService {
     const seen = new Set<string>();
     while (run && !seen.has(run.id)) {
       seen.add(run.id);
-      if (run.parentNodeId) {
+      let parentNodeId = run.parentNodeId;
+      if (!parentNodeId && run.workflowRunId) {
+        const workflow = getDb().prepare(`SELECT caller_node_id AS node_id FROM multi_model_runs
+          WHERE id = ? AND owner_user_id = ? AND workspace_id = ?
+          UNION ALL SELECT node_id FROM workflow_runs WHERE id = ? AND owner_user_id = ? AND workspace_id = ? LIMIT 1`)
+          .get(run.workflowRunId, ownerUserId, initial.workspaceId, run.workflowRunId, ownerUserId, initial.workspaceId) as { node_id: string | null } | undefined;
+        parentNodeId = workflow?.node_id ?? null;
+      }
+      if (parentNodeId) {
         const row = getDb().prepare(`SELECT n.id, n.tree_id, w.owner_user_id FROM nodes n
           JOIN workspaces w ON w.id = n.workspace_id
           JOIN trees t ON t.id = n.tree_id AND t.workspace_id = n.workspace_id
           WHERE n.id = ? AND n.workspace_id = ? AND n.deleted_at IS NULL
             AND n.purged_at IS NULL AND w.deleted_at IS NULL AND w.purged_at IS NULL
             AND t.archived_at IS NULL`).get(
-          run.parentNodeId, initial.workspaceId,
+          parentNodeId, initial.workspaceId,
         ) as { id: string; tree_id: string | null; owner_user_id: string | null } | undefined;
         if (row?.tree_id && workspaceOwnerMatches(row.owner_user_id, ownerUserId)) {
           return { nodeId: row.id, treeId: row.tree_id };
@@ -439,7 +449,7 @@ function withStepNodes(changes: WorkflowChangesDto | null, writingRuns: readonly
 
 interface ApplyRecordJsonV1 { version: 1; files: WorkflowChangedFileDto[]; conflicts: string[]; at: number; noChanges?: true }
 
-function readApplyRecord(ownerUserId: string, runId: string): AgentRunChangesV1 {
+export function readApplyRecord(ownerUserId: string, runId: string): AgentRunChangesV1 {
   const row = getDb().prepare('SELECT apply_status, apply_json FROM agent_runs WHERE id = ? AND owner_user_id = ?')
     .get(runId, ownerUserId) as { apply_status: AgentRunChangesV1['status'] | null; apply_json: string | null } | undefined;
   const json = (row?.apply_json ? JSON.parse(row.apply_json) : {}) as Partial<ApplyRecordJsonV1>;
@@ -572,18 +582,4 @@ function summarizeChanges(runs: readonly AgentRunChangesV1[]): WorkflowChangesDt
       files: (run.conflicts.length > 0 ? run.conflicts : run.files.map((file) => file.path)).slice(0, WORKFLOW_LIMITS.changedFiles),
     })) } : {}),
   };
-}
-
-function buildContinuationPrompt(run: AgentRunDtoV1, events: AgentRunEventV1[], request: ContinueAgentRunRequestV1): string {
-  const sections = [
-    `Continue from durable Agent Run ${run.id} (${run.effectiveDefinition.name}).`,
-    'This is a separate ordinary conversation branch. Use the selected material below as reference; do not imply that the Run transcript became Branch history.',
-  ];
-  if (request.includeTask) sections.push(`## Selected Run task\n${run.task}`);
-  if (request.includeResult) sections.push(`## Selected Result Bundle\n${run.resultBundle ? JSON.stringify(run.resultBundle) : `No Result Bundle was recorded. Run status: ${run.status}.`}`);
-  if (request.includeTranscript) {
-    const transcript = events.map((event) => `[${event.seq} ${event.type}] ${JSON.stringify(event.payload)}`).join('\n').slice(0, 32_000);
-    sections.push(`## Selected Run transcript\n${transcript || 'No transcript events were recorded.'}`);
-  }
-  return sections.join('\n\n');
 }

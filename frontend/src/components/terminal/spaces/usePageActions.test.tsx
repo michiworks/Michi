@@ -75,7 +75,7 @@ describe('shared page actions', () => {
     render(<Harness />);
     fireEvent.click(screen.getByText('Create'));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Design' } });
-    fireEvent.click(screen.getByText('Create page'));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'New page' })).getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith('new-child'));
     expect(api.createPage).toHaveBeenCalledWith({ workspaceId: 'ws', parentId: 'child', title: 'Design' }, identity);
   });
@@ -84,8 +84,9 @@ describe('shared page actions', () => {
     render(<Harness />);
     fireEvent.click(screen.getByText('Move'));
     const dialog = screen.getByRole('dialog', { name: 'Move page' });
-    expect(within(dialog).getAllByRole('option').map(option => option.textContent)).toEqual(['Top level (new page)', 'Release', 'Review']);
-    fireEvent.change(screen.getByLabelText('Move under'), { target: { value: 'sibling' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Move under / }));
+    expect(screen.getAllByRole('menuitemradio').map(option => option.textContent)).toEqual(['Top level (new page)', 'Release', 'Review']);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Review' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(api.patchPage).toHaveBeenCalledWith('child', { revision: 9, parentId: 'sibling' }, identity));
   });

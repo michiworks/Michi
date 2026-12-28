@@ -4,7 +4,7 @@ import { LOCAL_AGENT_OWNER_ID } from '../services/agentOwner';
 import { PageWriteError } from '../services/pages/core';
 import { pageComponents } from '../services/pages/components';
 import { callPageComponentCapability, mintPageComponentCapability, revokePageComponentCapability } from '../services/pages/componentCapabilities';
-import { COMPONENT_SANDBOX_CSP, COMPONENT_SANDBOX_HTML, componentSandboxWrapper } from '../services/pages/sandboxDocument';
+import { COMPONENT_SANDBOX_HEADERS, COMPONENT_SANDBOX_HTML, componentSandboxWrapper } from '../services/pages/sandboxDocument';
 import { COMPONENT_SANDBOX_METHODS, isComponentRecord } from 'michi-shared';
 import { pageBody as body, pageErrors, pageId as id, pageQuery, route } from './pageRouteKit';
 
@@ -18,26 +18,12 @@ function libraryRevision(value: unknown): number {
 export function setupPageComponentRoutes(): Router {
   const router = Router();
   router.get('/component-sandbox', (_req, res) => {
-    res.set({
-      'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': COMPONENT_SANDBOX_CSP,
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
-      'Cache-Control': 'no-store',
-      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
-    }).send(COMPONENT_SANDBOX_HTML);
+    res.set(COMPONENT_SANDBOX_HEADERS).send(COMPONENT_SANDBOX_HTML);
   });
   router.get('/component-sandbox-wrapper', route((req, res) => {
     const requestPath = req.originalUrl.split('?')[0] ?? '';
     const { html, csp } = componentSandboxWrapper(requestPath);
-    res.set({
-      'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': csp,
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
-      'Cache-Control': 'no-store',
-      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
-    }).send(html);
+    res.set({ ...COMPONENT_SANDBOX_HEADERS, 'Content-Security-Policy': csp }).send(html);
   }));
 
   router.get('/workspaces/:workspaceId/components', route((req, res) => {

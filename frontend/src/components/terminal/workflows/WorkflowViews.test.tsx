@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { MultiModelRunView, WorkflowRunDtoV1 } from 'michi-shared';
 import { MessageWorkflowRuns } from './MessageWorkflowRuns';
+import { WorkflowApprovals } from './WorkflowApprovals';
 import { WorkflowRunCard } from './WorkflowRunCard';
 import { WorkflowRunDetail, WorkflowRunPane } from './WorkflowRunPane';
 import { runNounTitle, workflowNodeActivity, workflowNodeRows, workflowNow } from './workflowPresentation';
@@ -67,63 +68,56 @@ describe('workflow presentation', () => {
 });
 
 describe('WorkflowRunCard', () => {
-  it('shows status, progress and what runs now, without run controls', () => {
+  const rows = () => screen.getAllByTestId('workflow-stage-row');
+
+  it('is one row per stage with its mark and what the stage at work does, without run controls', () => {
+    render(<WorkflowRunCard run={run()} onOpen={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'Readonly observability probe' })).toBeTruthy();
+    expect(rows().map((row) => [row.getAttribute('data-mark'), row.querySelector('.work-row__text')?.textContent])).toEqual([
+      ['running', 'In progress: read-both'], ['pending', 'To do: combine'],
+    ]);
+    expect(within(rows()[0]).getByTestId('workflow-now').textContent).toBe('read-alpha: Task: Read alpha.txt');
+    expect(screen.queryByRole('button', { name: /^(Stop|Pause) workflow/ })).toBeNull();
+    expect(screen.getByTestId('workflow-run-card').textContent).not.toMatch(/Kiro CLI|tokens/);
+  });
+
+  it('opens a stage in place to its agents, and from there the run in Background work', () => {
     const onOpen = vi.fn();
-    const { getByTestId, getByRole, queryByRole } = render(<WorkflowRunCard run={run()} onOpen={onOpen} />);
-    const card = getByTestId('workflow-run-card');
-    expect(getByRole('heading', { name: 'Readonly observability probe' })).toBeTruthy();
-    expect(card.textContent).toContain('Running');
-    expect(card.textContent).toContain('Kiro CLI');
-    expect(card.textContent).toContain('read-both · 1/2');
-    expect(getByTestId('workflow-now').textContent).toBe('❯read-alphaTask: Read alpha.txt');
-    expect(queryByRole('button', { name: /^(Stop|Pause) workflow/ })).toBeNull();
-    fireEvent.click(getByRole('button', { name: 'Open workflow readonly-observability-probe' }));
+    render(<WorkflowRunCard run={run()} onOpen={onOpen} />);
+    const [stage, queued] = rows();
+    // A stage with nothing to show does not open, and the card itself is no click target.
+    expect(queued.tagName).toBe('DIV');
+    fireEvent.click(screen.getByTestId('workflow-run-card'));
+    expect(stage.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(stage);
+    expect(stage.getAttribute('aria-expanded')).toBe('true');
+    expect(within(screen.getByRole('list', { name: 'Agents in read-both' })).getAllByTestId('workflow-stage-agent').map((line) => line.textContent)).toEqual([
+      'read-alpha: running, Task: Read alpha.txt', 'read-beta: done, BETA_MARKER=B',
+    ]);
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it('draws one strip cell per stage, the stages its count says', () => {
-    const { getByTestId } = render(<WorkflowRunCard run={run()} />);
-    const cells = [...getByTestId('workflow-run-card').querySelectorAll('.workflow-run-card__segment')] as HTMLElement[];
-    // read-both runs (two agents in it), combine is still to come: two stages, as "read-both · 1/2" counts them.
-    expect(cells.map((cell) => cell.title)).toEqual(['read-both', 'combine']);
-    expect(cells[0].style.background).not.toBe(cells[1].style.background);
-  });
-
-  it('opens the run from anywhere on the card except its controls and approvals', () => {
-    const onOpen = vi.fn();
-    const onAnswer = vi.fn();
-    const pending = run({
+  it('says on its stage what it waits on the person for, with no buttons of its own', () => {
+    render(<WorkflowRunCard run={run({
       approvals: [{
-        id: 'kiro-s-1', nodeId: 'read-alpha', title: 'Approve Write File?', detail: '{"path":"out.txt"}', requestedAt: 1,
+        id: 'kiro-s-1', nodeId: 'read-alpha', title: 'Approve Write File?', requestedAt: 1,
         options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }],
       }],
-    });
-    const { getByTestId, getByRole } = render(<WorkflowRunCard run={pending} onOpen={onOpen} onAnswer={onAnswer} />);
-    expect(getByTestId('workflow-run-card').getAttribute('aria-label')).toBe('Workflow readonly-observability-probe, needs approval');
-    expect(getByTestId('workflow-run-card').textContent).toContain('Needs you');
-    fireEvent.click(getByRole('button', { name: 'Allow once' }));
-    fireEvent.click(getByRole('group', { name: 'Approval needed: Approve Write File?' }));
-    expect(onAnswer).toHaveBeenCalledWith('kiro-s-1', 'allow');
-    expect(onOpen).not.toHaveBeenCalled();
-    fireEvent.click(getByTestId('workflow-now'));
-    expect(onOpen).toHaveBeenCalledTimes(1);
+    })} />);
+    expect(screen.getByTestId('workflow-run-card').getAttribute('aria-label')).toBe('Workflow readonly-observability-probe, needs approval');
+    expect(rows()[0].getAttribute('data-mark')).toBe('waiting');
+    expect(within(rows()[0]).getByText('Waiting for you: Approve Write File?').getAttribute('data-tone')).toBe('waiting');
+    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
   });
 
-  it('does not open the run when a click ends a text selection inside the card', () => {
-    const onOpen = vi.fn();
-    const { getByTestId } = render(<WorkflowRunCard run={run()} onOpen={onOpen} />);
-    const now = getByTestId('workflow-now');
-    window.getSelection()!.selectAllChildren(now);
-    try {
-      fireEvent.click(now);
-      expect(onOpen).not.toHaveBeenCalled();
-    } finally {
-      window.getSelection()!.removeAllRanges();
-    }
-    fireEvent.click(now);
-    expect(onOpen).toHaveBeenCalledTimes(1);
+  it('says why a stage failed on its second line', () => {
+    const nodes = run().nodes.map((node) => (node.id === 'read-both' || node.id === 'read-alpha' ? { ...node, status: 'failed' as const, error: node.id === 'read-alpha' ? 'No such file' : undefined } : node));
+    render(<WorkflowRunCard run={run({ nodes })} />);
+    expect(rows()[0].getAttribute('data-mark')).toBe('failed');
+    expect(within(rows()[0]).getByText('No such file').getAttribute('data-tone')).toBe('failed');
   });
-
 });
 
 describe('MessageWorkflowRuns', () => {
@@ -160,13 +154,13 @@ describe('MessageWorkflowRuns', () => {
     await waitFor(() => expect(getAllByTestId('workflow-run-card')).toHaveLength(1));
     expect(queryByTestId('workflow-run-line')).toBeNull();
     expect(getAllByTestId('workflow-run-card')[0].textContent).toContain('Gamma');
-    const fold = getByRole('button', { name: 'Workflows: 2 done' });
+    const fold = getByRole('button', { name: 'Workflows 2 done' });
     expect(fold.getAttribute('aria-expanded')).toBe('false');
     expect(fold.compareDocumentPosition(getAllByTestId('workflow-run-card')[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     feed({ id: 'wfr_c', name: 'gamma', startedAt: 3_000, ...ended('failed'), statusDetail: 'Agent crashed' });
     await waitFor(() => expect(queryAllByTestId('workflow-run-card')).toHaveLength(0));
-    expect(getByRole('button', { name: 'Workflows: 2 done, 1 failed' })).toBeTruthy();
+    expect(getByRole('button', { name: /^Workflows 2 done ?, 1 failed$/ })).toBeTruthy();
     const count = fold.querySelector('[data-status="completed"]');
     feed({ id: 'wfr_d', name: 'delta', startedAt: 4_000, ...ended('completed') });
     expect(count?.textContent).toContain('3 done');
@@ -179,14 +173,16 @@ describe('MessageWorkflowRuns', () => {
     feed({ id: 'wfr_b', name: 'alpha', startedAt: 2_000 });
     await waitFor(() => expect(queryAllByTestId('workflow-run-card')).toHaveLength(1));
     expect(getAllByTestId('workflow-run-card')[0].textContent).not.toContain('SyntaxError');
-    expect(queryByRole('button', { name: 'Workflows: 1 failed' })).toBeNull();
+    expect(queryByRole('button', { name: /^Workflows/ })).toBeNull();
     const line = getByTestId('workflow-run-line');
     expect(line.getAttribute('data-status')).toBe('failed');
     expect(line.textContent).not.toContain('SyntaxError');
-    expect(within(line).getByRole('button', { name: 'Open workflow alpha, failed' }).textContent).toContain('Failed');
+    // Opened, it says why.
+    fireEvent.click(within(line).getByRole('button', { name: /^Failed: Alpha/ }));
+    expect(within(line).getByText('SyntaxError')).toBeTruthy();
   });
 
-  it('shows one finished run as one line above the card of a run still going, and the line opens the run', async () => {
+  it('shows one finished run as one line above the card of a run still going, and the line opens in place', async () => {
     const { feed, getByTestId, getAllByTestId, onOpen } = renderMessage();
     feed({ id: 'wfr_a', name: 'alpha-probe', startedAt: 1_000, ...ended('completed'), description: 'Probe the alpha files' });
     feed({ id: 'wfr_b', name: 'beta', startedAt: 2_000 });
@@ -196,11 +192,14 @@ describe('MessageWorkflowRuns', () => {
     const line = getByTestId('workflow-run-line');
     expect(line.getAttribute('data-status')).toBe('completed');
     expect(line.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The name, how it ended and how long it took: no description, runtime or progress.
-    expect(line.textContent).toBe('Alpha probeDone1m');
-    const open = within(line).getByRole('button', { name: 'Open workflow alpha-probe, completed' });
-    expect(open.hasAttribute('aria-expanded')).toBe(false);
+    // How it ended, its name and how long it took: no description, runtime or progress.
+    const open = within(line).getByRole('button', { name: /^Done: Alpha probe/ });
+    expect(open.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(open);
+    expect(open.getAttribute('aria-expanded')).toBe('true');
+    expect(line.textContent).not.toContain('Probe the alpha files');
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(within(line).getByRole('button', { name: 'Open in Background work' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'wfr_a' }), 'alpha-probe');
   });
@@ -211,16 +210,14 @@ describe('MessageWorkflowRuns', () => {
     feed({ id: 'wfr_b', name: 'beta', startedAt: 2_000, ...ended('cancelled') });
     feed({ id: 'wfr_c', name: 'gamma', startedAt: 3_000, ...ended('completed') });
     feed({ id: 'wfr_d', name: 'delta', startedAt: 4_000, ...ended('failed') });
-    const fold = getByRole('button', { name: 'Workflows: 2 done, 1 failed, 1 stopped' });
+    const fold = getByRole('button', { name: /^Workflows 2 done ?, 1 failed ?, 1 stopped$/ });
     fireEvent.click(fold);
     expect(fold.getAttribute('aria-expanded')).toBe('true');
-    const lines = within(getByRole('list')).getAllByRole('button');
-    expect(lines.map((line) => line.getAttribute('aria-label'))).toEqual([
-      'Open workflow beta, stopped', 'Open workflow delta, failed',
-      'Open workflow alpha, completed', 'Open workflow gamma, completed',
-    ]);
+    const lines = within(getByRole('list', { name: 'Finished workflow runs' })).getAllByRole('button');
+    expect(lines.map((line) => line.querySelector('.work-row__text')?.textContent)).toEqual(['Stopped: Beta', 'Failed: Delta', 'Done: Alpha', 'Done: Gamma']);
     expect(within(lines[2]).getByText('1m')).toBeTruthy();
     fireEvent.click(lines[0]);
+    fireEvent.click(getByRole('button', { name: 'Open in Background work' }));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'wfr_b' }), 'beta');
   });
 });
@@ -254,17 +251,7 @@ describe('WorkflowActions', () => {
 });
 
 describe('workflow approvals', () => {
-  it('keeps the chip and its clock mounted while its status layers swap', () => {
-    const { container, rerender } = render(<WorkflowRunCard run={run()} />);
-    const chip = container.querySelector('.run-chip');
-    const clock = chip?.querySelector('.run-chip__time');
-    rerender(<WorkflowRunCard run={run({ status: 'completed', endedAt: 3000 })} />);
-    expect(container.querySelector('.run-chip')).toBe(chip);
-    expect(chip?.querySelector('.run-chip__time')).toBe(clock);
-    expect(chip?.querySelector('[data-leaving]')?.textContent).toBe('Running');
-  });
-
-  it('lists pending approvals with their step and answers them', async () => {
+  it('lists pending approvals with their step and answers them', () => {
     const onAnswer = vi.fn();
     const pending = run({
       approvals: [{
@@ -272,25 +259,15 @@ describe('workflow approvals', () => {
         options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
       }],
     });
-    const { getByRole, rerender, queryByTestId } = render(<WorkflowRunCard run={pending} onAnswer={onAnswer} />);
+    const { getByRole, rerender, queryByTestId } = render(<WorkflowApprovals run={pending} onAnswer={onAnswer} />);
     const group = getByRole('group', { name: 'Approval needed: Approve Write File?' });
     expect(group.textContent).toContain('read-alpha');
     expect(group.textContent).toContain('out.txt');
     fireEvent.click(within(group).getByRole('button', { name: 'Allow once' }), { detail: 1 });
     expect(onAnswer).toHaveBeenCalledWith('kiro-s-1', 'allow');
-    rerender(<WorkflowRunCard run={pending} pending="answer" onAnswer={onAnswer} />);
+    rerender(<WorkflowApprovals run={pending} busy onAnswer={onAnswer} />);
     expect((within(getByRole('group')).getByRole('button', { name: 'Deny' }) as HTMLButtonElement).disabled).toBe(true);
-    rerender(<WorkflowRunCard run={run()} onAnswer={onAnswer} />);
-    expect(group.isConnected).toBe(true);
-    expect(group.closest('[inert][aria-hidden="true"]')).toBeTruthy();
-    await waitFor(() => expect(queryByTestId('workflow-approvals')).toBeNull());
-  });
-
-  it('removes a passively answered approval immediately', () => {
-    const pending = run({ approvals: [{ id: 'gate', title: 'Continue?', options: [], requestedAt: 1, nodeId: 'read-alpha' }] });
-    const { rerender, queryByTestId } = render(<WorkflowRunCard run={pending} />);
-    expect(queryByTestId('workflow-approvals')).toBeTruthy();
-    rerender(<WorkflowRunCard run={run()} />);
+    rerender(<WorkflowApprovals run={run()} onAnswer={onAnswer} />);
     expect(queryByTestId('workflow-approvals')).toBeNull();
   });
 
@@ -301,7 +278,7 @@ describe('workflow approvals', () => {
         options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }],
       }],
     });
-    const { getByRole, queryByRole } = render(<WorkflowRunCard run={pending} />);
+    const { getByRole, queryByRole } = render(<WorkflowApprovals run={pending} />);
     const group = getByRole('group', { name: 'Approval needed: Approve Write File?' });
     expect(group.textContent).toContain('out.txt');
     expect(within(group).getByText('from this chat').getAttribute('title')).toMatch(/^The runtime does not say which agent asked/);

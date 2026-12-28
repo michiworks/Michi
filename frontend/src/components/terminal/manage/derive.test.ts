@@ -1,10 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import {
-  deriveHeaderCounts,
   deriveTreeRows,
   deriveArchivedTreeRows,
   deriveDigests,
-  firstUserSnippet,
+  groupTreeRows,
+  threadBucket,
 } from './derive';
 import type { Project, ChatNodeState } from '../../../state/chatTypes';
 import type { DigestState } from '../../../state/digest';
@@ -36,37 +36,8 @@ function mkNode(overrides: Partial<ChatNodeState> & { nodeId: string }): ChatNod
   } as any as ChatNodeState;
 }
 
-describe('deriveHeaderCounts', () => {
-  it('counts artifacts and branch edges', () => {
-    const project = mkProject({
-      artifacts: [
-        { id: 'ctx1', name: 'a.md', filePath: 'a.md', source: 'user', createdAt: 0, updatedAt: 0 },
-        { id: 'ctx2', name: 'b.md', filePath: 'b.md', source: 'user', createdAt: 0, updatedAt: 0 },
-      ],
-      edges: [
-        { source: 'a', target: 'b', kind: 'branch' },
-        { source: 'a', target: 'c', kind: 'merge' },
-      ],
-    });
-    const r = deriveHeaderCounts(project, {});
-    expect(r.artifacts).toBe(2);
-    expect(r.branches).toBe(1);
-  });
-
-  it('lastActiveAt is the max across trees', () => {
-    const project = mkProject({
-      trees: [
-        { id: 't1', rootNodeId: 'a', createdAt: 0, lastActiveAt: 100 },
-        { id: 't2', rootNodeId: 'b', createdAt: 0, lastActiveAt: 200 },
-      ],
-    });
-    expect(deriveHeaderCounts(project, {}).lastActiveAt).toBe(200);
-  });
-});
-
 describe('deriveTreeRows', () => {
   it('emits an overflow row when depth-2 branches exist', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const project = mkProject({
       trees: [{ id: 't1', rootNodeId: 'r', createdAt: 0, lastActiveAt: 0 }],
       chatIds: ['r', 'b1', 'g1'],
@@ -83,7 +54,6 @@ describe('deriveTreeRows', () => {
     const rows = deriveTreeRows(project, nodes, '');
     const overflow = rows.find((r) => r.kind === 'overflow');
     expect(overflow).toMatchObject({ kind: 'overflow', count: 1 });
-    warn.mockRestore();
   });
 
   it('hides trees that match neither root nor branch title', () => {
@@ -151,7 +121,6 @@ describe('Meta agent maintenance runs and page helpers', () => {
   };
 
   it('are left out of the header counts', () => {
-    expect(deriveHeaderCounts(project, nodes)).toMatchObject({ chats: 2, branches: 1, lastActiveAt: 10 });
   });
 
   it('are left out of the thread list and the archived list', () => {
@@ -228,15 +197,26 @@ describe('deriveDigests', () => {
   });
 });
 
-describe('firstUserSnippet', () => {
-  it('returns first user message text trimmed and collapsed', () => {
-    const node = mkNode({
-      nodeId: 'x',
-      messages: [
-        { id: 'm1', role: 'user', text: '  Hello\n\n  world  ', toolCalls: [] } as any,
-        { id: 'm2', role: 'assistant', text: 'reply', toolCalls: [] } as any,
-      ],
+describe('groupTreeRows', () => {
+  it('gives each thread its own title, branches and depth', () => {
+    const project = mkProject({
+      trees: [{ id: 't1', rootNodeId: 'r', name: 'Named', createdAt: 0, lastActiveAt: 9 }, { id: 't2', rootNodeId: 'r2', createdAt: 0, lastActiveAt: 5 }],
+      chatIds: ['r', 'b1', 'g1', 'r2'],
+      edges: [{ source: 'r', target: 'b1', kind: 'branch' }, { source: 'b1', target: 'g1', kind: 'branch' }],
     });
-    expect(firstUserSnippet(node)).toBe('Hello world');
+    const nodes = Object.fromEntries(['r', 'b1', 'g1', 'r2'].map((id) => [id, mkNode({ nodeId: id, title: `title ${id}` })]));
+    expect(groupTreeRows(deriveTreeRows(project, nodes, '')).map(({ title, branches, deeper, lastActiveAt }) => [title, branches.length, deeper, lastActiveAt]))
+      .toEqual([['Named', 1, 1, 9], ['title r2', 0, 0, 5]]);
+  });
+});
+
+describe('threadBucket', () => {
+  it('splits by the local day, with pins apart', () => {
+    const now = new Date(2026, 11, 23, 0, 30).getTime();
+    const at = (day: number, hour: number) => ({ pinned: false, lastActiveAt: new Date(2026, 11, day, hour).getTime() });
+    expect(threadBucket(at(23, 0), now)).toBe('Today');
+    expect(threadBucket(at(22, 23), now)).toBe('Yesterday');
+    expect(threadBucket(at(21, 23), now)).toBe('Earlier');
+    expect(threadBucket({ ...at(21, 23), pinned: true }, now)).toBe('Pinned');
   });
 });

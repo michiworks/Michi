@@ -12,6 +12,7 @@ import type { MoveTargetWorkspace } from '../../state/moveTargets';
 import type { OpenState } from '../../state/sidebarSelectors';
 import { treeHasUnread, isNodeUnread, nodeAttention, subtreeAttention, type RowAttention } from '../../state/sidebarSelectors';
 import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
+import { byWaitStart, pendingWaitsOf } from '../../state/askUserSelectors';
 import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import { descendants } from '../../state/tree';
 import { isSidebarConversationNode } from '../../state/conversationVisibility';
@@ -19,9 +20,10 @@ import { latestTreeTurn } from '../../state/treeOverview';
 import { interruptionCauseOfKind } from '../../state/turnInterruption';
 import { RemoteWorkspaceMark, useWorkspaceRemoteLabel } from '../WorkspaceLocation';
 import { sidebarRowGeom, rowPadding, caretKebabClearance, conversationRowBlock, CARD_FILL, CARD_FILL_SELECT, type RowGeom } from './sidebarRowStyle';
-import { UnreadDot, unreadTitleWeight, type UnreadMark } from './UnreadDot';
+import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
 import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
+import { permissionTool, waitLine } from './permissionCopy';
 import { useNewPanePulse } from './useNewPanePulse';
 import { useTreePrefetchIntent } from '../../state/treePrefetch';
 import { exportPanelEvent } from '../../state/appEvents';
@@ -39,22 +41,14 @@ const EMPTY_EDGES: readonly ProjectEdge[] = [];
 // Card-mode row fills live with the row geometry (sidebarRowStyle); re-exported for the rows that take them from here.
 export { CARD_FILL, CARD_FILL_SELECT } from './sidebarRowStyle';
 
-/** How far left of a card row's text the pin star's left edge sits: the 9px
- *  star and 3px of air. */
-export const PIN_MARK_LEAD = 12;
-
 /** Small star glyph marking a pinned row. Shared by ThreadRow (tree pin),
  *  BranchRow (node pin) and WorkspaceRow so every level reads identically.
- *  The phone drawer's card rows hang it in the gutter left of the text
- *  (`gutterLeft`, its left edge), where it takes no room from the title and
- *  stays put whatever the row's end shows. The desktop's rows start their
- *  text on the one spine and have no gutter (sidebarRowStyle `flush`), so
- *  there, as in classic rows and after a workspace name, it follows the text:
- *  at the title line's end, before the state word, and like that word it
- *  `yields` where the hover ⋯ lands (sidebar.css). Never in the flow in front
- *  of the text: there its 15px pushed a pinned thread's title past its own
- *  branches' 12px indent, so a pinned thread read as a level deeper. */
-export function PinMark({ gutterLeft, yields = false }: { gutterLeft?: string | number; yields?: boolean }) {
+ *  It follows the text: at the title line's end, before the state word, and
+ *  like that word it `yields` where the hover ⋯ lands (sidebar.css). Never in
+ *  front of the text: rows start on the one spine and have no gutter, so its
+ *  15px would push a pinned thread's title past its own branches' indent, and
+ *  a pinned thread read as a level deeper. */
+export function PinMark({ yields = false }: { yields?: boolean }) {
   return (
     <StarIcon
       aria-label="Pinned"
@@ -65,9 +59,6 @@ export function PinMark({ gutterLeft, yields = false }: { gutterLeft?: string | 
       style={{
         color: 'var(--term-select)',
         flexShrink: 0,
-        ...(gutterLeft === undefined
-          ? {}
-          : { position: 'absolute', left: gutterLeft, top: '50%', transform: 'translateY(-50%)' }),
       }}
     />
   );
@@ -100,8 +91,10 @@ interface Props {
   /** Click on the row body — activates the thread (does not toggle).
    *  Receives the click event so the parent can inspect modifiers. */
   onActivate: (e?: React.MouseEvent) => void;
-  /** Click on the chevron — toggles expand (does not activate). */
-  onToggleExpand: () => void;
+  /** Click on the chevron — toggles expand (does not activate). Without it
+   *  the row folds nothing and has no chevron: the phone drawer lists no
+   *  branches (ST-36), and a row there still sums up what its own hold. */
+  onToggleExpand?: () => void;
   /** Double-click on the row body: its root fills the pane strip (zoomRow). */
   onZoom?: () => void;
   actions: Actions;
@@ -110,16 +103,10 @@ interface Props {
   /** Other live workspaces this thread can be moved to. When empty/omitted,
    *  the "Move to workspace" section is hidden in the context menu. */
   moveTargets?: readonly MoveTargetWorkspace[];
-  /** Extra left indent in px, folded into the row's own paddingLeft so the box
-   *  (and its edge indicators) stay where they belong. Structure view passes a
-   *  step so a workspace's threads sit in from the workspace name. */
-  indent?: number;
   /** Workspace name shown as a second line INSIDE the row, card modes only.
    *  Recent passes it (its threads span workspaces); By workspace omits it
    *  because the workspace group header already says it. */
   subtitle?: string;
-  /** In the phone drawer, whose rows keep their own geometry (sidebarRowGeom). */
-  phoneDrawer?: boolean;
 }
 
 export default function ThreadRow({
@@ -134,9 +121,7 @@ export default function ThreadRow({
   actions,
   openState = 'none',
   moveTargets,
-  indent = 0,
   subtitle,
-  phoneDrawer = false,
 }: Props) {
   const { treeSelection, focusedNodeId, projects } = useChatProjects();
   const { clearTreeSelection } = useChatActions();
@@ -186,6 +171,8 @@ export default function ThreadRow({
   );
   const attention = useStructuralSelector(attentionSelector);
   const treeName = tree.name;
+  // The row has a caret, which opens and closes its branches.
+  const folds = hasBranches && !!onToggleExpand;
   // What the row shows of its root, as primitives: a streamed chunk replaces
   // the node but leaves these fields and the structure version alone, so it
   // re-renders no row.
@@ -216,14 +203,25 @@ export default function ThreadRow({
   const [moveOpen, setMoveOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const renameRef = useRef<HTMLInputElement>(null);
-  const geom = sidebarRowGeom(phoneDrawer);
+  const geom = sidebarRowGeom();
   // The current or menu-open row keeps its ⋯ showing; its right padding keeps
   // the title, workspace line and state chip from running under it. (A caret,
   // when there is one, already keeps that room.)
-  const paddingClearsKebab = geom.isCard && (isActive || !!menu) && !hasBranches;
+  const paddingClearsKebab = geom.isCard && (isActive || !!menu) && !folds;
   // A card with a workspace line says its state there, after the name; a
   // one-line row says it after its title.
   const twoLine = geom.isCard && geom.subtitleInRow && !!workspaceName;
+  // What it waits for, in the wait's own words (owner 2026-12-23): the longest
+  // wait among the conversations `attention` speaks for. Empty for a wait whose
+  // words this window does not hold (useWaitingOnYouNodeIds), which stays "Needs you".
+  const asking = twoLine && attention === 'waiting';
+  const asksSelector = useCallback((nodes: Record<string, ChatNodeState>): string => {
+    if (!asking) return '';
+    const below = expanded ? [] : descendants(rootNodeId, projectEdges, (id) => !nodes[id]?.deletedAt && isSidebarConversationNode(nodes[id]));
+    const wait = [rootNodeId, ...below].flatMap((id) => pendingWaitsOf(id, nodes[id])).sort(byWaitStart)[0];
+    return wait ? waitLine(wait, permissionTool(nodes[wait.nodeId]?.messages ?? [], wait.toolCallId)) : '';
+  }, [asking, expanded, rootNodeId, projectEdges]);
+  const asks = useStructuralSelector(asksSelector);
   const newPanePulse = useNewPanePulse(tree.rootNodeId);
   // Same rule in every mode: the rail is a SUMMARY for a collapsed subtree, so
   // it's suppressed once the row is expanded and each branch speaks for itself.
@@ -281,9 +279,9 @@ export default function ThreadRow({
         tabIndex={0}
         className="t-row-focus"
         // Its title (and workspace), not the ⋯ inside it.
-        aria-label={attentionLabel([label, workspaceName, workspaceName ? remoteLabel ?? undefined : undefined, temporary && 'temporary chat', branchCount > 0 && `${branchCount} ${branchCount === 1 ? 'branch' : 'branches'}`], attention)}
+        aria-label={attentionLabel([label, workspaceName, workspaceName ? remoteLabel ?? undefined : undefined, temporary && 'temporary chat', branchCount > 0 && `${branchCount} ${branchCount === 1 ? 'branch' : 'branches'}`], attention, asks)}
         aria-current={isActive ? 'true' : undefined}
-        aria-expanded={hasBranches ? expanded : undefined}
+        aria-expanded={folds ? expanded : undefined}
         active={isActive || selected}
         onClick={(e) => {
           if (renaming) return;
@@ -296,8 +294,8 @@ export default function ThreadRow({
           if (renaming) return;
           rowKeyDown(e, {
             activate: () => onActivate(),
-            expanded: hasBranches ? expanded : undefined,
-            toggle: hasBranches ? onToggleExpand : undefined,
+            expanded: folds ? expanded : undefined,
+            toggle: folds ? onToggleExpand : undefined,
             openMenu: (anchor) => setMenu(anchor),
           });
         }}
@@ -321,11 +319,11 @@ export default function ThreadRow({
           // resolves the title onto a fixed absolute spine.
           ...(geom.isCard
             ? {
-                ...conversationRowBlock(geom),
-                paddingLeft: rowPadding(geom, indent).paddingLeft,
+                ...conversationRowBlock(),
+                paddingLeft: rowPadding(geom).paddingLeft,
                 paddingRight: paddingClearsKebab
-                  ? `calc(${rowPadding(geom, indent).paddingRight} + ${caretKebabClearance(geom)}px)`
-                  : rowPadding(geom, indent).paddingRight,
+                  ? `calc(${rowPadding(geom).paddingRight} + ${caretKebabClearance(geom)}px)`
+                  : rowPadding(geom).paddingRight,
               }
             : {
                 padding: 'var(--sb-row-py, 4px) calc(10px + var(--sb-inset, 0px)) var(--sb-row-py, 4px) calc(8px + var(--sb-inset, 0px))',
@@ -350,7 +348,7 @@ export default function ThreadRow({
               }),
           // The fill marks the current row. Only unread titles change emphasis.
           color: ownUnread ? 'var(--term-fg)' : 'var(--term-mid)',
-          fontWeight: unreadMark !== 'none' ? unreadTitleWeight(geom) : 400,
+          fontWeight: unreadMark !== 'none' ? UNREAD_TITLE_WEIGHT : 400,
           fontSize: 'var(--sb-fs, var(--fs-xl))',
           fontFamily: 'var(--ui-font)',
           position: 'relative',
@@ -365,22 +363,17 @@ export default function ThreadRow({
               : { display: 'contents' }
           }
         >
-        {/* Card modes in the phone drawer: the star hangs in the gutter just
-            left of the title, anchored to this title line so it centres on it
-            (the desktop's follows the title, below); unread is the rail's
-            (SidebarOpenRail). Classic: the line is display:contents, so the
-            dot anchors to the Row and lands in its left padding, before the
-            chevron. */}
-        {geom.isCard
-          ? !geom.flush && !!tree.pinnedAt && <PinMark gutterLeft={-PIN_MARK_LEAD} />
-          : <UnreadDot mark={unreadMark} left="calc(1px + var(--sb-inset, 0px))" />}
+        {/* Card modes: unread is the rail's (SidebarOpenRail). Classic: the line
+            is display:contents, so the dot anchors to the Row and lands in its
+            left padding, before the chevron. */}
+        {!geom.isCard && <UnreadDot mark={unreadMark} left="calc(1px + var(--sb-inset, 0px))" />}
         {geom.chevronLeading && (
           <Chevron
             expanded={expanded}
-            visible={hasBranches}
+            visible={folds}
             onClick={(e) => {
               e.stopPropagation();
-              if (hasBranches) onToggleExpand();
+              if (folds) onToggleExpand();
             }}
           />
         )}
@@ -412,7 +405,7 @@ export default function ThreadRow({
           {temporary && <TemporaryChatGlyph />}
           <span
             className="sb-row-title"
-            data-kebab-cleared={paddingClearsKebab || hasBranches || undefined}
+            data-kebab-cleared={paddingClearsKebab || folds || undefined}
             data-provisional={provisional || undefined}
             style={{
               flex: 1,
@@ -428,10 +421,10 @@ export default function ThreadRow({
             <LabelSwap k={durable ? 'durable' : 'provisional'} layerStyle={provisional ? PROVISIONAL_LABEL_STYLE : undefined}>{label}</LabelSwap>
           </span>
         </>)}
-        {/* The desktop's star: at the title line's end, before the state word, giving way to the hover ⋯ as that word does. */}
-        {geom.isCard && geom.flush && !!tree.pinnedAt && <PinMark yields={!hasBranches && !paddingClearsKebab} />}
+        {/* The star: at the title line's end, before the state word, giving way to the hover ⋯ as that word does. */}
+        {geom.isCard && !!tree.pinnedAt && <PinMark yields={!folds && !paddingClearsKebab} />}
         {!twoLine && (
-          <RowAttentionChip attention={attention} yields={!(geom.isCard && hasBranches) && !paddingClearsKebab} />
+          <RowAttentionChip attention={attention} yields={!(geom.isCard && folds) && !paddingClearsKebab} />
         )}
         {!geom.isCard && !!tree.pinnedAt && <PinMark />}
         {prefs.showSidebarTimestamps && (
@@ -446,6 +439,7 @@ export default function ThreadRow({
         {twoLine && (
           <div
             data-row-workspace=""
+            data-asks={asks ? '' : undefined}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -453,7 +447,7 @@ export default function ThreadRow({
               marginTop: 2,
               // A state at the line's end keeps clear of the hover ⋯; the name
               // shrinks first. The current row's padding, or a caret, already does.
-              ...(!hasBranches && !paddingClearsKebab
+              ...(!folds && !paddingClearsKebab
                 ? { marginRight: caretKebabClearance(geom) }
                 : {}),
               fontSize: 'var(--sb-ts-fs, var(--fs-md))',
@@ -470,7 +464,7 @@ export default function ThreadRow({
             {remoteLabel && <RemoteWorkspaceMark label={remoteLabel} />}
             {/* No summary after the name (owner 2026-12-21): only what needs the user. */}
             {attention !== 'none'
-              && <RowAttentionChip attention={attention} sep label={attention === 'failed' ? 'Turn failed' : undefined} />}
+              && <RowAttentionChip attention={attention} sep label={attention === 'failed' ? 'Turn failed' : asks || undefined} />}
           </div>
         )}
         </div>
@@ -483,8 +477,8 @@ export default function ThreadRow({
 
             The right margin clears the kebab — see caretKebabClearance, which
             derives it per mode from that mode's own right padding. */}
-        {geom.isCard && hasBranches && (
-          <CardCaret expanded={expanded} geom={geom} onToggle={onToggleExpand} rowPy={conversationRowBlock(geom).paddingTop} />
+        {geom.isCard && folds && (
+          <CardCaret expanded={expanded} geom={geom} onToggle={onToggleExpand} rowPy={conversationRowBlock().paddingTop} />
         )}
         <RowKebab
           open={!!menu}
@@ -529,7 +523,7 @@ export default function ThreadRow({
  * the row end, `--sb-caret-w` square (24px with a mouse, 40px on touch,
  * sidebar.css), so a hit on it only folds the card and the title ends before
  * it (ST-21). A hit anywhere else on the row opens it. A finger on it presses
- * the column alone (sidebar.css), never the row or its long press (ST-36).
+ * the column alone (sidebar.css), never the row or its long press.
  */
 export function CardCaret({ expanded, geom, onToggle, innerState = 'none', rowPy = 'var(--sb-row-py, 4px)' }: {
   expanded: boolean; geom: RowGeom; onToggle: () => void; innerState?: InnerBranchState;
@@ -557,9 +551,8 @@ export function CardCaret({ expanded, geom, onToggle, innerState = 'none', rowPy
         // Keeps clear of the hover-revealed ⋯ — see caretKebabClearance. Without
         // hover there is no ⋯ to clear (sidebar.css).
         marginRight: `var(--sb-caret-mr, ${caretKebabClearance(geom)}px)`,
-        // The phone drawer draws a larger, brighter › (mobile.css).
-        fontSize: 'var(--sb-caret-fs, var(--fs-xs))',
-        color: 'var(--sb-caret-color, var(--term-muted))',
+        fontSize: 'var(--fs-xs)',
+        color: 'var(--term-muted)',
         cursor: 'pointer',
       }}
     >

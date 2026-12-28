@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatNodeState, Project } from '../chatTypes';
 import { countUnread } from '../sidebarSelectors';
-import { HOME_NOW_ROWS, firstSentence, selectHomeSinceYouLeft, selectHomeStillGoing } from './homeNow';
+import { HOME_NOW_ROWS, selectHomeSinceYouLeft, selectHomeStillGoing } from './homeNow';
 
 const node = (id: string, extra: Partial<ChatNodeState> = {}): ChatNodeState =>
   ({ nodeId: id, chatId: null, projectId: 'p1', kind: 'chat', title: id, messages: [], followUps: [], status: 'idle', ...extra }) as ChatNodeState;
@@ -72,15 +72,5 @@ describe('selectHomeStillGoing', () => {
     store.b = { ...store.b, pendingPermission: { requestId: 1, title: 'Bash', options: [] } } as ChatNodeState;
     expect(selectHomeStillGoing(projects(), store, new Set(['a2'])).map((row) => row.nodeId)).toEqual(['a']);
     expect(HOME_NOW_ROWS).toBe(3);
-  });
-});
-
-describe('firstSentence', () => {
-  it('stops at the first sentence end, not at a dot inside a word, and keeps a line with none whole', () => {
-    expect(firstSentence('Fixed index.css in v1.2. Then ran the tests.')).toBe('Fixed index.css in v1.2.');
-    expect(firstSentence('  Looked at\nthe logs  ')).toBe('Looked at the logs');
-    expect(firstSentence('修好了！还剩一个。')).toBe('修好了！');
-    expect(firstSentence('   ')).toBeNull();
-    expect(firstSentence(null)).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import React from 'react';
 import { AnimatePresence } from 'motion/react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ createPage: vi.fn(), getMaintenance: vi.fn(), excludeSpace: vi.fn(), firstRun: vi.fn() }));
@@ -26,6 +26,12 @@ vi.mock('../../../services/api/pageMaintenance', () => ({ getPageMaintenance: mo
 import SpacesPage, { CreateSpaceDialog } from './SpacesPage';
 import { act } from '@testing-library/react';
 import { requestWorkspaceHome } from '../../../state/pages/workspaceHomeNav';
+
+/** Picks an option from one of the form's menus. */
+function choose(field: string, option: string) {
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${field} `) }));
+  fireEvent.click(within(screen.getByRole('menu', { name: field })).getByRole('menuitemradio', { name: option }));
+}
 
 describe('Spaces main area', () => {
   it('shows All tasks', async () => {
@@ -65,12 +71,12 @@ describe('Spaces main area', () => {
     mocks.createPage.mockResolvedValue({ id: 'remote-page', workspaceId: 'remote-ws' });
     const onCreated = vi.fn();
     render(<CreateSpaceDialog activeWorkspaceId="ws-local" onClose={vi.fn()} onCreated={onCreated} />);
-    fireEvent.change(screen.getByLabelText('Backend'), { target: { value: 'remote-1' } });
-    fireEvent.change(screen.getByLabelText('Workspace'), { target: { value: 'remote-ws' } });
-    fireEvent.click(screen.getByRole('checkbox'));
+    choose('Backend', 'Research server');
+    choose('Workspace', 'Remote workspace');
+    fireEvent.click(screen.getByRole('switch', { name: 'Keep up to date from threads' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Field notes' } });
-    fireEvent.change(screen.getByLabelText('Starting point'), { target: { value: 'research' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create page' }));
+    choose('Start from', 'Research');
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(mocks.createPage).toHaveBeenCalledWith(
       { workspaceId: 'remote-ws', title: 'Field notes', template: 'research' },
       { backendConnectionId: 'remote-1', workspaceId: 'remote-ws' },
@@ -105,12 +111,23 @@ describe('Spaces main area', () => {
     await waitFor(() => expect(document.querySelector('.ui-modal-positioner')).toBeNull());
   });
 
+  it('gives Escape to an open menu first, then to the dialog', async () => {
+    const onClose = vi.fn();
+    render(<CreateSpaceDialog activeWorkspaceId="ws-local" onClose={onClose} onCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Start from / }));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('menu', { name: 'Start from' })).toBeNull());
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('cannot be closed while the page is being created', async () => {
     mocks.createPage.mockReturnValue(new Promise(() => {}));
     const onClose = vi.fn();
     render(<CreateSpaceDialog activeWorkspaceId="ws-local" onClose={onClose} onCreated={vi.fn()} />);
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Field notes' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await screen.findByRole('button', { name: 'Creating…' });
     expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
     fireEvent.keyDown(window, { key: 'Escape' });

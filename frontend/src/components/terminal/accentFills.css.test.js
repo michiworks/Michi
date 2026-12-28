@@ -33,7 +33,7 @@ function rule(path, selector) {
 // fill and an ink that read with every accent on offer ("the accent button" in
 // tokens.test.ts); a fill that carries ink reads that pair, never the bare accent.
 // The primary button is not one of them (owner 2026-12-23): it and its copies read
-// --term-primary-btn-* (buttonStates.css.test.js), and take this pair on the phone layout only.
+// --term-primary-btn-* (buttonStates.css.test.js), on the phone layout too.
 const FILL = 'var(--term-accent-btn-bg)';
 const INK = 'var(--term-accent-btn-fg)';
 const HOVER = 'var(--term-accent-btn-hover)';
@@ -41,7 +41,6 @@ const T = 'components/terminal';
 
 describe('accent fills that carry ink', () => {
   it.each([
-    [`${T}/companion/companion.css`, '.companion-tab__count'],
     [`${T}/companion/companion.css`, '.companion-topbar-btn__badge'],
     [`${T}/backendTerminal.css`, '.terminal-keybar__key--armed'],
     [`${T}/pages/Profile.tsx`, '.phero__avatar--initials'],
@@ -53,18 +52,23 @@ describe('accent fills that carry ink', () => {
     expect(body).toMatch(new RegExp(`(?<![-\\w])color: ${INK.replace(/[()]/g, '\\$&')};`));
   });
 
-  it('hovers the phone layout\'s primary button to the accent button\'s hover fill, which steps away from its ink', () => {
-    // The one hover of an accent fill left in a sheet; index.css hands the primary button the three together.
-    const restored = rulesOf(read('index.css')).filter(({ body }) => body.includes(`--term-primary-btn-hover: ${HOVER};`));
-    expect(restored).toHaveLength(1);
-    expect(restored[0].body).toBe(`--term-primary-btn-bg: ${FILL}; --term-primary-btn-fg: ${INK}; --term-primary-btn-hover: ${HOVER};`);
+  it('hands the primary button no accent fill, on the phone layout either (owner 2026-12-23)', () => {
+    // index.css used to give the phone's primary button the accent pair and its hover fill together.
+    const handed = rulesOf(read('index.css')).filter(({ body }) => /--term-primary-btn-(?:bg|fg|hover): var\(--term-accent-btn-/.test(body));
+    expect(handed).toEqual([]);
   });
 
-  it('keeps the command palette\'s matches readable on their surface', () => {
+  it('writes a Michi panel tab\'s count as a plain number in the accent\'s text colour, with no fill (owner 2026-12-23)', () => {
+    const count = rule(`${T}/companion/companion.css`, '.companion-tab__count');
+    expect(count).toContain('color: var(--term-accent-text);');
+    expect(count).not.toContain('background');
+  });
+
+  it('marks the command palette\'s matches in bold text colour, not in the accent (owner 2026-12-23)', () => {
     const palette = read(`${T}/CommandPalette.tsx`);
-    expect(palette).toContain(`const MATCH_INK = { background: '${FILL}', color: '${INK}' } as const;`);
-    expect(palette.match(/<mark [^>]*\.\.\.MATCH_INK/g)).toHaveLength(1);
-    expect(rule('components/ui/Menu.css', '.palette-match')).toContain('color: var(--term-accent-text);');
+    expect(palette).not.toContain('--term-accent');
+    expect(rule('components/ui/Menu.css', '.palette-match')).toContain('color: var(--term-fg);');
+    expect(rule('components/ui/Menu.css', '.palette-match')).toContain('font-weight: 600;');
   });
 
   it('draws a switch\'s knob and a checkbox\'s tick as the ink on that fill, so an on switch and a ticked box show with any accent', () => {

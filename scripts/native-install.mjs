@@ -5,7 +5,7 @@
 // Linux prebuild, so npm compiles it with node-gyp at install time. node-gyp
 // rejects the Python 3.7 some hosts default to, and npm drops an optional
 // dependency whose build fails without failing the install. This points
-// node-gyp at a newer Python on PATH, then says so in the install log when
+// node-gyp at a newer Python it can find, then says so in the install log when
 // node-pty still does not load, instead of leaving only an "Unavailable" row.
 
 import { spawnSync } from 'node:child_process';
@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NEWER_PYTHONS = ['python3.13', 'python3.12', 'python3.11', 'python3.10', 'python3.9', 'python3.8'];
 
-export function nodeGypEnvironment(env = process.env, pythonAtLeast38 = defaultPythonAtLeast38, findExecutable = findOnPath) {
+export function nodeGypEnvironment(env = process.env, pythonAtLeast38 = defaultPythonAtLeast38, findExecutable = findPython) {
   if (process.platform === 'win32' || env.npm_config_python || env.PYTHON || pythonAtLeast38(env)) return env;
   for (const name of NEWER_PYTHONS) {
     const found = findExecutable(name, env);
@@ -30,8 +30,20 @@ function defaultPythonAtLeast38(env) {
   return result.status === 0;
 }
 
-function findOnPath(name, env) {
-  for (const dir of (env.PATH ?? '').split(path.delimiter)) {
+/**
+ * Where a newer Python lives when PATH does not name it. The desktop app
+ * updates a remote machine over a non-interactive SSH shell, whose PATH held
+ * only Python 3.7 on 2026-12-21 while uv had a 3.12.
+ */
+function pythonDirsOffPath(env) {
+  const uv = env.HOME ? path.join(env.HOME, '.local/share/uv/python') : null;
+  let versions = [];
+  try { if (uv) versions = readdirSync(uv); } catch { /* no uv Pythons */ }
+  return versions.map((version) => path.join(uv, version, 'bin'));
+}
+
+export function findPython(name, env) {
+  for (const dir of [...(env.PATH ?? '').split(path.delimiter), ...pythonDirsOffPath(env)]) {
     if (!dir) continue;
     const candidate = path.join(dir, name);
     if (existsSync(candidate)) return candidate;

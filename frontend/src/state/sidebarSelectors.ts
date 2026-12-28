@@ -1,6 +1,6 @@
 import type { Prefs } from './prefs';
 import type { Tree, ChatNodeState, ProjectEdge, Project } from './chatTypes';
-import { buildBranchChildrenOf, isBranchEdge, type TreeNode } from './tree';
+import { buildBranchChildrenOf, type TreeNode } from './tree';
 import { cachedBranchChildrenOf, cachedBranchTargetsOf } from './branchChildrenCache';
 import { isSystemWorkspace } from './assistant/systemWorkspace';
 import { isSidebarConversationNode, isSidebarListedThread, isVisibleConversationNode } from './conversationVisibility';
@@ -104,30 +104,6 @@ export function orderPinnedFirst(root: TreeNode, pinnedAt: NodePinnedAt): TreeNo
     return { ...node, children: [...pinned, ...unpinned] };
   };
   return visit(root);
-}
-
-/**
- * The phone drawer's branch level (ST-36): every branch under `root`,
- * however deep, as a childless child of it, oldest first by when its branch
- * edge was made (edges with no time first, in tree order), pinned ones on
- * top as in any sibling group.
- */
-export function flattenBranches(root: TreeNode, edges: readonly ProjectEdge[], pinnedAt?: NodePinnedAt): TreeNode {
-  const madeAt = new Map<string, number>();
-  for (const edge of edges) {
-    if (isBranchEdge(edge) && edge.createdAt !== undefined) madeAt.set(edge.target, edge.createdAt);
-  }
-  const ids: string[] = [];
-  const visit = (node: TreeNode) => {
-    for (const child of node.children) {
-      ids.push(child.nodeId);
-      visit(child);
-    }
-  };
-  visit(root);
-  ids.sort((a, b) => (madeAt.get(a) ?? 0) - (madeAt.get(b) ?? 0));
-  const flat: TreeNode = { ...root, children: ids.map((nodeId) => ({ nodeId, depth: 1, children: [] })) };
-  return pinnedAt ? orderPinnedFirst(flat, pinnedAt) : flat;
 }
 
 export type OpenState = 'none' | 'idle' | 'streaming';
@@ -259,8 +235,8 @@ type AttentionFacts = Pick<
  * A node's RowAttention. Waiting holds while the request is open, focused
  * or not, as running does: a permission request or a question of its running
  * turn, or a question held open for it after its turn (`questions`,
- * useWaitingOnYouNodeIds): a backend's, as for a reply whose form, poll,
- * choice or buttons wait on an answer, or one of its Agent Runs'. Failed needs a failure time newer than the
+ * useWaitingOnYouNodeIds): a backend's, as for a reply whose form, poll or
+ * choice waits on an answer, or one of its Agent Runs' or workflows'. Failed needs a failure time newer than the
  * user's last view of the node and inside FAILED_MARK_MS, and the node not
  * focused: looking at it clears it. Focus stamps viewedAt (chatStore), and so
  * does a pane on screen while the window is in front (useFailureSeen.ts). A turn
@@ -310,21 +286,6 @@ export function subtreeAttention(
 /** The stronger of two attentions (`waiting > failed > none`). */
 export function maxAttention(a: RowAttention, b: RowAttention): RowAttention {
   return ATTENTION_RANK[b] > ATTENTION_RANK[a] ? b : a;
-}
-
-/** Attention a collapsed branch hides: the max over the sub-branches below it. */
-export function hiddenBranchAttention(
-  children: readonly TreeNode[],
-  perNode: (nodeId: string) => RowAttention,
-): RowAttention {
-  let best: RowAttention = 'none';
-  const stack = [...children];
-  while (stack.length > 0 && best !== 'waiting') {
-    const child = stack.pop()!;
-    best = maxAttention(best, perNode(child.nodeId));
-    stack.push(...child.children);
-  }
-  return best;
 }
 
 /**
@@ -621,26 +582,6 @@ export function treeHasUnread(
     if (node?.deletedAt) continue;
     if (node && isSidebarConversationNode(node) && isNodeUnread(node, focusedNodeId)) return true;
     for (const child of children.get(id) ?? []) stack.push(child);
-  }
-  return false;
-}
-
-/**
- * True iff any branch below `children`, at any depth, is unread. Drives the
- * unread ring on a COLLAPSED branch row, whose sub-branches are hidden; an
- * expanded row's children show their own dots instead.
- */
-export function branchSubtreeHasUnread(
-  children: readonly TreeNode[],
-  nodes: Record<string, ChatNodeState>,
-  focusedNodeId: string | null,
-): boolean {
-  const stack = [...children];
-  while (stack.length > 0) {
-    const child = stack.pop()!;
-    const node = nodes[child.nodeId];
-    if (node && isSidebarConversationNode(node) && isNodeUnread(node, focusedNodeId)) return true;
-    for (const grandchild of child.children) stack.push(grandchild);
   }
   return false;
 }

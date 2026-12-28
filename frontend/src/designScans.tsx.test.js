@@ -317,7 +317,7 @@ const SCANS = [
     key: 'TK-10 font size under 12px',
     id: 'TK-10',
     rule: 'No interface text is set below 12px: not by an inline `fontSize`, a `fontSize` attribute, a `text-[…px]` class, a size in a CSS string or a custom property a font size reads; a size that shrinks from another (`0.88em`) has a floor, `max(12px, …)`.',
-    fix: "write 'var(--fs-md)', the smallest step of the type scale (13px; 12px on a phone), or 'max(12px, 0.88em)' for a relative size, and give the element the room its text needs instead of shrinking the text.",
+    fix: "write 'var(--fs-md)', the smallest step of the type scale (13px, on the desktop and the phone), or 'max(12px, 0.88em)' for a relative size, and give the element the room its text needs instead of shrinking the text.",
     find: (file, { sizeProps = new Set() } = {}) => {
       const sizes = new Set([...sizeProps, ...fontSizeProperties([], [file.text])]);
       return [

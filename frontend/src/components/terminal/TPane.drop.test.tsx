@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { render, fireEvent, act, screen } from '@testing-library/react';
 import TPane from './TPane';
+import { BOT_MAIN_CAPABILITIES } from './paneCapabilities';
 import { paneFileDropTarget } from './paneFileDropTargets';
 import type { ChatNodeState } from '../../state/chatTypes';
 import type { MentionRecord } from '../../lib/mentions';
@@ -370,6 +371,50 @@ describe('TPane composer draft freshness', () => {
     expect(options.displayText).toContain('first passage');
     expect(options.displayText).toContain('use cobalt\n\nask @node:n2');
     expect(options.userMetadata.attachments).toEqual([shot]);
+  });
+
+  describe('in a Bot\'s conversation, where a message joins the running reply by itself', () => {
+    const queued = (id: string) => ({ id, value: id, mentions: [], attachments: [], queuedAt: 1 });
+    const reply = (text: string) => ({ id: 'a1', role: 'assistant' as const, text: '', toolCalls: [], streaming: true,
+      blocks: text ? [{ id: 'b1', kind: 'answer' as const, rawText: text }] : [] });
+    const pane = () => <TPane nodeId="n1" embedded capabilities={{ ...BOT_MAIN_CAPABILITIES }} />;
+    beforeEach(() => { mockNode.status = 'streaming'; mockCanSteer = true; });
+    afterEach(() => { mockNode.messages = []; });
+
+    it('steers it once the reply has begun, and not before', async () => {
+      mockNode.messages = [reply('')]; mockNode.pendingQueued = [queued('q1')];
+      const view = render(pane());
+      await act(async () => {});
+      expect(steerMessageFn).not.toHaveBeenCalled();
+      mockNode.messages = [reply('Working')];
+      await act(async () => { view.rerender(pane()); });
+      expect(steerMessageFn).toHaveBeenCalledTimes(1);
+      expect(steerMessageFn.mock.calls[0][3]).toEqual(['q1']);
+    });
+
+    it('leaves a refused one queued without an error, and tries again with the next message', async () => {
+      const { toast } = await import('sonner');
+      const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '' as any);
+      steerMessageFn.mockResolvedValue(false);
+      mockNode.messages = [reply('Working')]; mockNode.pendingQueued = [queued('q1')];
+      const view = render(pane());
+      await act(async () => {});
+      await act(async () => { view.rerender(pane()); });
+      expect(steerMessageFn).toHaveBeenCalledTimes(1);
+      expect(errorSpy).not.toHaveBeenCalled();
+      mockNode.pendingQueued = [queued('q1'), queued('q2')];
+      await act(async () => { view.rerender(pane()); });
+      expect(steerMessageFn).toHaveBeenCalledTimes(2);
+      expect(steerMessageFn.mock.calls[1][3]).toEqual(['q1', 'q2']);
+      errorSpy.mockRestore();
+    });
+
+    it('leaves an ordinary conversation\'s message queued', async () => {
+      mockNode.messages = [reply('Working')]; mockNode.pendingQueued = [queued('q1')];
+      render(<TPane nodeId="n1" />);
+      await act(async () => {});
+      expect(steerMessageFn).not.toHaveBeenCalled();
+    });
   });
 
   it('says the messages stay queued when the runtime does not take the steer', async () => {

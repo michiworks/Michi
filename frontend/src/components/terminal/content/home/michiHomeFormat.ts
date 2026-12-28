@@ -3,9 +3,8 @@ import { MONTHS, formatMichiAgo } from '../michiFormat';
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /**
- * Home's eyebrow: `Tue, Oct 20 · last looked 3h ago` (sentence case on the
- * desktop; the phone's caption style uppercases it). The last-looked part is left off until Home has been left
- * once.
+ * Home's eyebrow: `Tue, Oct 20 · last looked 3h ago` (sentence case). The
+ * last-looked part is left off until Home has been left once.
  */
 export function michiHomeEyebrow(now: number, homeSince: number | null): string {
   const d = new Date(now);

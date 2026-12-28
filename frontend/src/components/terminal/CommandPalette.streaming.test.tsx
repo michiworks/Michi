@@ -54,6 +54,9 @@ vi.mock('../../state/chatStore', async () => {
   };
 });
 
+// The two sets a conversation row's state reads, as the sidebar's rows do: none here.
+vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set<string>() }));
+vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null,
   usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }),
@@ -91,7 +94,7 @@ describe('CommandPalette while a reply streams', () => {
 
   it('keeps the highlighted row and the list scroll across streamed updates', () => {
     render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
-    const input = screen.getByPlaceholderText('Search chats, commands, messages…');
+    const input = screen.getByPlaceholderText('Find or do anything');
     const first = activeRow();
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'ArrowDown' });
@@ -107,7 +110,7 @@ describe('CommandPalette while a reply streams', () => {
 
   it('still puts the highlight back on its opening row when the query changes', () => {
     render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
-    const input = screen.getByPlaceholderText('Search chats, commands, messages…');
+    const input = screen.getByPlaceholderText('Find or do anything');
     const first = activeRow();
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     expect(activeRow()).not.toBe(first);

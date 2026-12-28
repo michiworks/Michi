@@ -400,14 +400,13 @@ export async function openScriptChat(page: Page, run: WorkflowRunDtoV1, opts: {
   return { message, requests, errors, feed };
 }
 
-/** Open the Background work drawer from the run under the reply (its one line once it ended, its card until then), and its workflow card. */
+/** Open the Background work drawer from the run under the reply (its one line once it ended, its card until then): a row opened in place has the way there. */
 export async function openDrawerCard(page: Page, message: Locator): Promise<{ drawer: Locator; card: Locator }> {
-  // A run that ended is one line, a button. On a card, the name in the header: the card's centre can fall on an approval, which keeps its clicks.
-  await message.getByTestId('workflow-run-line').getByRole('button')
-    .or(message.getByTestId('workflow-run-card').locator('.workflow-run-card__name')).click();
+  await message.getByTestId('workflow-run-line').or(message.getByTestId('workflow-run-card')).locator('button[aria-expanded]').first().click();
+  await message.getByRole('button', { name: 'Open in Background work' }).click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   await expect(drawer).toBeVisible();
-  const card = drawer.getByTestId('background-workflow-row');
+  const card = drawer.getByTestId('background-work-workflow');
   await expect(card).toBeVisible();
   return { drawer, card };
 }

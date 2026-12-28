@@ -12,9 +12,11 @@ import { isImeComposing } from '../../lib/ime';
 
 /**
  * The panel's root (`aside[data-assistant-panel][data-companion-panel]`,
- * DESIGN-v2 §1.1). Both marks count, so a panel carrying either is the panel.
+ * DESIGN-v2 §1.1). Both marks count, so a panel carrying either is the panel;
+ * so does its header's row, which stands in the topbar while it is docked
+ * (`data-companion-caption`).
  */
-const PANEL = '[data-assistant-panel], [data-companion-panel]';
+const PANEL = '[data-assistant-panel], [data-companion-panel], [data-companion-caption]';
 
 /** Focus is in the <name> panel (pane shortcuts such as ⌘W leave the grid alone). */
 export function isInAssistantPanel(element: Element | null): boolean {

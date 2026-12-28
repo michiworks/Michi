@@ -1,11 +1,12 @@
-import React, { Component, memo, useId, useRef, useState } from 'react';
+import React, { memo, useId, useRef, useState } from 'react';
 import { PAGE_CONTAINER_LIMITS, type MichiPageBlock } from 'michi-shared';
 import { PlusIcon } from '../../icons';
 import { MichiMenu, type MichiMenuEntry } from './MichiMenu';
 import { MenuPresence } from '../../../ContextMenu';
 import { tabStripKeyTarget } from '../../tabKeys';
 import type { BlockProps, BlockRenderer, MichiBlockCtx } from './blockTypes';
-import { blocksOf, clipWords, list, looseTitle, objects, str, typeLabel } from './michiPageModel';
+import { blocksOf, list, objects, str } from './michiPageModel';
+import { BlockBoundary, UnknownBlock } from './richBlock';
 import {
   CalloutBlock,
   CodeBlock,
@@ -82,34 +83,6 @@ function SlotAdd({ entries, label }: { entries: MichiMenuEntry[]; label: string 
       )}</MenuPresence>
     </div>
   );
-}
-
-/** One line saying what a block is, for types Michi does not draw. */
-export function UnknownBlock({ block }: { block: MichiPageBlock }) {
-  const loose = looseTitle(block);
-  const kind = typeLabel(typeof block.type === 'string' ? block.type : '');
-  return (
-    <p className="michi-doc-unknown" data-michi-block="unknown" data-type={block.type}>
-      {loose ? `${kind} · ${clipWords(loose, 80)}` : kind}
-    </p>
-  );
-}
-
-/** A block whose drawing throws shows its one-line label; the rest of the page goes on. */
-class BlockBoundary extends Component<{ block: MichiPageBlock; children: React.ReactNode }, { block: MichiPageBlock; failed: boolean }> {
-  state = { block: this.props.block, failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  static getDerivedStateFromProps(props: { block: MichiPageBlock }, state: { block: MichiPageBlock; failed: boolean }) {
-    return props.block === state.block ? null : { block: props.block, failed: false };
-  }
-
-  render() {
-    return this.state.failed ? <UnknownBlock block={this.props.block} /> : this.props.children;
-  }
 }
 
 function Slot({ blocks, ctx, owner, replace, name }: { blocks: MichiPageBlock[]; ctx: MichiBlockCtx; owner: MichiPageBlock; replace: (blocks: MichiPageBlock[]) => MichiPageBlock; name?: string }) {

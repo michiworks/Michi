@@ -12,6 +12,9 @@
  * a point of an image; a Markdown selection takes a note from the button
  * beside it, or at once while Pin is on.
  *
+ * On a page a Bot made (pageBot.ts) a saved note is said to the Bot at once,
+ * and the places it changed take their versions.
+ *
  * Full screen lays the same viewer over the whole window in one frame, as a
  * pane zoom swaps tracks (TR-41: a view switch), so a running HTML page keeps
  * its state. While it is up the viewer acts modal (TR-43): focus stays in it,
@@ -39,10 +42,12 @@ import { MaximizeIcon, MinimizeIcon, PinIcon } from '../icons';
 import { ResourceBody } from './ResourceBody';
 import { PageNotes } from './PageNotes';
 import { NotePins, type PinDraft } from './NotePins';
-import { isDone, moveNotes, openSpots, savedPageNotes } from './noteModel';
+import { isAgentNote, isDone, moveNotes, noteAnchor, noteText, openSpots, savedPageNotes, spotsWithEdits } from './noteModel';
 import { notesChatTarget, notesForChat } from './notesToChat';
 import { useNoteSpots, type PinnableKind } from './useNoteSpots';
 import { useNoteWriter } from './useNoteWriter';
+import { usePageBot } from './pageBot';
+import { useEditPreview } from './useEditPreview';
 import './pageview.css';
 
 const PAGE_KIND_LABEL: Record<PageKind, string> = {
@@ -62,7 +67,7 @@ const REPIN_HINT: Record<PinnableKind, string> = {
 
 const LIST_WIDTH = 340;
 
-export default function PageView({ item, page, state, readOnlyReason }: {
+export default function PageView({ item, page, state, readOnlyReason, hosted = false }: {
   item: PagePaneItem;
   /** The loaded saved page. */
   page: PageDto;
@@ -70,6 +75,8 @@ export default function PageView({ item, page, state, readOnlyReason }: {
   state: Pick<UsePageResult, 'apply' | 'error'>;
   /** Why the page cannot be written here, worded as PagePane words it; null when it can. */
   readOnlyReason: string | null;
+  /** The host's row over this one has its own way to a larger view, so this bar has none. */
+  hosted?: boolean;
 }) {
   const nodes = useChatNodesSnapshot();
   const { projects } = useChatProjects();
@@ -121,7 +128,11 @@ export default function PageView({ item, page, state, readOnlyReason }: {
   const source = savedPageSource(page);
   const kind = pageKindOf(page);
   const notes = useMemo(() => savedPageNotes(page), [page]);
-  const spots = useMemo(() => openSpots(notes), [notes]);
+  const bot = usePageBot();
+  const [fileText, setFileText] = useState<string | null>(null);
+  const { draw, ...versions } = useEditPreview(bot, fileText, notes);
+  const { edits } = versions;
+  const spots = useMemo(() => spotsWithEdits(openSpots(notes), edits, notes), [notes, edits]);
   const openCount = notes.filter((note) => !isDone(note)).length;
   const title = page.title || 'Untitled page';
   const readOnly = readOnlyReason !== null;
@@ -133,10 +144,30 @@ export default function PageView({ item, page, state, readOnlyReason }: {
   const fileTextRef = useRef<string | null>(null);
   const onText = useCallback((text: string) => {
     fileTextRef.current = text;
+    setFileText(text);
     void textSha256(text).then((hash) => { if (fileTextRef.current === text) setFileHash(hash); });
   }, []);
   const onFrameLoad = useCallback(() => setFrameLoads((count) => count + 1), []);
-  const resourceNotes = useMemo(() => ({ frameRef: setFrame, docRef: setDoc, imageRef: setImage, onText, onFrameLoad }), [onText, onFrameLoad]);
+  const resourceNotes = useMemo(() => ({ frameRef: setFrame, docRef: setDoc, imageRef: setImage, onText, onFrameLoad, draw }), [onText, onFrameLoad, draw]);
+
+  // The page's own id for a saved note comes with the page read after it: then it is said to the Bot.
+  const [toSay, setToSay] = useState<ReadonlyArray<{ text: string; key: string | null }>>([]);
+  useEffect(() => {
+    if (!bot || !toSay.length) return;
+    const left = toSay.filter(({ text, key }) => {
+      const note = notes.findLast((one) => {
+        const anchor = noteAnchor(one);
+        return !isAgentNote(one) && noteText(one).trim() === text.trim() && (anchor ? noteAnchorKey(anchor) : null) === key && !bot.standing.has(one.id);
+      });
+      if (!note) return true;
+      void bot.comment(note.id).then((said) => { if (!said && key) setActive(key); });
+      return false;
+    });
+    if (left.length !== toSay.length) setToSay(left);
+  }, [bot, notes, toSay]);
+  const onAdded = useCallback((text: string, anchor?: NoteAnchor) => {
+    if (bot) setToSay((was) => [...was, { text, key: anchor ? noteAnchorKey(anchor) : null }]);
+  }, [bot]);
 
   const stopPicking = useCallback(() => { setPicking(false); setRepin(null); }, []);
   /** Where a pick lands: a new pin's first note, or the new place of a lost spot's notes. */
@@ -253,6 +284,11 @@ export default function PageView({ item, page, state, readOnlyReason }: {
     return () => { document.removeEventListener('pointerdown', onPointer, true); window.removeEventListener('keydown', onKey); window.removeEventListener('resize', placeList); };
   }, [listOpen, phone, closeList, placeList]);
 
+  const openSpot = useCallback((key: string | null) => {
+    setActive(key);
+    // A phone's sheet covers the lower half: the place it is about goes above it.
+    if (key && phone && spots.some((spot) => spot.key === key && spot.edits)) reveal(key);
+  }, [phone, reveal, spots]);
   const showSpot = useCallback((key: string) => {
     closeList(false);
     setActive(key);
@@ -266,8 +302,8 @@ export default function PageView({ item, page, state, readOnlyReason }: {
     setPicking(true);
   }, [closeList]);
 
-  // The person's open notes, for the composer of the conversation beside the page.
-  const chat = listOpen && source ? notesChatTarget(item, openPanes, projects, nodes) : null;
+  // The person's open notes, for the composer of the conversation beside the page. A Bot has its own already.
+  const chat = listOpen && source && !bot ? notesChatTarget(item, openPanes, projects, nodes) : null;
   const chatNode = chat ? nodes[chat.nodeId] : undefined;
   const forChat = chatNode && source ? notesForChat(notes, { name: title, filePath: source.kind === 'file' ? source.path : source.url }, chatNode) : [];
   const toChat = chat && chatNode && forChat.length > 0 ? {
@@ -317,7 +353,7 @@ export default function PageView({ item, page, state, readOnlyReason }: {
           aria-controls={listOpen ? notesId : undefined} onClick={() => (listOpen ? closeList() : placeList())}>
           Notes{openCount > 0 && <>{' '}<span className="pv-bar__count">{openCount}</span></>}
         </button>
-        {!phone && (
+        {!phone && !hosted && (
           <HoverTip label={fullscreen ? 'Exit full screen' : 'Full screen'} kbd={fullscreen ? 'Esc' : undefined}>
             <button type="button" className="t-icon-btn" aria-label={fullscreen ? 'Exit full screen' : 'Full screen'}
               onClick={() => setFullscreen((on) => !on)}>
@@ -329,10 +365,10 @@ export default function PageView({ item, page, state, readOnlyReason }: {
       {readOnlyReason && <p className="pv-notice" role="status">{readOnlyReason}</p>}
       {state.error && <p className="pv-notice" role="alert">{state.error}</p>}
       <div className="pv-main">
-        <div ref={setBody} className="pv-body" data-missing={missing || undefined} data-picking={picking || undefined} data-pins={pinKind ?? undefined} onClick={onBodyClick}>
+        <div ref={setBody} className="pv-body" data-missing={missing || undefined} data-picking={picking || undefined} data-pins={pinKind ?? undefined} data-bot={bot ? '' : undefined} onClick={onBodyClick}>
           {source
             ? <ResourceBody workspaceId={item.workspaceId} source={source} mode="full" markdownSource={markdownSource} onMissing={setMissing}
-                notes={pinKind ? resourceNotes : undefined} />
+                notes={pinKind || bot ? resourceNotes : undefined} />
             : (
               <div className="pv-state" role="status">
                 <strong>Nothing to show</strong>
@@ -340,7 +376,8 @@ export default function PageView({ item, page, state, readOnlyReason }: {
               </div>
             )}
           {pinKind && (
-            <NotePins spots={spots} places={places} body={body} active={active} onActive={setActive}
+            <NotePins spots={spots} places={places} body={body} active={active} onActive={openSpot}
+              bot={bot} notes={notes} versions={versions} onAdded={onAdded}
               draft={draft} onDraftDone={(key) => { setDraft(null); if (key) setActive(key); }}
               selection={selection} onPinSelection={() => { if (selection) { setDraft(selection.draft); setSelection(null); } }}
               readOnly={readOnly} conversationTitle={conversationTitle} write={write} phone={phone} />
@@ -351,13 +388,13 @@ export default function PageView({ item, page, state, readOnlyReason }: {
       {phone ? (
         <BottomSheet open={listOpen} onClose={() => closeList(false)} aria-label="Notes">
           <PageNotes id={notesId} notes={notes} readOnly={readOnly} pinnable={canPin} places={pinKind ? places : null} sheet
-            conversationTitle={conversationTitle} write={write} onReveal={showSpot} onRepin={canPin ? repinSpot : undefined} toChat={toChat} onClose={() => closeList(false)} />
+            conversationTitle={conversationTitle} write={write} onReveal={showSpot} onRepin={canPin ? repinSpot : undefined} toChat={toChat} bot={bot} versions={versions} onAdded={onAdded} onClose={() => closeList(false)} />
         </BottomSheet>
       ) : listAt && (
         <PopoverSurface ref={listRef} top={listAt.top} right={listAt.right} width={LIST_WIDTH}
           maxHeight={`min(560px, calc(100vh - ${listAt.top + 12}px))`} escapeLayer="over" className="pv-listpop">
           <PageNotes id={notesId} notes={notes} readOnly={readOnly} pinnable={canPin} places={pinKind ? places : null}
-            conversationTitle={conversationTitle} write={write} onReveal={showSpot} onRepin={canPin ? repinSpot : undefined} toChat={toChat} onClose={() => closeList()} />
+            conversationTitle={conversationTitle} write={write} onReveal={showSpot} onRepin={canPin ? repinSpot : undefined} toChat={toChat} bot={bot} versions={versions} onAdded={onAdded} onClose={() => closeList()} />
         </PopoverSurface>
       )}
     </section>

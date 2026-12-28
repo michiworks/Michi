@@ -256,15 +256,17 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
     setMenu(null);
     const refocus = focusNearby(entries?.map(entryKey) ?? []);
     const [only] = entries ?? [];
-    const message = !entries
-      ? `Permanently delete all ${plural(total, 'item')} in Trash, including the contents of deleted workspaces? This can’t be undone.`
+    const contents = !entries
+      ? `${total === 1 ? 'Its 1 item is' : `All ${total} items are`} deleted, including the contents of deleted workspaces.`
       : entries.length > 1
-        ? `Permanently delete ${plural(entries.length, 'item')}${entries.some(entry => entry.kind === 'workspace') ? ', including the contents of deleted workspaces' : ''}? This can’t be undone.`
-        : `Permanently delete ${only.kind} “${entryTitle(only)}”${only.kind === 'workspace' ? ' and all of its contents' : only.kind === 'thread' ? ` (${plural(only.group.members.length, 'chat')})` : ` and ${plural(only.page.pages.length - 1, 'child page')}`}? This can’t be undone.`;
+        ? entries.some(entry => entry.kind === 'workspace') ? 'This includes the contents of deleted workspaces.' : ''
+        : only.kind === 'workspace' ? 'This workspace and all of its contents are deleted.'
+          : only.kind === 'thread' ? `This thread and its ${plural(only.group.members.length, 'chat')} are deleted.`
+            : only.page.pages.length > 1 ? `This page and its ${plural(only.page.pages.length - 1, 'child page')} are deleted.` : 'This page is deleted.';
     try {
       const confirmed = await confirmDialog({
-        title: !entries ? 'Empty Trash?' : entries.length > 1 ? `Delete ${plural(entries.length, 'item')} permanently?` : 'Delete permanently?',
-        message, confirmLabel: !entries ? 'Empty Trash' : 'Delete permanently', danger: true,
+        title: !entries ? 'Empty Trash?' : entries.length > 1 ? `Delete ${plural(entries.length, 'item')} permanently?` : `Delete “${entryTitle(only)}” permanently?`,
+        message: `${contents} This can’t be undone.`.trim(), confirmLabel: !entries ? 'Empty Trash' : 'Delete permanently', danger: true,
       });
       if (!confirmed || !mounted.current) { returnFocus = true; return; }
       setError(null);

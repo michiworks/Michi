@@ -1,6 +1,6 @@
 import { expectDecisionSize } from '../fixtures/decisionSize';
 import fs from 'node:fs';
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import { installMockApi, bootWithWorkspace, sseBody } from '../fixtures/mockApi';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
 
@@ -27,16 +27,6 @@ const STATS = [
   { type: 'stat', id: 'cb-stat', label: 'Budget left', value: '$420', delta: '-$80', deltaTone: 'down' },
   { type: 'stat', id: 'cb-stat-2', label: 'Booked', value: '2 / 3' },
 ];
-const DAYS = ['5/10 周一', '5/11 周二', '5/12 周三', '5/13 周四', '5/14 周五'];
-/** A form longer than a phone's pane. */
-const DINNER = { type: 'form', id: 'cb-dinner', title: '餐厅条件', prompt: '按这些条件查：', fields: [
-  { key: 'city', label: '城市', type: 'select', options: ['罗马', '里斯本', '首尔', '东京', '巴黎'] },
-  { key: 'people', label: '人数', type: 'number', min: 1, max: 14, unit: '人', default: 2 },
-  { key: 'budget', label: '人均 100 欧元包含', type: 'select', options: ['税、小费和酒', '税和小费，不喝酒', '只算菜单价'], default: '税和小费，不喝酒' },
-  { key: 'dates', label: '哪几天可以', type: 'multiselect', options: DAYS, default: DAYS },
-  { key: 'time', label: '用餐时间', type: 'select', options: ['午餐', '晚餐', '都可以'], default: '都可以' },
-  { key: 'diet', label: '忌口', type: 'text' },
-] };
 /** A reply asks one thing at a time: the poll, with its figures. */
 const BLOCKS = [POLL, ...STATS];
 const FALLBACK = 'Trip\n\nWhich day should we leave?\n- Friday\n- Saturday\n\nBudget left: $420 (-$80)\n\nBooked: 2 / 3';
@@ -117,6 +107,8 @@ async function expectFits(page: Page, width: number) {
   }
 }
 
+/** What was sent, with when at the row's end. */
+const expectSubmitted = (card: Locator) => expect(card.getByText(/^\d{2}:\d{2}$/)).toBeVisible();
 const blockCard = (page: Page, id: string) => page.locator(`.t-chat-blocks [data-block-id="${id}"]`);
 const pollCard = (page: Page, id = 'cb-poll') => blockCard(page, id);
 const formCard = (page: Page, id = 'cb-form') => blockCard(page, id);
@@ -154,12 +146,6 @@ async function openThread(page: Page, id: string) {
   await expect(page.locator(`.terminal-pane[data-node-id="${id}"] .t-chat-blocks`)).toHaveCount(1);
 }
 
-/** On a phone the app opens on its list: a tap opens the thread. */
-async function openOnPhone(page: Page, title: string) {
-  await page.getByText(title, { exact: true }).first().tap();
-  await expect(page.locator('.t-chat-blocks')).toHaveCount(1);
-}
-
 async function bootSeeded(page: Page, workspace: Workspace, replyDelayMs = 0): Promise<Mock> {
   const mock = await installBlocksBackend(page, [workspace], replyDelayMs);
   await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
@@ -186,8 +172,8 @@ test.describe('chat blocks', () => {
     await expect(set.locator('.t-cb-card')).toHaveCount(1);
     const poll = set.getByRole('group', { name: 'Which day should we leave?' });
     await expect(poll).toBeVisible();
-    // The card is there only while it waits, so it does not say so.
-    await expect(poll.locator('.run-chip')).toHaveCount(0);
+    // Waiting on the person: the yellow mark before the title, read as Needs you.
+    await expect(poll.locator('.work-row[data-mark="waiting"]')).toHaveText('Needs you: Which day should we leave?');
     // The stats sit in one row in the reply's flow, with no frame of their own.
     await expect(set.locator('.t-cb-stats .t-cb-stat')).toHaveCount(2);
     await expect(set.getByText('$420')).toBeVisible();
@@ -231,16 +217,21 @@ test.describe('chat blocks', () => {
     // Stored under this reply (its assistant message id from turn_start) before it was sent.
     expect(mock.submissions.map((row) => row.blockId)).toEqual(['cb-poll']);
     expect(mock.submissions[0].host).toMatch(/^chat:[^:]+:a-blocks-1$/);
-    // The answer is the person's message, under what was asked; the card is gone, and nothing says it twice.
-    const answer = page.locator('.t-cb-answer');
-    await expect(answer).toHaveCount(1);
-    await expect(answer).toHaveText('Which day should we leave?Saturday');
-    await expect(page.locator('[data-msg-id] .terminal-message-user.t-cb-answer')).toHaveCount(1);
-    await expect(page.getByText('For “Which day should we leave?” I pick: Saturday', { exact: true })).toHaveCount(0);
+    // The answer is one line under the reply, not a bubble; its sent text opens on demand.
+    const answerLine = page.locator('.t-block-answer');
+    await expect(answerLine.getByText('Answered “Which day should we leave?”', { exact: true })).toBeVisible();
+    await expect(page.locator('.terminal-message-user').getByText('For “Which day should we leave?” I pick: Saturday', { exact: true })).toHaveCount(0);
+    const answerToggle = answerLine.getByRole('button', { name: 'Answered “Which day should we leave?”' });
+    await answerToggle.click();
+    await expect(answerLine.locator('.terminal-message-user').getByText('For “Which day should we leave?” I pick: Saturday', { exact: true })).toBeVisible();
+    await answerToggle.click();
     await expect(page.getByText('Noted, thanks.', { exact: true })).toBeVisible();
+    // Answered: the pick as text, at full contrast, with no control to send it again.
+    await expectSubmitted(pollCard(page));
+    await expect(pollCard(page).locator('.t-cb-row__a')).toHaveText('Saturday');
     await expect(pollCard(page).getByRole('radio')).toHaveCount(0);
     await expect(pollCard(page).getByRole('button')).toHaveCount(0);
-    await expect.poll(async () => (await pollCard(page).boundingBox())!.height).toBeLessThanOrEqual(1);
+    await expect(pollCard(page).locator('[data-mark="waiting"]')).toHaveCount(0);
     expect(mock.sent).toHaveLength(2);
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -268,10 +259,9 @@ test.describe('chat blocks', () => {
     // The receipt takes the place of the control that sent it, and the focus with it, while the reply is on its way.
     const receipt = formCard(page).getByRole('group', { name: 'Trip details' });
     await expect(receipt).toBeFocused();
-    // The answer is the message, in brief; it opens to every field.
-    const answer = page.locator('.t-cb-answer');
-    await expect(answer).toHaveCount(1);
-    await expect(answer).toHaveText('Trip detailsLisbon · 3');
+    // Every field's answer is listed under the title, label → value.
+    await expect(receipt.locator('.t-cb-kv dt')).toHaveText(['City', 'Nights']);
+    await expect(receipt.locator('.t-cb-kv dd')).toHaveText(['Lisbon', '3']);
     await expect.poll(() => mock.sent.length).toBe(1);
     expect(mock.sent[0]).toEqual({ path: expect.stringContaining('/chats/blocks-node/message'), displayText: 'Plan the trip with these details\n\n{"city":"Lisbon","nights":3}',
       blockAnswer: { messageId: 'blocks-node-a', blockId: 'cb-form', title: 'Trip details' } });
@@ -280,16 +270,8 @@ test.describe('chat blocks', () => {
 
     await page.reload();
     await openThread(page, 'blocks-node');
-    await expect(answer).toHaveText('Trip detailsLisbon · 3');
-    await answer.getByRole('button', { expanded: false }).click();
-    await expect(answer.locator('.t-cb-kv dt')).toHaveText(['City', 'Nights']);
-    await expect(answer.locator('.t-cb-kv dd')).toHaveText(['Lisbon', '3']);
-    // Edit is the same card again, starting from what was sent.
-    await answer.getByRole('button', { name: 'Edit' }).click();
-    const again = page.locator('[data-msg-id] .t-cb-card').filter({ hasText: 'Cancel' });
-    await expect(again.getByRole('textbox', { name: 'City' })).toHaveValue('Lisbon');
-    await again.getByRole('button', { name: 'Cancel' }).click();
-    await expect(answer).toHaveCount(1);
+    await expectSubmitted(formCard(page));
+    await expect(formCard(page).locator('.t-cb-kv dd')).toHaveText(['Lisbon', '3']);
     await expect(formCard(page).getByRole('textbox')).toHaveCount(0);
     await expect(formCard(page).getByRole('button')).toHaveCount(0);
     expect(mock.sent).toHaveLength(1);
@@ -297,7 +279,7 @@ test.describe('chat blocks', () => {
     expect(errors).toEqual([]);
   });
 
-  test('a pick whose option is longer than the card wraps inside it', async ({ page }) => {
+  test('a pick whose option is longer than its column stays in its column', async ({ page }) => {
     const long = 'Add one probe in the shared service that every owner reports through, then split the metric by owner';
     const picks = { type: 'form', id: 'cb-picks', title: 'Decisions', prompt: 'Plan with these', fields: [
       { key: 'a', label: 'Timeout', type: 'select', options: ['Use the owner latency'] },
@@ -306,18 +288,51 @@ test.describe('chat blocks', () => {
     ] };
     await bootSeeded(page, seededWorkspace([seededThread('picks-node', 'Picks', [picks])]));
     await openThread(page, 'picks-node');
-    await formCard(page, 'cb-picks').getByRole('radio', { name: long }).check({ force: true });
+    await formCard(page, 'cb-picks').getByRole('combobox', { name: 'Metric' }).selectOption({ label: long });
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await expectFits(page, width);
       for (const field of await formCard(page, 'cb-picks').locator('.t-cb-field').all()) {
-        expect(await field.evaluate((el) => [...el.querySelectorAll('.t-cb-opt__text, .t-cb-chip')].every((option) => {
-          const [box, part] = [el.getBoundingClientRect(), option.getBoundingClientRect()];
-          return part.left >= box.left - 1 && part.right <= box.right + 1;
-        }))).toBe(true);
+        const [box, select] = [await field.boundingBox(), await field.locator('select').boundingBox()];
+        expect(select!.x).toBeGreaterThanOrEqual(box!.x - 1);
+        expect(select!.x + select!.width).toBeLessThanOrEqual(box!.x + box!.width + 1);
       }
       await page.screenshot({ path: `${SHOTS}/chat-blocks-long-pick-${width}.png`, animations: 'disabled' });
     }
+  });
+
+  test('a pick whose longest option does not fit its half-width box takes the whole row; short ones share a row', async ({ page }) => {
+    const picks = { type: 'form', id: 'cb-rows', title: 'Decisions', prompt: 'Plan with these', fields: [
+      { key: 'a', label: 'Timeout', type: 'select', options: ['Use the owner latency', 'Keep it'] },
+      { key: 'b', label: 'Alarm', type: 'select', options: ['Split in two steps'] },
+      { key: 'c', label: 'Metric', type: 'select', options: ['Add one probe that every owner reports through', 'Each owner'] },
+      { key: 'd', label: '指标', type: 'select', options: ['在共享服务里加一个探针，每个负责人都通过它上报', '分两步'] },
+      { key: 'e', label: '告警', type: 'select', options: ['分两步拆开'] },
+    ] };
+    await bootSeeded(page, seededWorkspace([seededThread('rows-node', 'Rows', [picks])]));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await openThread(page, 'rows-node');
+    const card = formCard(page, 'cb-rows');
+    const form = (await card.locator('.t-cb-form').boundingBox())!;
+    const field = async (name: string) => {
+      const select = card.getByRole('combobox', { name });
+      const row = select.locator('xpath=ancestor::div[contains(@class, "t-cb-field")][1]');
+      return { place: await row.getAttribute('data-place'), box: (await row.boundingBox())!, select: (await select.boundingBox())! };
+    };
+    const [timeout, alarm, metric, zh, zhShort] = [await field('Timeout'), await field('Alarm'), await field('Metric'), await field('指标'), await field('告警')];
+    for (const wide of [metric, zh]) {
+      expect(wide.place).toBe('row');
+      expect(wide.select.width).toBeGreaterThan(form.width - 2);
+    }
+    for (const short of [timeout, alarm]) {
+      expect(short.place).toBe('half');
+      expect(short.select.width).toBeLessThanOrEqual(form.width / 2);
+    }
+    // One left alone in its row takes all of it.
+    expect(zhShort.place).toBe('row');
+    // Two that fit sit side by side.
+    expect(Math.abs(timeout.box.y - alarm.box.y)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: `${SHOTS}/chat-blocks-long-pick-row.png`, animations: 'disabled' });
   });
 
   test('Skip sends nothing and the card says so, after a reload too; a message the person writes after a reply answers its open cards in the chat', async ({ page }) => {
@@ -370,117 +385,31 @@ test.describe('chat blocks', () => {
     await pollCard(page).locator('.t-cb-opt', { hasText: 'Friday' }).click();
     await pollCard(page).getByRole('button', { name: 'Vote' }).click();
     await expect.poll(() => mock.sent.length).toBe(1);
-    await expect(page.locator('.t-cb-answer')).toHaveText('Which day should we leave?Friday');
+    await expectSubmitted(pollCard(page));
     await expect(formCard(page).getByText('Answered in chat ↓', { exact: true })).toBeVisible();
     await expect(formCard(page).getByRole('textbox')).toHaveCount(0);
 
-    // Buttons: each card says what it sends; the press is the answer, and Skip is there too.
+    // Buttons: no card and no Skip; the press is the answer.
     await openThread(page, 'next-node');
     const next = blockCard(page, 'next-steps');
-    await expect(next.getByRole('button', { name: 'Skip' })).toBeVisible();
+    await expect(next.getByRole('button')).toHaveCount(2);
+    await expect(next.getByRole('button', { name: 'Skip' })).toHaveCount(0);
     await next.getByRole('button', { name: /^Book it/ }).click();
     await expect.poll(() => mock.sent.length).toBe(2);
     expect(mock.sent[1]).toMatchObject({ displayText: 'Book the trip as planned', blockAnswer: { messageId: 'next-node-a', blockId: 'next-steps', title: 'Book it' } });
-    // The button pressed is the answer, and opens to the words it sent.
-    const booked = page.locator('.terminal-pane[data-node-id="next-node"] .t-cb-answer');
-    await expect(booked).toHaveText('Book it');
-    await booked.getByRole('button', { name: 'Book it' }).click();
-    await expect(booked).toContainText('Book the trip as planned');
+    await expectSubmitted(next);
+    // Only the button pressed, not the one it was offered with.
+    await expect(next.getByText('Book it', { exact: true })).toBeVisible();
+    await expect(next.getByText('Not yet')).toHaveCount(0);
     await expect(next.getByRole('button')).toHaveCount(0);
 
     await page.reload();
     await openThread(page, 'skip-node');
     await expect(pollCard(page, 'zh-poll').getByText('Skipped', { exact: true })).toBeVisible();
     await openThread(page, 'pair-node');
-    await expect(page.locator('.terminal-pane[data-node-id="pair-node"] .t-cb-answer')).toHaveText('Which day should we leave?Friday');
+    await expectSubmitted(pollCard(page));
     await expect(formCard(page).getByText('Answered in chat ↓', { exact: true })).toBeVisible();
     expect(mock.sent).toHaveLength(2);
     expect(errors).toEqual([]);
-  });
-
-  test('every kind of card and field fits a phone and a wide pane', async ({ page }) => {
-    const kinds = { type: 'form', id: 'cb-kinds', title: 'Every kind of field', prompt: 'Go', fields: [
-      { key: 'a', label: 'Layout', type: 'select', options: ['Keep the button beside Send (recommended)', 'In the menu: cleaner, harder to find'], default: 'Keep the button beside Send (recommended)' },
-      { key: 'b', label: 'Limit', type: 'number', min: 0, max: 5000, unit: 'CAD', default: 300, help: 'Per person, without wine' },
-      { key: 'c', label: 'Rating', type: 'slider', min: 1, max: 5, step: 1, default: 3 },
-      { key: 'd', label: 'Share', type: 'slider', min: 0, max: 100, step: 10, unit: '%', default: 60 },
-      { key: 'e', label: 'Leave on', type: 'date', default: '2027-02-24' },
-      { key: 'f', label: 'Shared table is fine', type: 'checkbox', default: true },
-    ] };
-    const pick = { type: 'choice', id: 'cb-where', question: 'Where should the branch button go?', options: ['Beside Send: always in view (recommended)', 'In the long-press menu: the cleanest', 'Keep the pill'], selected: 0 };
-    const next = { type: 'actions', id: 'cb-next', buttons: [{ label: 'Build it', prompt: 'Build this version, then show me screenshots.' }, { label: 'One more round', prompt: 'Don’t build yet. Show me a tighter one.' }] };
-    await bootSeeded(page, seededWorkspace([
-      seededThread('dinner-node', 'Dinner', [DINNER]), seededThread('kinds-node', 'Kinds', [kinds]),
-      seededThread('where-node', 'Where', [pick]), seededThread('next-node', 'Next', [next]),
-    ]));
-    for (const [id, card] of [['kinds-node', 'cb-kinds'], ['where-node', 'cb-where'], ['next-node', 'cb-next'], ['dinner-node', 'cb-dinner']]) {
-      await page.setViewportSize({ width: 1280, height: 900 });
-      await openThread(page, id);
-      for (const [width, height] of [[1280, 900], [390, 844]]) {
-        await page.setViewportSize({ width, height });
-        await expectFits(page, width);
-        await page.evaluate(() => document.fonts.ready);
-        await blockCard(page, card).screenshot({ path: `${SHOTS}/${card}-${width}.png`, animations: 'disabled' });
-      }
-    }
-  });
-
-  test.describe('on a phone', () => {
-    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-
-    test('a form taller than the pane keeps Send in view, just over the composer', async ({ page }) => {
-      await page.setViewportSize({ width: 390, height: 620 });
-      await bootSeeded(page, seededWorkspace([seededThread('dinner-node', 'Dinner', [DINNER])]));
-      await openOnPhone(page, 'Dinner');
-      const card = formCard(page, 'cb-dinner');
-      const send = card.getByRole('button', { name: 'Send' });
-      await expect(card).toBeVisible();
-      await page.locator('.terminal-pane__transcript').evaluate((el) => { el.scrollTop = 0; });
-      /** The room between the held footer and the composer, and what a tap in it, or on Send, lands on. */
-      const held = () => send.evaluate((el) => {
-        const foot = el.closest('.t-cb-foot')!;
-        const box = foot.getBoundingClientRect();
-        const at = (x: number, y: number) => document.elementFromPoint(x, y);
-        const button = el.getBoundingClientRect();
-        const under = at(box.x + 40, box.bottom + 4);
-        return {
-          gap: Math.round(el.closest('.terminal-pane')!.querySelector('.terminal-composer__input')!.getBoundingClientRect().top - box.bottom) <= 24,
-          send: el.contains(at(button.x + button.width / 2, button.y + button.height / 2)),
-          covered: !under?.closest('.t-cb-card') || foot.contains(under),
-        };
-      });
-      await expect.poll(held).toEqual({ gap: true, send: true, covered: true });
-      await page.screenshot({ path: `${SHOTS}/dinner-tall.png`, animations: 'disabled' });
-      await card.getByRole('radio', { name: '东京' }).check({ force: true });
-      await send.tap();
-      await expect(page.locator('.t-cb-answer')).toHaveText('餐厅条件东京 · 2 人 · 税和小费，不喝酒 · 5/10 周一 – 5/14 周五 · 都可以');
-      await expect(page.getByText('Noted, thanks.', { exact: true })).toBeVisible();
-      await page.screenshot({ path: `${SHOTS}/dinner-sent.png`, animations: 'disabled' });
-    });
-
-    test('everything pressed on a card is 44px tall, and the person’s own answer opens from its pencil', async ({ page }) => {
-      const form = { type: 'form', id: 'cb-touch', title: '餐厅条件', prompt: '按这些条件查：', fields: [
-        { key: 'city', label: '城市', type: 'select', options: ['罗马', '东京', '巴黎'] },
-        { key: 'people', label: '人数', type: 'number', min: 1, max: 14, unit: '人', default: 2 },
-        { key: 'dates', label: '哪几天可以', type: 'multiselect', options: DAYS, default: DAYS },
-        { key: 'plan', label: '座位', type: 'select', options: ['靠窗（推荐）', '都可以'], default: '靠窗（推荐）' },
-      ] };
-      await bootSeeded(page, seededWorkspace([seededThread('touch-node', 'Touch', [form])]));
-      await openOnPhone(page, 'Touch');
-      const card = formCard(page, 'cb-touch');
-      await expect(card).toBeVisible();
-      const short = await card.evaluate((el) => [...el.querySelectorAll('.t-cb-chip, .t-cb-opt, .t-cb-own, .t-cb-step button')]
-        .filter((part) => part.getBoundingClientRect().height < 43.5).map((part) => part.textContent));
-      expect(short).toEqual([]);
-      const own = card.getByRole('textbox', { name: '城市: Other' });
-      expect((await own.boundingBox())!.width).toBeLessThan(60);
-      await page.screenshot({ path: `${SHOTS}/touch.png`, animations: 'disabled' });
-      await own.tap();
-      await own.fill('大阪');
-      expect((await own.boundingBox())!.width).toBeGreaterThan(120);
-      await page.screenshot({ path: `${SHOTS}/touch-own.png`, animations: 'disabled' });
-      await card.getByRole('button', { name: 'Send' }).tap();
-      await expect(page.locator('.t-cb-answer')).toContainText('大阪 · 2 人');
-    });
   });
 });

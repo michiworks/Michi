@@ -1,4 +1,4 @@
-import { areShortOptions, askOf, optionParts, optionView, recommendedOf, sentencesOf } from './questionText';
+import { askOf, optionParts, optionView, recommendedOf, sentencesOf } from './questionText';
 
 describe('recommendedOf', () => {
   it('takes the mark off in any case and parenthesis width', () => {
@@ -64,13 +64,5 @@ describe('optionView', () => {
     expect(optionView('两栏布局：左侧分组导航固定（推荐）')).toEqual({ label: '两栏布局', description: '左侧分组导航固定', recommended: true });
     expect(optionView('Fix the race (recommended)')).toEqual({ label: 'Fix the race', recommended: true });
     expect(optionView('10:30–11:00')).toEqual({ label: '10:30–11:00', recommended: false });
-  });
-});
-
-describe('areShortOptions', () => {
-  it('holds for short labels with no description', () => {
-    expect(areShortOptions([{ label: '周五' }, { label: '周六' }, { label: '09:00–09:30' }])).toBe(true);
-    expect(areShortOptions([{ label: '周五', description: '人少' }])).toBe(false);
-    expect(areShortOptions([{ label: '把 Slack 频道里的讨论按话题归档成 Pages' }])).toBe(false);
   });
 });

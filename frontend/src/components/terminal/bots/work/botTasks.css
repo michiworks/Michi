@@ -1,0 +1,106 @@
+/* Every task of a Bot in one list (BotTasksView.tsx), beside its
+   conversation, zoomed beside the page opened from it, or a phone's screen.
+   A row is a mark, a name with a line under it, and what it can do at the
+   right; all of them share the marks' column. */
+.bot-tasks { display: flex; flex-direction: column; min-width: 0; height: 100%; container: bot-tasks / inline-size; background: var(--term-surface); color: var(--term-fg); font: 400 var(--fs-xl)/20px var(--ui-font); }
+.bot-tasks:focus { outline: 2px solid transparent; }
+.bot-tasks button { font-family: inherit; }
+.bot-tasks__icon { flex: none; min-width: 30px; min-height: 30px; color: var(--term-muted); }
+
+.bot-tasks__tabs { display: flex; flex: none; align-items: center; gap: 4px; padding: 2px 14px 10px; }
+.bot-tasks__tab { height: 30px; padding: 0 11px; border: 0; border-radius: var(--ui-radius); background: none; color: var(--term-muted); font-size: var(--fs-md); cursor: pointer; }
+.bot-tasks__tab[aria-pressed='true'] { background: var(--term-alt2); color: var(--term-fg); }
+.bot-tasks__every { margin-left: auto; }
+.bot-tasks__scroll { flex: 1; min-height: 0; padding: 4px 14px 28px; overflow-y: auto; }
+/* Zoomed with nothing beside it, it keeps a column to read. */
+@container bot-tasks (min-width: 800px) { .bot-tasks__scroll, .bot-tasks__tabs { padding-inline: calc(50% - 370px); } }
+
+.bot-tasks__add { display: grid; grid-template-columns: 16px minmax(0, 1fr) 28px; align-items: center; gap: 0 10px; box-sizing: border-box; min-height: 42px; padding: 6px 6px 6px 10px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-muted); }
+.bot-tasks__add:focus-within { border-color: var(--term-line-s); }
+.bot-tasks__add > textarea { box-sizing: border-box; width: 100%; max-height: 88px; padding: 0; border: 0; outline: 2px solid transparent; background: none; color: var(--term-fg); font: inherit; line-height: 22px; resize: none; field-sizing: content; }
+.bot-tasks__add > textarea::placeholder { color: var(--term-muted); opacity: 1; }
+.bot-tasks__send { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--ui-radius); background: var(--term-alt2); color: var(--term-fg); cursor: pointer; }
+.bot-tasks__send[aria-busy] { opacity: 0.5; }
+.bot-tasks__add > .bot-surface__error { grid-column: 2 / -1; margin: 4px 0; }
+
+.bot-tasks__group { margin-top: 12px; }
+.bot-tasks__heading { margin: 0; padding: 0 10px; color: var(--term-muted); font-size: var(--fs-md); font-weight: 400; line-height: 34px; }
+.bot-tasks__heading > button { display: flex; align-items: center; width: calc(100% + 20px); margin: 0 -10px; padding: 0 10px; border: 0; border-radius: var(--ui-radius); background: none; color: inherit; font-size: inherit; line-height: inherit; cursor: pointer; }
+.bot-tasks__count { margin-left: 7px; font-variant-numeric: tabular-nums; }
+.bot-tasks__heading svg { margin-left: 7px; }
+.bot-tasks__chev-g { transform-box: fill-box; transform-origin: center; transition: transform var(--t-soft) var(--t-ease); }
+[aria-expanded='true'] > svg > .bot-tasks__chev-g { transform: rotate(90deg); }
+
+.bot-tasks__task { border-radius: var(--ui-radius); }
+.bot-tasks__task[data-current] { background: var(--term-alt2); }
+.bot-tasks__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-radius: var(--ui-radius); }
+.bot-tasks__open { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-content: start; gap: 0 10px; min-width: 0; padding: 8px 0 8px 10px; border: 0; border-radius: var(--ui-radius); background: none; color: inherit; font-size: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.bot-tasks__mark { display: grid; place-items: center; height: 20px; color: var(--term-muted); }
+.bot-tasks__name { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; font-size: inherit; font-weight: 500; }
+.bot-tasks__name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-tasks__name[data-state='dropped'] { color: var(--term-muted); text-decoration: line-through; }
+.bot-tasks__face { display: inline-flex; flex: none; }
+.bot-tasks__line { grid-column: 2; min-width: 0; margin: 0; overflow: hidden; color: var(--term-muted); font-size: var(--fs-md); line-height: 19px; text-overflow: ellipsis; white-space: nowrap; }
+.bot-tasks__when { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px 0 12px; border: 0; border-radius: var(--ui-radius); background: none; color: var(--term-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; white-space: nowrap; }
+button.bot-tasks__when { cursor: pointer; }
+
+/* What it asks, a line each, and the open one's card under its line. */
+.bot-tasks__question { margin-left: 26px; border-radius: var(--ui-radius); }
+.bot-tasks__question > button { display: grid; grid-template-columns: minmax(0, 1fr) auto 14px; align-items: center; gap: 10px; width: 100%; min-height: 30px; padding: 3px 10px; border: 0; border-radius: var(--ui-radius); background: none; color: var(--term-waiting-text); font-size: var(--fs-md); line-height: 19px; text-align: left; cursor: pointer; }
+.bot-tasks__ask { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-tasks__due { color: var(--term-muted); }
+.bot-tasks__question svg { grid-column: 3; color: var(--term-faint); }
+/* Open, the line is the question's title and still shuts it; the card's own is for its name alone. */
+.bot-tasks__question[data-open] > button { padding-block: 5px; color: var(--term-fg); font-size: var(--fs-xl); font-weight: 600; line-height: 20px; }
+.bot-tasks__question[data-open] .bot-tasks__ask { white-space: normal; }
+.bot-tasks__question[data-open] .bot-tasks__due { font-size: var(--fs-md); font-weight: 400; }
+.bot-tasks__card .decision-card__question { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.bot-tasks__card .decision-card__why { margin-top: 0; }
+/* DecisionCard lays its facts out by the width of the task's page; here that is this box. */
+.bot-tasks__card { position: relative; container: task-page / inline-size; padding: 0 10px 14px; }
+.bot-tasks__steps { padding: 0 0 8px 26px; }
+.bot-tasks__steps > .work-line { border: 0; background: none; color: inherit; font-size: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+
+.bot-tasks__acts { display: flex; align-items: center; gap: 2px; padding: 9px 4px 0 10px; }
+.bot-tasks__idea { display: grid; justify-items: start; gap: 6px; padding: 2px 10px 12px 36px; color: var(--term-mid); font-size: var(--fs-md); line-height: 19px; }
+.bot-tasks__idea > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bot-tasks__idea > button { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 26px; padding: 0; border: 0; border-radius: var(--ui-radius-sm); background: none; color: var(--term-muted); font-size: inherit; cursor: pointer; }
+.bot-tasks__idea > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-tasks__made { display: grid; gap: 6px; padding: 0 10px; }
+
+.bot-tasks__routine { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 0 10px; padding: 9px 10px; }
+.bot-tasks__routine > svg { margin-top: 2px; color: var(--term-muted); }
+.bot-tasks__line[data-said] { grid-column: 2 / -1; color: var(--term-mid); }
+.bot-tasks__runs { display: flex; align-items: center; gap: 3px; height: 20px; }
+.bot-tasks__runs > i { box-sizing: border-box; width: 7px; height: 16px; border-radius: var(--ui-radius-sm); background: var(--term-alt2); }
+.bot-tasks__runs > i[data-outcome='spoke'] { background: var(--term-fg); }
+.bot-tasks__runs > i[data-outcome='recovered'],
+.bot-tasks__runs > i[data-outcome='missed'] { border: 1px solid var(--term-faint); background: none; }
+.bot-tasks__empty { margin: 0; padding: 40px 10px; color: var(--term-muted); text-align: center; }
+/* Only when no Bot listed anything over it. */
+.bot-tasks__routines > :not(:first-child).bot-tasks__empty { display: none; }
+.bot-tasks__note { margin: 0; padding: 9px 10px; color: var(--term-muted); font-size: var(--fs-md); }
+
+@media (hover: hover) {
+  .bot-tasks__tab:hover, .bot-tasks__heading > button:hover, .bot-tasks__idea > button:hover, button.bot-tasks__when:hover { color: var(--term-fg); }
+  .bot-tasks__task:not([data-current]) > .bot-tasks__row:hover, .bot-tasks__question > button:hover, .bot-tasks__steps > .work-line:hover { background: var(--term-alt); }
+}
+.bot-tasks :is(.bot-tasks__tab, .bot-tasks__send, .bot-tasks__open, .bot-tasks__when, .bot-tasks__heading > button, .bot-tasks__question > button, .bot-tasks__idea > button, .bot-tasks__steps > .work-line):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .bot-tasks__chev-g { transition: none; } }
+
+/* A phone: targets are 44px, and the text field is 16px, below which iOS zooms in on focus. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .bot-tasks__tabs { padding: 2px 10px 8px; }
+  .bot-tasks__tab { height: 44px; padding: 0 15px; }
+  .bot-tasks__scroll { padding: 4px 6px calc(40px + env(safe-area-inset-bottom, 0px)); }
+  .bot-tasks__add { grid-template-columns: 16px minmax(0, 1fr) 44px; min-height: 48px; padding-block: 1px; }
+  .bot-tasks__add > textarea { font-size: var(--fs-2xl); }
+  .bot-tasks__send { width: 44px; height: 44px; }
+  .bot-tasks__heading { line-height: 44px; }
+  .bot-tasks__open { min-height: 52px; padding-top: 12px; }
+  .bot-tasks__when, .bot-tasks__question > button, .bot-tasks__idea > button, .bot-tasks__steps > .work-line { min-height: 44px; }
+  .bot-tasks__acts { padding-top: 4px; }
+  .bot-tasks__acts > .ui-btn, .bot-tasks__acts > .bot-tasks__icon { min-height: 44px; }
+  .bot-tasks__acts > .bot-tasks__icon { min-width: 44px; }
+  .bot-tasks__line[data-why] { white-space: normal; }
+}

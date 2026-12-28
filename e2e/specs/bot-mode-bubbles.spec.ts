@@ -16,7 +16,7 @@ async function look(target: Locator) {
 
 async function mainChat(page: Page) {
   const chat = page.getByRole('region', { name: 'Main chat', exact: true });
-  await expect(chat.locator('.terminal-message-assistant > .prose')).toContainText('Builder main chat history stays here.');
+  await expect(chat.locator('.terminal-message-assistant > .prose')).toContainText('Travel main chat history stays here.');
   return chat;
 }
 
@@ -73,7 +73,7 @@ for (const palette of ['bone', 'slate', 'white', 'monokai', 'gruvbox', 'black'])
     await openBots(page);
     const chat = await mainChat(page);
     const apart = await chat.evaluate((root) => {
-      const under = [root.closest('.bot-mode__pane')!, root.querySelector('.terminal-pane')!].map((el) => getComputedStyle(el).backgroundColor);
+      const under = [root, root.querySelector('.terminal-pane')!].map((el) => getComputedStyle(el).backgroundColor);
       const painted = (el: Element) => {
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 1;
@@ -95,8 +95,8 @@ test.describe('phone', () => {
   test('the phone rounds both bubbles by 12px, as the desktop does (owner 2026-12-20)', async ({ page }) => {
     await bootBots(page, createBotsMock());
     await openBots(page);
-    const chat = page.locator('.bot-mode[data-layout="phone"] .bot-mode__body:visible').first();
-    await expect(chat.locator('.terminal-message-assistant > .prose')).toContainText('Builder main chat history stays here.');
+    const chat = page.locator('[data-bot-page="chat"]');
+    await expect(chat.locator('.terminal-message-assistant > .prose')).toContainText('Travel main chat history stays here.');
     expect((await look(chat.locator('.terminal-message-assistant > .prose').first())).radius).toBe('12px');
     expect((await look(chat.locator('.terminal-message-user').first())).radius).toBe('12px');
   });

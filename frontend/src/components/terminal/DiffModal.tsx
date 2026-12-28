@@ -42,7 +42,6 @@ export function DiffModal({ workspaceId, filePath, onClose }: DiffModalProps) {
       open
       onClose={onClose}
       title="Diff"
-      titleGlyph="±"
       aria-label={`Diff: ${filePath}`}
       width={880}
       maxHeight="84vh"

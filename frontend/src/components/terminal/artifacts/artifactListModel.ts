@@ -119,7 +119,7 @@ export function artifactTitleFromHead(head: string, source: 'html' | 'markdown')
 }
 
 /** The short type word on a row's second line. */
-export function artifactTypeLabel(c: ArtifactEntry, type: 'doc' | 'file' | 'image' | 'link'): string {
+export function artifactTypeLabel(c: Pick<ArtifactEntry, 'filePath'>, type: 'doc' | 'file' | 'image' | 'link'): string {
   if (type === 'link') return 'Link';
   if (type === 'doc') return 'Doc';
   if (type === 'image') return 'Image';

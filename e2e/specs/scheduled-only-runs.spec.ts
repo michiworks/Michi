@@ -84,7 +84,8 @@ test('a Scheduled-only run stays out of the conversations and opens read-only in
 
   await openArea(page, 'scheduled');
   await page.getByRole('button', { name: 'Open Nightly check', exact: true }).click();
-  const detail = page.getByRole('dialog', { name: 'Scheduled job', exact: true });
+  // The job opens in a cell beside the list.
+  const detail = page.getByRole('region', { name: 'Scheduled job', exact: true });
   // The job's settings wait under Details, below its runs.
   await detail.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(detail.getByText('Only in Scheduled')).toBeVisible();
@@ -103,7 +104,9 @@ test('a Scheduled-only run stays out of the conversations and opens read-only in
   await page.screenshot({ path: info.outputPath('run-viewer-phone.png') });
 
   await viewer.getByRole('button', { name: 'Nightly check details and runs' }).click();
-  await expect(page.getByRole('dialog', { name: 'Scheduled job', exact: true })).toBeVisible();
+  // On a phone the job takes the whole screen.
+  await expect(page.getByRole('region', { name: 'Scheduled job', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

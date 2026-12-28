@@ -1,75 +1,25 @@
-/* New workspace. Each row is a prompt line: glyph, label, then its value in
-   one column, so name, machine and folders start at the same x. Hovers are
+/* New workspace. Its rows are the shared form's (ui/FormRows.css); here is
+   what only it has: folders, a machine's note, a remote's forms. Hovers are
    CSS, not React state, so a pointer moving over the dialog renders nothing
    (ST-27). */
 
-.new-workspace-row {
-  display: grid;
-  grid-template-columns: 16px 58px minmax(0, 1fr) auto;
-  column-gap: 10px;
-  align-items: center;
-  min-height: 46px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--term-line);
-  background: var(--term-surface);
-}
-/* Folders: the label sits on the first line of its list. */
-.new-workspace-row--top {
-  align-items: start;
-  padding-top: 8px;
-  padding-bottom: 8px;
-}
-.new-workspace-row--top > .new-workspace-glyph,
-.new-workspace-row--top > .new-workspace-label {
-  line-height: 32px;
+/* The panel caps its height; the rows scroll and the footer stays in view. */
+.new-workspace-body {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 2px;
+  overflow-y: auto;
 }
 
-.new-workspace-glyph {
-  font-family: var(--font-mono);
-  font-size: var(--fs-lg);
-  color: var(--term-accent);
-}
-.new-workspace-label {
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  color: var(--term-mid);
-  white-space: nowrap;
-}
-.new-workspace-value {
-  grid-column: 3 / -1;
-  min-width: 0;
-}
-
-/* The row's frame draws the ring (.t-field-frame). */
-.new-workspace-input {
-  min-width: 0;
-  width: 100%;
-  height: 30px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  font-family: var(--ui-font);
-  font-size: var(--fs-xl);
-  color: var(--term-fg);
-}
-.new-workspace-input::placeholder {
-  color: var(--term-muted);
-}
-.new-workspace-input--mono {
-  font-family: var(--font-mono);
-  font-size: var(--fs-lg);
-}
-
-/* A grey note at a row's end: "from folder", a machine's runtimes. */
+/* A grey note at a field's end: "from folder", a machine's runtimes. */
 .new-workspace-tag {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   overflow: hidden;
-  font-family: var(--font-mono);
   font-size: var(--fs-sm);
-  color: var(--term-muted);
+  color: var(--term-mid);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -81,130 +31,27 @@
   background: var(--term-digest);
 }
 
-/* The machine: the whole value column opens its menu. */
-.new-workspace-machine {
-  grid-column: 3 / -1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  height: 32px;
-  margin: 0 -8px;
-  padding: 0 8px;
-  border: none;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  font-family: var(--ui-font);
-  font-size: var(--fs-xl);
-  color: var(--term-fg);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--t-quick) var(--t-ease);
-}
-@media (hover: hover) {
-  .new-workspace-machine:hover {
-    background: var(--term-hover-bg, var(--term-alt));
-  }
-}
-.new-workspace-machine[aria-expanded='true'] {
-  background: var(--term-hover-bg, var(--term-alt));
-}
-.new-workspace-machine:active {
-  background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
-}
-.new-workspace-machine:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -2px;
-}
-.new-workspace-machine__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.new-workspace-machine > svg {
-  flex-shrink: 0;
-  color: var(--term-mid);
-}
-
-/* The machine menu's leading slot: the current machine's check, the + of Connect. */
-.new-workspace-menu-mark {
-  flex-shrink: 0;
-  width: 14px;
-  height: 14px;
-  color: var(--term-accent-text);
-}
-
-/* With no folder yet: one dashed target in the value column. */
-.new-workspace-add-folders {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  height: 32px;
-  padding: 0 12px;
-  border: 1.5px dashed var(--term-line);
-  border-radius: var(--ui-radius);
-  background: transparent;
-  font-family: var(--ui-font);
-  font-size: var(--fs-lg);
-  color: var(--term-mid);
-  cursor: pointer;
-  transition: background var(--t-quick) var(--t-ease);
-}
-@media (hover: hover) {
-  .new-workspace-add-folders:hover {
-    background: var(--term-hover-bg, var(--term-alt));
-  }
-}
-.new-workspace-add-folders:active {
-  background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
-}
-.new-workspace-add-folders:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 1px;
-}
-.new-workspace-hint {
-  margin: 6px 0 0;
-  font-size: var(--fs-md);
-  line-height: 1.45;
-  color: var(--term-muted);
-}
-
-/* A chosen folder: one line of name, path, cwd mark, ×. It lights under a
-   pointer or for keyboard focus in it, when its set cwd shows (.t-reveal). */
+/* A chosen folder: a filled row of name, path, cwd mark, ×. Its set cwd shows
+   for a pointer or keyboard focus on the row (.t-reveal). */
 .new-workspace-folders {
   display: grid;
-  gap: 2px;
+  gap: 6px;
+  min-width: 0;
 }
 .new-workspace-folder {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   gap: 8px;
   align-items: center;
-  min-height: 32px;
-  margin: 0 -8px;
-  padding: 0 2px 0 8px;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  transition: background var(--t-quick) var(--t-ease);
-}
-@media (hover: hover) {
-  .new-workspace-folder:hover {
-    background: var(--term-hover-bg, var(--term-alt));
-  }
-}
-.new-workspace-folder:has(:focus-visible) {
-  background: var(--term-hover-bg, var(--term-alt));
+  min-height: 36px;
+  padding: 0 5px 0 12px;
+  border-radius: var(--ui-radius);
+  background: var(--form-fill);
 }
 .new-workspace-folder__name {
   max-width: 180px;
   overflow: hidden;
-  font-size: var(--fs-lg);
-  font-weight: 500;
-  color: var(--term-fg);
+  font-size: var(--fs-xl);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -213,24 +60,21 @@
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
-  color: var(--term-muted);
+  color: var(--term-mid);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .new-workspace-cwd {
   padding: 2px 6px;
-  border-radius: var(--ui-radius-sm);
-  background: color-mix(in srgb, var(--term-accent) 12%, transparent);
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
-  color: var(--term-accent-text);
+  color: var(--term-mid);
 }
-/* 1px border compensation: 2px × 6px outside, like the cwd mark. */
 .new-workspace-set-cwd {
-  padding: 1px 5px;
-  border: 1px solid var(--term-line);
+  padding: 2px 6px;
+  border: 0;
   border-radius: var(--ui-radius-sm);
-  background: transparent;
+  background: var(--form-fill);
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   color: var(--term-mid);
@@ -239,64 +83,36 @@
 }
 @media (hover: hover) {
   .new-workspace-set-cwd:hover {
-    background: var(--term-alt);
+    color: var(--term-fg);
   }
 }
 .new-workspace-set-cwd:active {
-  background: color-mix(in srgb, var(--term-alt) 90%, var(--term-fg));
+  background: var(--form-fill-press);
 }
 .new-workspace-remove {
   color: var(--term-muted);
 }
-.new-workspace-more {
+/* Its icon starts where the fields' text does. */
+.new-workspace-add {
   justify-self: start;
-  margin: 2px 0 0 -8px;
-}
-
-/* A remote's folder browser, under its folder row. */
-.new-workspace-picker {
-  border-bottom: 1px solid var(--term-line);
-  background: var(--term-surface);
-}
-
-/* Errors and notices line up with the values. */
-.new-workspace-message {
-  padding: 8px 14px 0 108px;
-  font-family: var(--ui-font);
-  font-size: var(--fs-md);
-  line-height: 1.45;
-  color: var(--term-mid);
-}
-.new-workspace-message--error {
-  color: var(--term-danger-text);
-}
-
-/* The panel caps its height; the rows scroll and the footer stays in view. */
-.new-workspace-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-.new-workspace-footer {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
   gap: 8px;
-  padding: 14px 14px 16px;
+  height: 36px;
+  font-size: var(--fs-xl);
 }
-/* The key hints (KeyHints) lead the row; the buttons keep its end, also on a
-   phone, where the hints are not drawn. */
-.new-workspace-keys {
-  margin-right: auto;
+.new-workspace-browse { margin-right: -6px; }
+
+/* A remote's own forms sit in the fields' column. */
+.new-workspace-body > :is(.remote-connect, .remote-folder-picker, .remote-workspace-diagnostic) {
+  margin-left: 88px;
+  padding: 0;
+  border: 0;
 }
-/* No keyboard to press them with. */
-@media (pointer: coarse) {
-  .new-workspace-keys {
-    visibility: hidden;
-  }
-}
-/* Touch: ST-21's 40px button. */
-@media (hover: none) and (pointer: coarse) {
-  .new-workspace-footer .ui-btn { min-height: 40px; padding-inline: 14px; }
+/* Their own grounds are opaque, for Settings; on this dialog's glass they are the form's. */
+.new-workspace-body .remote-connection-form .ui-select,
+.new-workspace-body > .remote-update { background-color: var(--form-fill); }
+.new-workspace-body > :is(.remote-connection-notice, .remote-update, .ui-form-message) { margin: 0 0 0 88px; }
+
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .new-workspace-folder,
+  .new-workspace-add { min-height: 44px; }
 }

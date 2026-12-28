@@ -1,29 +1,19 @@
-/* Questions use a raised fill and numbered rows. Approvals keep their action
-   buttons; answered questions become the compact .ask-resolved receipt. */
-.ask-card {
+/* The ask card stands on the chat cards' ground and wears their head, tiles
+   and answered rows (ChatBlocksView.css, ChatBlockCard.tsx); here is what
+   only it has: the sliding questions, an approval's facts, its hand-off to
+   the receipt. The frame is the container its tiles go by, as wide as the
+   reply. */
+.ask-frame {
   margin: 8px 0;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  border: 1px solid var(--term-line);
-  border-radius: 0;
-  background: transparent;
-  font-family: var(--ui-font);
-  font-size: var(--fs-md);
-  line-height: 1.45;
-  color: var(--term-fg);
-  overflow: hidden;
   container: chat-card / inline-size;
 }
-
-/* Needs you: a bar on the left (TK-05, the waiting hue). */
-.ask-card:not(.ask-resolved) { box-shadow: inset 2px 0 0 var(--term-waiting); }
-.ask-card.ask-question-card {
-  border: 0;
-  border-radius: var(--ui-radius);
-  background: var(--term-surface);
-  box-shadow: none;
+.ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: hidden;
+  color: var(--term-fg);
+  font: 400 var(--fs-xl)/20px var(--ui-font);
 }
 
 /* ── Horizontal sliding question track ──
@@ -53,7 +43,7 @@
 .ask-question {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   flex: none;
   opacity: 0;
 }
@@ -69,67 +59,25 @@
 }
 
 /* ── The question ── */
-.ask-card-qheader {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-/* Its top row: the header as a quiet kicker, the Needs you chip at the right. */
-.ask-card-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.ask-card-kicker {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--fs-sm);
-  color: var(--term-muted);
-}
-.ask-card-meta > .run-chip { margin-left: auto; }
-.ask-card-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--term-waiting-text);
-  font-size: var(--fs-sm);
-}
-.ask-card-status-dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: var(--ui-radius-pill);
-  background: var(--term-waiting);
-}
-.ask-question-card .ask-card-kicker { margin-left: auto; }
 /* The ask (or the whole question, when short) as the title. */
 .ask-card-qtitle {
+  display: block;
   max-width: 72ch;
   min-width: 0;
-  font-size: var(--fs-xl);
   font-weight: 600;
-  line-height: 1.45;
-  color: var(--term-fg);
   overflow-wrap: anywhere;
 }
-/* An approval's title line keeps its line breaks. */
-span.ask-card-qtitle { white-space: pre-wrap; }
 /* A long question with no ask reads as prose. Like every question before,
    one too long for the card scrolls past 40vh. */
 .ask-card-qprose {
+  display: block;
   max-width: 68ch;
   max-height: 40vh;
   overflow-y: auto;
-  font-size: var(--fs-lg);
-  line-height: 1.7;
-  color: var(--term-fg);
   overflow-wrap: anywhere;
 }
+/* The transcript sets its Markdown's weight. */
+.ask-card .ask-card-qtitle > .prose { font-weight: inherit; }
 .ask-card-qtitle p,
 .ask-card-qprose p { margin: 0; }
 .ask-card-qtitle p + p,
@@ -138,12 +86,10 @@ span.ask-card-qtitle { white-space: pre-wrap; }
    and copy action included, and scrolls past 40vh. Only the opening
    paragraph carries the question's emphasis; code keeps normal weight. */
 .ask-card-qtext {
+  display: block;
   min-width: 0;
   max-height: 40vh;
   overflow-y: auto;
-  font-size: var(--fs-xl);
-  line-height: 1.45;
-  color: var(--term-fg);
   overflow-wrap: anywhere;
 }
 .ask-card-qmarkdown {
@@ -160,13 +106,12 @@ span.ask-card-qtitle { white-space: pre-wrap; }
    box that names its recipient. Never folded; a long one scrolls past 40vh. */
 .ask-card-msg {
   min-width: 0;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius);
+  background: var(--term-field);
 }
 .ask-card-msg-to {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--term-line);
-  font-size: var(--fs-sm);
+  padding: 8px 12px 0;
+  font-size: var(--fs-md);
   color: var(--term-muted);
   overflow-wrap: anywhere;
 }
@@ -174,15 +119,8 @@ span.ask-card-qtitle { white-space: pre-wrap; }
 .ask-card-msg-body {
   max-height: 40vh;
   overflow-y: auto;
-  padding: 8px 12px;
-  font-size: var(--fs-lg);
-  line-height: 1.7;
-  color: var(--term-fg);
+  padding: 4px 12px 8px;
   overflow-wrap: anywhere;
-}
-.ask-card-hint {
-  color: var(--term-muted);
-  font-size: var(--fs-sm);
 }
 
 /* An approval's facts (`Label: value` lines), indented under the title like
@@ -285,171 +223,18 @@ span.ask-card-qtitle { white-space: pre-wrap; }
   color: var(--term-mid);
 }
 
-/* ── Options: numbered tiles in the card's columns (owner 2026-11-26) ──
-   One tile a row below a 600px card; from 600, 840 and 1040px the counts
-   cardTiles.ts gives where two, three and four fit (--cb-at2/3/4, Other
-   counted), so rows come out even. Short options keep their own width in a
-   wrapping row instead (data-flow), never stretched across a wide card. Past
-   a width the columns change in one frame (TR-41). Wrapping flex rows, not a
-   grid, as .t-cb-tiles (ChatBlocksView.css) says why. */
-.ask-card-options {
-  --ask-cols: 1;
-  --ask-gap: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ask-gap);
-}
-.ask-card-options:not([data-flow]) > * { flex: 0 0 calc((100% - (var(--ask-cols) - 1) * var(--ask-gap)) / var(--ask-cols)); }
-@container chat-card (width >= 600px) { .ask-card-options { --ask-cols: var(--cb-at2); } }
-@container chat-card (width >= 840px) { .ask-card-options { --ask-cols: var(--cb-at3); } }
-@container chat-card (width >= 1040px) { .ask-card-options { --ask-cols: var(--cb-at4); } }
-.ask-card-opt {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-  min-height: 38px;
-  box-sizing: border-box;
-  padding: 7px 10px 7px 8px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius);
-  background: transparent;
-  color: var(--term-fg);
-  cursor: pointer;
-  text-align: left;
-  font-family: inherit;
-  font-size: var(--fs-md);
-  line-height: 1.45;
-  transition:
-    background-color var(--t-soft) var(--t-ease),
-    border-color var(--t-soft) var(--t-ease);
-}
-.ask-card-options[data-flow] .ask-card-opt { align-items: center; }
-/* Hover and press change only the fill (TK-07). */
-@media (hover: hover) {
-  .ask-card-opt:hover:not(.selected, :disabled) {
-    background: var(--term-hover-bg, var(--term-alt));
-  }
-}
-.ask-card-opt:not(.selected, :disabled):active {
-  background: var(--term-hover-bg, var(--term-alt));
-}
-.ask-card-opt.selected {
-  border-color: var(--term-accent);
-  background: color-mix(in srgb, var(--term-accent) 8%, var(--term-surface));
-}
-.ask-card-opt:disabled { cursor: not-allowed; }
-.ask-card-opt[aria-disabled='true'] { cursor: progress; }
-/* Other is one more tile, typed in place: dashed until it holds text. */
-.ask-card-opt-other {
-  align-items: center;
-  border-style: dashed;
-  cursor: text;
-}
-.ask-card-opt-other.has-text,
-.ask-card-opt-other.selected { border-style: solid; }
-.ask-card-opt-other input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--term-fg);
-  font: inherit;
-  font-size: var(--fs-md);
-  /* The tile draws the ring (below). */
-  outline: 2px solid transparent;
-}
-/* In a row of short options Other grows with what is typed, up to the row. */
-.ask-card-options[data-flow] .ask-card-opt-other { max-width: 100%; }
-.ask-card-options[data-flow] .ask-card-opt-other input {
-  flex: 0 1 auto;
-  min-width: 10em;
-  max-width: 100%;
-  field-sizing: content;
-}
-.ask-card-opt-other input::placeholder { color: var(--term-faint); }
-.ask-card-key {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--ui-radius);
-  background: var(--term-alt);
-  color: var(--term-muted);
-  font-family: 'Geist Mono', var(--font-mono);
-  font-size: var(--fs-sm);
-  line-height: 1;
-}
-/* Centred on the first line: half of the tile's 1.45 line height. */
-.ask-card-options:not([data-flow]) .ask-card-opt:not(.ask-card-opt-other) .ask-card-key { margin-top: calc(0.725em - 11px); }
-.ask-card-opt.selected .ask-card-key {
-  background: var(--term-surface);
-  color: var(--term-fg);
-}
-.ask-card-opt-label {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  gap: 2px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.ask-card-opt-name {
-  font-size: var(--fs-md);
-  font-weight: 500;
-}
+/* ── Options: the chat cards' tiles (.t-cb-tiles, .t-cb-opt) ── */
+/* With no options the answer is typed: a filled box. */
+.ask-card-opt-other:only-child { background: var(--term-field); }
 .ask-card-opt-name p { display: inline; margin: 0; }
-.ask-card-opt-desc {
-  display: block;
-  color: var(--term-muted);
-  font-size: var(--fs-sm);
-  font-weight: 400;
-  line-height: 1.55;
-}
 .ask-card-opt-desc p { margin: 0; }
 .ask-card-opt-desc p + p { margin-top: 2px; }
-.ask-card-pick {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 12px;
-  height: 12px;
-  color: var(--term-fg);
-}
-/* Recommendations come only from the agent's label, and stay at the row end. */
-.ask-card-rec {
-  flex: none;
-  margin-left: auto;
-  color: var(--term-faint);
-  font-size: var(--fs-xs);
-  font-weight: 400;
-  white-space: nowrap;
-}
 /* Inset rings stay inside the sliding viewport. */
-.ask-card-options:focus-visible,
-.ask-card-opt:focus-visible,
-.ask-card-opt-other:has(input:focus-visible) {
+.ask-card-options:focus-visible {
   outline: var(--focus-ring);
   outline-offset: -2px;
 }
-.ask-card-opt:focus-visible { background: var(--term-alt); }
-.ask-card-shortcuts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  color: var(--term-faint);
-  font-size: var(--fs-sm);
-}
-.ask-card-shortcuts kbd {
-  padding: 2px 4px;
-  border-radius: var(--ui-radius);
-  background: var(--term-alt);
-  font-family: 'Geist Mono', var(--font-mono);
-  font-size: inherit;
-}
+.ask-card .t-cb-opt { outline-offset: -2px; }
 
 /* ── Footer: the step count and arrows on the left; Skip and the accent
    button on the right ── */
@@ -468,7 +253,7 @@ span.ask-card-qtitle { white-space: pre-wrap; }
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   flex: none;
 }
 .ask-card-count {
@@ -500,66 +285,20 @@ span.ask-card-qtitle { white-space: pre-wrap; }
 }
 .ask-card-btn-label > span:not([data-on]) { visibility: hidden; }
 
-/* ── Touch: tiles 44px, the arrows 40px (ST-21); numbers stay visible. ── */
+/* ── Touch: the arrows 40px (ST-21). ── */
 @media (hover: none) and (pointer: coarse) {
-  .ask-card-opt { min-height: 44px; }
-  .ask-card-shortcuts { display: none; }
   .t-icon-btn.ask-nav-arrow {
     min-width: 40px;
     min-height: 40px;
   }
 }
 
-/* ── Resolved receipt: one row a question — a check, the question in the
-   quieter ink → the answer in full; each cut with an ellipsis, the answer
-   last. Several questions are several rows in one card. ── */
-.ask-card.ask-resolved {
-  justify-content: center;
-  min-height: 40px;
-  padding: 8px 12px;
-}
+/* ── Resolved receipt: one answered row a question (QaRow), on one ground ── */
+.ask-card.ask-resolved { padding-bottom: 14px; }
 .ask-card-body {
-  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-.ask-qa-pair {
-  display: flex;
-  align-items: center;
   gap: 8px;
-  min-height: 24px;
-  min-width: 0;
-}
-.ask-qa-check { flex: none; color: var(--term-digest); }
-.ask-qa-mark { flex: none; color: var(--term-muted); }
-.ask-qa-mark--dot {
-  display: inline-grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-}
-.ask-qa-question,
-.ask-qa-answer {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* A long answer cannot squeeze the question away. */
-.ask-qa-question { flex: 0 3 auto; min-width: min(30%, 12em); color: var(--term-mid); }
-.ask-qa-sep { flex: none; color: var(--term-faint); }
-.ask-qa-answer {
-  flex: 0 1 auto;
-  min-width: min(8ch, 100%);
-  max-width: 70%;
-  color: var(--term-fg);
-  font-weight: 500;
-}
-.ask-qa-answer.skipped {
-  color: var(--term-muted);
-  font-weight: 400;
-  font-style: italic;
 }
 
 /* The frozen copy of an answered ask card (UserInputBanner's hand-off to its
@@ -569,25 +308,36 @@ span.ask-card-qtitle { white-space: pre-wrap; }
 .ask-card-ghost [data-ask-ghost-text]::before {
   content: attr(data-ask-ghost-text);
 }
-/* Its tiles keep the card's columns. */
-.ask-card-ghost { container: chat-card / inline-size; }
+.ask-card-ghost { font: 400 var(--fs-xl)/20px var(--ui-font); }
 
 /* ── A question's form field (AskFieldControl): one control in place of the
-   options, under the question text. Mantine's compact size, with the card's
-   type size; a slider spans the card. ── */
-.ask-card-field {
-  max-width: 420px;
-  border-radius: var(--ui-radius);
-}
-.ask-card-field .mantine-Input-input,
-.ask-card-field .mantine-PillsInput-input,
-.ask-card-field .mantine-Checkbox-label {
+   options, under the question. Its boxes are the chat form's
+   (ChatBlocksView.css), across the card. ── */
+.ask-card-field { border-radius: var(--ui-radius); }
+.ask-card-field .mantine-Checkbox-label { font-size: var(--fs-xl); }
+.ask-card-field .mantine-InputWrapper-description {
   font-size: var(--fs-md);
+  line-height: 18px;
+  color: var(--term-muted);
 }
-.ask-card-field .mantine-InputWrapper-description { font-size: var(--fs-sm); color: var(--term-muted); }
-.ask-card-field .michi-field-slider-value { font-size: var(--fs-md); }
+.ask-card-field .michi-field-slider-row { min-height: 36px; }
+.ask-card-field .michi-field-slider-value { font-size: var(--fs-xl); }
+/* The slider in the text's ink and at a chat form's size. Mantine writes its
+   sizes on the root's style, so they are set one level in. */
+.ask-card-field .mantine-Slider-trackContainer {
+  height: 16px;
+  --slider-size: 4px;
+  --slider-thumb-size: 12px;
+  --slider-track-bg: var(--term-line-s);
+}
+.ask-card-field .mantine-Slider-track::before { background-color: var(--term-line-s); }
+.ask-card-field .mantine-Slider-bar,
+.ask-card-field .mantine-Slider-thumb { background-color: var(--term-fg); border-color: var(--term-fg); }
+@media (hover: none) and (pointer: coarse) {
+  .ask-card-field .mantine-Slider-trackContainer { --slider-thumb-size: 20px; }
+}
 /* Until the control has loaded: its height, so the card does not jump. */
-.ask-card-field-pending { height: 30px; }
+.ask-card-field-pending { height: 36px; }
 
 /* ── Michi's own approval (ApprovalAsk): its choices are the footer's
    buttons (ghost decline, solid approve, danger for a delete); the facts,
@@ -603,6 +353,15 @@ span.ask-card-qtitle { white-space: pre-wrap; }
   font-size: var(--fs-sm);
   color: var(--term-muted);
 }
-.ask-approval .ask-card-actions { gap: 6px; }
+/* On the ground a fill stands for a line: its facts, and the button beside the primary. */
+.ask-approval .ask-approval-fact:not([data-tone]) { background: var(--term-field); }
+.ask-approval .ui-btn.t-permission-decision--secondary {
+  border-color: transparent;
+  background: var(--term-field);
+}
+@media (hover: hover) {
+  .ask-approval .ui-btn.t-permission-decision--secondary:hover:not(:disabled, [aria-disabled='true']) { background: color-mix(in srgb, var(--term-fg) 6%, var(--term-field)); }
+}
+.ask-approval .ui-btn.t-permission-decision--secondary:not(:disabled, [aria-disabled='true']):active { background: color-mix(in srgb, var(--term-fg) 6%, var(--term-field)); }
 /* While one choice is on its way the others step back, as unchosen options do. */
 .ask-approval-choice[data-ask-fade] { opacity: 0.4; transition: opacity var(--t-soft) linear; }

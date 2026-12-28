@@ -1,4 +1,4 @@
-import { CHAT_STREAM_EVENTS, clearedOutputMarker, isTurnMetadataToolTitle, type ChatStreamEvent } from 'michi-shared';
+import { CHAT_STREAM_EVENTS, WORK_TOOL, clearedOutputMarker, isTurnMetadataToolTitle, type ChatStreamEvent } from 'michi-shared';
 import { omitInlineImagesInText } from 'michi-runtime/internal/contract/toolPayload';
 
 /**
@@ -44,6 +44,8 @@ export const PARSED_OUTPUT_TOOLS: ReadonlySet<string> = new Set([
   'memory_save', 'memory_update', 'memory_delete',
   // Unified pages: a save's result card finds its page through the @name in the input, or the output's pageId line.
   'save_artifact', 'update_artifact',
+  // A Bot's reply draws a card for the task or the routine these name.
+  WORK_TOOL.open, WORK_TOOL.say, WORK_TOOL.steps, WORK_TOOL.routine,
 ]);
 
 /**
@@ -151,11 +153,12 @@ export function projectToolOutput(output: string, titles: readonly unknown[], in
  * parsed-output tools (Meta chat lines read their inputs, state/metaChat/
  * toolLines.ts), file edits under their tool names, and show_to_user, whose
  * input is the message the window draws after a folded turn
- * (agents/showToUser.ts). Every file write or edit counts too, named by
+ * (agents/showToUser.ts), and steps, whose input is the list the reply's card
+ * draws (agents/stepsTool.ts). Every file write or edit counts too, named by
  * FILE_MUTATION_WORDS. test/toolOutputTransport.test.ts fails when a parser
  * names a tool missing here.
  */
-export const PARSED_INPUT_TOOLS: ReadonlySet<string> = new Set([...PARSED_OUTPUT_TOOLS, 'multiedit', 'notebookedit', 'show_to_user']);
+export const PARSED_INPUT_TOOLS: ReadonlySet<string> = new Set([...PARSED_OUTPUT_TOOLS, 'multiedit', 'notebookedit', 'show_to_user', 'steps']);
 
 /**
  * A title's first word or a kind that makes a call a file write or edit, by

@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { installMockApi } from '../fixtures/mockApi';
 import { createSpacesHomeMock } from '../fixtures/spacesHomeFixtures';
-import { openArea } from '../fixtures/shell';
+import { companionHead, openArea } from '../fixtures/shell';
 
 const evidence = resolve('.artifacts/hover-ask');
 const previousAnswer = 'Start with the desktop acceptance checks, then confirm the release notes.';
@@ -88,7 +88,7 @@ for (const palette of ['bone', 'monokai']) test(`native hover actions, Ask <name
   await page.screenshot({ path: resolve(evidence, `ask-${palette}.png`), animations: 'disabled' });
 
   // History lives in the panel's menu now.
-  await panel.getByRole('button', { name: 'Michi menu', exact: true }).click();
+  await companionHead(page).getByRole('button', { name: 'Michi menu', exact: true }).click();
   await page.getByRole('menuitem', { name: 'History…', exact: true }).click();
   const history = panel.getByRole('dialog', { name: 'History' }).getByRole('navigation', { name: 'Assistant conversations' });
   await expect(history.locator('[aria-current="page"]')).toContainText('Recent assistant conversation');
@@ -96,7 +96,7 @@ for (const palette of ['bone', 'monokai']) test(`native hover actions, Ask <name
   await expect(editor).toHaveText('Keep this unsent question');
 
   // New conversation starts over: the old answer, the draft and the target go.
-  await panel.getByRole('button', { name: 'Michi menu', exact: true }).click();
+  await companionHead(page).getByRole('button', { name: 'Michi menu', exact: true }).click();
   await page.getByRole('menuitem', { name: 'New conversation', exact: true }).click();
   await expect(panel.getByText(previousAnswer)).toHaveCount(0);
   await expect(panel.getByText(/Targeting:/)).toHaveCount(0);
@@ -108,7 +108,7 @@ for (const palette of ['bone', 'monokai']) test(`native hover actions, Ask <name
   await page.setViewportSize({ width: 600, height: 740 });
   await expect(panel).toHaveAttribute('data-layout', 'overlay');
   expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await expect(panel.getByRole('button', { name: 'Close Michi', exact: true })).toBeInViewport();
+  await expect(companionHead(page).getByRole('button', { name: 'Close Michi', exact: true })).toBeInViewport();
   await page.screenshot({ path: resolve(evidence, `narrow-${palette}.png`), animations: 'disabled' });
   expect(errors).toEqual([]);
 });

@@ -19,7 +19,7 @@ export function CustomEndpointRows({ provider, model, onChanged }: { provider: A
   const canSave = !!baseUrl.trim() && !!(apiKey.trim() || boundKey);
   const submit = async (clear = false) => {
     if (saving || !canSave) return;
-    if (clear && !await confirmDialog({ title: 'Clear endpoint API key', message: `Clear the saved key for ${savedUrl}?`, confirmLabel: 'Clear' })) return;
+    if (clear && !await confirmDialog({ title: `Clear the saved key for ${savedUrl}?`, message: 'It is deleted from Michi. To use it again, you have to paste it again.', confirmLabel: 'Clear' })) return;
     setSaving(true);
     setError('');
     try {

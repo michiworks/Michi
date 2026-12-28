@@ -141,11 +141,11 @@ describe('Settings › Delegation', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     fireEvent.pointerDown(screen.getByRole('button', { name: /Runs on/ }));
     openTarget();
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Extra high' }));
+    fireEvent.change(screen.getByRole('slider', { name: 'Thinking effort' }), { target: { value: '2' } });
     const footer = (await screen.findByRole('button', { name: 'Save' })).closest<HTMLElement>('.settings-form-footer')!;
     expect(footer.style.opacity).not.toBe('');
     expect(footer.style.transform).toBe('');
-    openTarget();
+    // The picker stays open after an effort (owner 2026-12-23).
     fireEvent.click(screen.getByRole('switch', { name: 'Ultrafast' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Extra high · Ultrafast' })).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Extra high · Ultrafast' }).querySelector('svg[data-effort]')?.getAttribute('data-effort')).toBe('1');

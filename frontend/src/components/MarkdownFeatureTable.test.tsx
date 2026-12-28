@@ -134,7 +134,6 @@ it('confirms a successful fullscreen copy inside the dialog and excludes the con
     const button = dialog.getByRole('button', { name: 'Copy table' });
     await act(async () => { fireEvent.click(button); });
     expect(writeText).toHaveBeenCalledWith('| Ticket | Owner |\n| --- | --- |\n| B-1 | alex |\n| A-2 | sam |');
-    expect(button.textContent).toBe('Copied');
     expect(dialog.getByRole('status').textContent).toBe('Copied');
   } finally { Reflect.deleteProperty(navigator, 'clipboard'); }
 });

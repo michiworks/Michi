@@ -79,7 +79,7 @@ describe('the Today tab', () => {
     expect(within(waiting).getByText('Checkout failed in production')).toBeTruthy();
     expect(within(waiting).getByText(CR_ROW)).toBeTruthy();
     // Nothing is waiting behind a fold here: the two rows are the two things.
-    expect(within(waiting).queryByRole('button', { name: /more need you/ })).toBeNull();
+    expect(within(waiting).queryByRole('button', { name: /more needs? you/ })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Today’s brief' })).toBeNull();
   });
 
@@ -120,7 +120,7 @@ describe('the Today tab', () => {
     expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
   });
 
-  it('heads Today with a small "Needs you" and the count after it on the desktop (owner 2026-12-23)', () => {
+  it('heads Today with a small "Needs you" and the count after it (owner 2026-12-23)', () => {
     today();
     const head = screen.getByRole('heading', { name: 'Needs you, 2' });
     // The small heading the groups have, the words first, one space, then the count.
@@ -139,15 +139,15 @@ describe('the Today tab', () => {
     expect(head.querySelector('.companion-today__count')).toBeNull();
   });
 
-  it('keeps the phone’s large count and its words', () => {
+  it('heads the phone’s Today the same way: the desktop’s small heading, words and name', () => {
     const width = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
     try {
       today();
-      const head = screen.getByRole('heading', { name: '2 need you' });
-      expect(head.className).toBe('companion-today__head');
-      expect(head.hasAttribute('aria-label')).toBe(false);
-      expect(head.innerHTML).toBe('<span class="companion-today__count">2</span> need you');
+      const head = screen.getByRole('heading', { name: 'Needs you, 2' });
+      expect(head.className).toBe('companion-today__head t-small-heading');
+      expect(head.innerHTML).toBe('Needs you <span class="companion-today__count">2</span>');
+      expect(screen.queryByRole('heading', { name: '2 need you' })).toBeNull();
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
     }
@@ -185,7 +185,7 @@ describe('the Today tab', () => {
     });
     const waiting = screen.getByRole('region', { name: 'Needs you' });
     expect(screen.getByRole('heading', { name: 'Needs you, 4' })).toBeTruthy();
-    expect(within(waiting).queryByRole('button', { name: /more need you/ })).toBeNull();
+    expect(within(waiting).queryByRole('button', { name: /more needs? you/ })).toBeNull();
     expect(within(waiting).getByText('CR-9 is waiting for your review')).toBeTruthy();
     expect(within(waiting).getByRole('button', { name: 'Review it: CR-9 is waiting for your review' })).toBeTruthy();
   });

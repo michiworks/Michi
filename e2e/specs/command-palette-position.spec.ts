@@ -10,7 +10,7 @@ for (const [width, height] of [[1440, 1000], [1280, 560]] as const) {
     await bootWithWorkspace(page, 'Palette position');
     await page.getByRole('button', { name: 'Search', exact: true }).click();
     const panel = page.getByRole('dialog', { name: 'Command palette' });
-    const input = panel.getByPlaceholder('Search chats, commands, messages…');
+    const input = panel.getByPlaceholder('Find or do anything');
     await expect(input).toBeFocused();
 
     const cap = Math.min(height * 0.78, 720);

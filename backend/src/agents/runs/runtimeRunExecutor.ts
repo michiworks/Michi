@@ -1,3 +1,5 @@
+import { eventFor, turnUsage } from './runtimeRunEvents';
+export { eventFor, normalizedRunEvent } from './runtimeRunEvents';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -56,7 +58,7 @@ import { readOnlyCallDecision } from '../permissionPolicy';
 import { RUN_ARTIFACT_TOOLS } from '../taintedToolGate';
 import { isWithinRoot, resolveToCwd } from '../tools/pathSandbox';
 import { isBlockedAddress, normalizeHostname } from '../../services/webFetch/addressPolicy';
-import { readOnlyCallReach, readOnlyRunReach, type ReadOnlyRunReach } from './readOnlyRunReach';
+import { canonicalPath, readOnlyCallReach, readOnlyRunReach, secretFilesUnder, type ReadOnlyRunReach } from './readOnlyRunReach';
 import {
   SUBMIT_RESULT_TOOL,
   checkStepSchema,
@@ -95,7 +97,7 @@ export interface RuntimeRunExecutorDeps {
     readOnlyReach: ReadOnlyRunReach | null;
   }) => RuntimePermissionBroker;
   /** Works out a read-only Run's reach when its Attempt opens; tests give their own home and Michi folders. */
-  readOnlyReach?: (cwd: string, options?: { secretFiles?: boolean }) => ReadOnlyRunReach;
+  readOnlyReach?: (cwd: string, options?: { secretFiles?: boolean }) => ReadOnlyRunReach | Promise<ReadOnlyRunReach>;
 }
 
 /**
@@ -216,27 +218,6 @@ function json(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value)) as JsonValue;
 }
 
-function eventFor(event: NormalizedEvent, approval?: AgentRunPermissionApprovalV1): AgentRunExecutionEvent | null {
-  switch (event.kind) {
-    case 'chunk': return { type: AgentRunEventType.Assistant, payload: { version: 1, text: event.text } };
-    case 'thought': return { type: AgentRunEventType.Thought, payload: { version: 1, text: event.text } };
-    case 'plan': return { type: AgentRunEventType.Plan, payload: { version: 1, entries: json(event.entries) } };
-    case 'tool_call': return { type: AgentRunEventType.ToolCall, payload: { version: 1, ...json(event) as object } as JsonValue };
-    case 'tool_call_update': return { type: AgentRunEventType.ToolCallUpdate, payload: { version: 1, ...json(event) as object } as JsonValue };
-    case 'usage_summary': return { type: AgentRunEventType.Usage, payload: { version: 1, ...json(turnUsage(event)) as object } as JsonValue };
-    case 'permission_request': return { type: AgentRunEventType.InteractionRequested, payload: { version: 1, kind: 'permission', request: json({ ...event, approval }) } };
-    case 'user_input_request': return { type: AgentRunEventType.InteractionRequested, payload: { version: 1, kind: 'user_input', request: json(event) } };
-    case 'runtime_error': return { type: AgentRunEventType.ToolCallUpdate, payload: { version: 1, runtimeError: event.error } };
-    default: return null;
-  }
-}
-
-/** A turn's usage_summary counting the whole turn, where its top-level counts are the last request's (Codex). */
-function turnUsage(event: Extract<NormalizedEvent, { kind: 'usage_summary' }>) {
-  const { turnTokens, ...summary } = event;
-  return turnTokens ? { ...summary, ...turnTokens } : summary;
-}
-
 /**
  * The Run's policy maxTokens, counted over all its Attempts (`tokensUsed`
  * holds the earlier ones'). Past it, a turn still running is interrupted
@@ -307,14 +288,15 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
   private readonly resolveRuntime: (runtimeId: string) => AgentRuntime | undefined;
   private readonly registry: RuntimeRunAdapterRegistry;
   private readonly createPermissionBroker: NonNullable<RuntimeRunExecutorDeps['createPermissionBroker']>;
-  private readonly readOnlyReach: (cwd: string, options?: { secretFiles?: boolean }) => ReadOnlyRunReach;
+  private readonly readOnlyReach: NonNullable<RuntimeRunExecutorDeps['readOnlyReach']>;
 
   constructor(deps: RuntimeRunExecutorDeps = {}) {
     this.platform = deps.platform ?? process.platform;
     this.resolveRuntime = deps.resolveRuntime ?? getRuntime;
     this.registry = deps.registry
       ?? new RuntimeRunAdapterRegistry(deps.adapters);
-    this.readOnlyReach = deps.readOnlyReach ?? ((cwd, options) => readOnlyRunReach(cwd, undefined, options));
+    this.readOnlyReach = deps.readOnlyReach ?? (async (cwd, options) =>
+      readOnlyRunReach(cwd, undefined, options?.secretFiles ? await secretFilesUnder(canonicalPath(cwd)) : null));
     this.createPermissionBroker = deps.createPermissionBroker ?? (({ spec, readOnlyReach }) => {
       // A bare name on an allowlisted Claude or Pi Run identifies its own registered tool.
       // A runtime with its own tool catalog must preserve Michi's qualified identity.
@@ -389,7 +371,7 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
     // A Run that reaches the internet never reads them either: with the network, a credential is a way to act as the user.
     // Its sandbox denies paths, not names, so the secret-named files of its cwd are found and named first.
     if (readOnly || wantsInternet || spec.executionEnvironment.writable || runWritesInPlace(spec.executionEnvironment)) {
-      try { readOnlyReach = this.readOnlyReach(spec.executionEnvironment.cwd, wantsInternet ? { secretFiles: true } : undefined); }
+      try { readOnlyReach = await this.readOnlyReach(spec.executionEnvironment.cwd, wantsInternet ? { secretFiles: true } : undefined); }
       catch (error) { return this.failedHandle(classifyError(error), spec.recoveryEnvelope); }
     }
     // A scan that stopped short could have missed one: that Run stays offline.

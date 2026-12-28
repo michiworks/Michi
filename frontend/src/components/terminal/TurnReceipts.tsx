@@ -1,5 +1,5 @@
-import { useEffect, useMemo } from 'react';
-import { artifactNameKey, botTaskKey, fileKindForPath, type BotReceiptOutput } from 'michi-shared';
+import { useContext, useEffect, useMemo } from 'react';
+import { artifactNameKey, fileKindForPath } from 'michi-shared';
 import type { ArtifactEntry, ToolCallState } from '../../state/chatTypes';
 import { useOptionalChatProjects } from '../../state/chatStore';
 import { useUnifiedPages } from '../../state/unifiedPages';
@@ -12,7 +12,7 @@ import { PageReceiptRow } from './PageReceipt';
 import { ReceiptLedger } from './ReceiptLedger';
 import { ScheduledJobRow, parseCreatedScheduledJob, type CreatedScheduledJob } from './ScheduledJobReceipt';
 import { PageResultCard, type SavedPageResult } from './pageview/PageResultCard';
-import { BotReceiptRow, parseBotTaskReceipt, useBotReceiptHost } from './bots/botReceipt';
+import { BotCardsContext } from './bots/work/botCardsContext';
 
 type Item =
   | { kind: 'page'; id: string; writes: TurnPageReceipt[] }
@@ -20,6 +20,7 @@ type Item =
 
 const NO_WRITES: readonly { id: string; receipt: TurnPageReceipt }[] = [];
 const NO_ARTIFACTS: readonly ArtifactEntry[] = [];
+const NO_ROWS: RevealRow[] = [];
 
 interface TurnReceiptsProps {
   tools: readonly ToolCallState[];
@@ -147,22 +148,13 @@ function Receipts({ tools, workspaceId, backendConnectionId, enter = false, arti
     }));
   }, [saved, scope]);
 
-  // In a Bot's main chat (Bot mode): the tasks the reply opened, handed out or spoke to, once each, where it asked.
-  const botHost = useBotReceiptHost();
-  const botRows = useMemo(() => {
-    if (!botHost) return [];
-    const seen = new Map<string, { id: string; receipt: BotReceiptOutput }>();
-    for (const tool of tools) {
-      const receipt = parseBotTaskReceipt(tool);
-      if (receipt && !seen.has(botTaskKey(receipt.task))) seen.set(botTaskKey(receipt.task), { id: tool.id, receipt });
-    }
-    return [...seen.values()].map(({ id, receipt }): RevealRow => ({ key: id, node: <BotReceiptRow host={botHost} receipt={receipt} /> }));
-  }, [botHost, tools]);
+  const drawBotCards = useContext(BotCardsContext);
+  const botRows = useMemo(() => drawBotCards?.(tools) ?? NO_ROWS, [drawBotCards, tools]);
 
   const ledger = (
     <>
       <RevealOnShow show={botRows.length > 0} enter={enter}>
-        <div role="list" className="bot-receipts" aria-label="Tasks">
+        <div role="list" className="bot-cards" aria-label="Tasks and routines">
           <RevealList rows={botRows} enter={enter} />
         </div>
       </RevealOnShow>

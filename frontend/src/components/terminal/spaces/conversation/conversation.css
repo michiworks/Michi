@@ -121,18 +121,8 @@
 .space-live-card__row > .space-live-card__text { flex: 1; min-width: 0; }
 .space-live-card__text + .space-live-card__row { margin-top: 2px; }
 
-/* Topbar text buttons on Spaces pages (Start a task, Open beside chat). */
-.ui-btn.space-topbar-btn {
-  flex-shrink: 0;
-  color: var(--term-mid);
-  background: var(--term-surface);
-  -webkit-app-region: no-drag;
-}
-.ui-btn.space-topbar-btn:hover:not(:disabled) {
-  color: var(--term-fg);
-  border-color: var(--term-line-s);
-  background: var(--term-surface);
-}
+/* A Pages page's actions in the top bar (Topbar SpaceTopbarActions): icon buttons 4px apart. */
+.space-topbar-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 
 .space-new-chat__ws[data-width-settling] span { text-overflow: clip; }
 .space-new-chat__ws > svg { flex-shrink: 0; }

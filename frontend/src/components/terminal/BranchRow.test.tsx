@@ -15,6 +15,8 @@ const store = vi.hoisted(() => ({
   waiting: new Set<string>(),
   failed: new Set<string>(),
   pinned: new Set<string>(),
+  /** What each node came from. */
+  origin: {} as Record<string, string>,
   prefs: { showSidebarTimestamps: false },
 }));
 
@@ -30,6 +32,7 @@ function nodeState(nodeId: string): ChatNodeState {
       ? { status: 'error', error: 'Agent exited', errorCompletedAt: Date.now() - 1000, viewedAt: 10 }
       : {}),
     ...(store.pinned.has(nodeId) ? { pinnedAt: 1 } : {}),
+    originJobId: store.origin[nodeId] ?? null,
   } as ChatNodeState;
 }
 
@@ -69,6 +72,17 @@ function renderRow(nodeId: string, props: Partial<React.ComponentProps<typeof Br
 
 const row = (nodeId: string) => document.querySelector(`[data-sidebar-row="${nodeId}"]`) as HTMLElement;
 const rail = (nodeId: string) => row(nodeId).lastElementChild as HTMLElement;
+
+describe('BranchRow face', () => {
+  it("draws an agent's face before the chat it was opened as, and before no other", () => {
+    store.origin = { agent: 'agent-run:run-1', scheduled: 'job-1' };
+    renderRow('agent'); renderRow('scheduled'); renderRow('plain');
+    const face = row('agent').querySelector('.bot-face');
+    expect(face?.nextElementSibling?.className).toBe('sb-row-title');
+    expect(row('scheduled').querySelector('.bot-face')).toBeNull();
+    expect(row('plain').querySelector('.bot-face')).toBeNull();
+  });
+});
 
 describe('BranchRow entrance', () => {
   it('omits the accent wash on a fresh row under reduced motion', () => {
@@ -125,11 +139,10 @@ describe('BranchRow entrance', () => {
 describe('BranchRow unread rail', () => {
   const unreadRail = (nodeId: string) => row(nodeId).querySelector('[data-rail]') as HTMLElement | null;
 
-  function renderBranch(expanded: boolean, phoneDrawer = false) {
+  function renderBranch(expanded: boolean) {
     store.edges = [];
     return render(
       <BranchRow
-        phoneDrawer={phoneDrawer}
         node={{ nodeId: 'parent', depth: 1, children: [{ nodeId: 'child', depth: 2, children: [] }] }}
         depth={1}
         expanded={expanded}
@@ -151,19 +164,8 @@ describe('BranchRow unread rail', () => {
       renderBranch(false);
       expect(unreadRail('parent')!.dataset.rail).toBe('unread');
       expect(row('parent').querySelector('.sb-unread-dot')).toBeNull();
-      // Medium on the desktop (owner 2026-12-23).
+      // Medium (owner 2026-12-23).
       expect(row('parent').style.fontWeight).toBe('500');
-      expect(row('parent').style.color).toBe('var(--term-fg)');
-    } finally {
-      store.unread = new Set();
-    }
-  });
-
-  it('keeps an unread branch Semibold in the phone drawer', () => {
-    store.unread = new Set(['parent']);
-    try {
-      renderBranch(false, true);
-      expect(row('parent').style.fontWeight).toBe('600');
       expect(row('parent').style.color).toBe('var(--term-fg)');
     } finally {
       store.unread = new Set();
@@ -187,11 +189,11 @@ describe('BranchRow unread rail', () => {
     }
   });
 
-  it('puts the pin star after the title on the desktop, and leaves the gutter to it in the phone drawer', () => {
+  it('puts the pin star after the title, where it takes no room in front of it', () => {
     store.unread = new Set(['parent']);
     store.pinned = new Set(['parent']);
     try {
-      const desktop = renderBranch(false);
+      renderBranch(false);
       expect(row('parent').querySelector('.sb-unread-dot')).toBeNull();
       expect(rail('parent').dataset.rail).toBe('unread');
       const star = () => row('parent').querySelector('svg[aria-label="Pinned"]') as SVGElement;
@@ -202,13 +204,6 @@ describe('BranchRow unread rail', () => {
       expect(star().previousElementSibling?.classList.contains('sb-row-title')).toBe(true);
       expect(star().classList.contains('sb-pin')).toBe(true);
       expect(star().hasAttribute('data-yields')).toBe(false);
-      desktop.unmount();
-
-      renderBranch(false, true);
-      expect(star().style.position).toBe('absolute');
-      // The 12px branch indent leaves the pin in the title's gutter.
-      expect(row('parent').style.paddingLeft).toBe('14px');
-      expect(star().style.left).toBe('calc(2px)');
     } finally {
       store.unread = new Set();
       store.pinned = new Set();

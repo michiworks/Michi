@@ -44,6 +44,7 @@ import type { ToolResult } from "../tools/types";
 import { executeBash } from "../tools/bash";
 import { imageEventPayload, resolveShowImage, shownImage, type ShownImage } from "michi-runtime/internal/core/showImage";
 import { prepareShowBlocks } from "../showBlocks";
+import { STEPS_TOOL, stepsTool } from "../stepsTool";
 import { askUserThreadMessageApprover, sendToThreadTool } from "../threadMessageTool";
 import { showToUserTool } from "../showToUser";
 import { askUserScheduledJobApprover, scheduledJobTool, type ScheduledJobToolName } from "../scheduledJobTools";
@@ -93,7 +94,6 @@ import { SUBMIT_RESULT_DESCRIPTION, SUBMIT_RESULT_TOOL, submitResultText, workfl
 import { buildPiTodoTool, type PiTodoList } from './piTodoTool';
 import { buildPiAskUserTool, piAskUserChannel, type PiUserInputRequester } from './piAskUser';
 import { PI_EXIT_PLAN_TOOL } from './piModes';
-import { botServices, type BotServices } from '../../services/bots';
 import { BOT_TOOLS, BOT_TOOLS_READY, assertBotToolAllowed, botCallerForSession, botToolAllowed, botToolFailure, runBotTool } from '../botTools';
 
 /**
@@ -110,7 +110,6 @@ import { BOT_TOOLS, BOT_TOOLS_READY, assertBotToolAllowed, botCallerForSession, 
  */
 
 export interface BuildPiToolsOpts {
-    botServices?: BotServices;
     bridge: AgentToolBridge;
     cwd: string;
     parentChatId: string;
@@ -308,11 +307,10 @@ function readSandbox<A extends { path?: string }>(args: A, cwd: string, skillRoo
 }
 
 export function buildPiTools(opts: BuildPiToolsOpts): any[] {
-    const services = opts.botServices ?? botServices;
     const caller = () => botCallerForSession({
         nodeId: chatNodeOf(opts.owner), ownerUserId: opts.ownerUserId,
         turnId: opts.getActivePageTurnAttribution?.()?.turnId,
-    }, services);
+    });
     const boundBot = caller();
     const purpose = assistantPurposeOf(chatNodeOf(opts.owner));
     // The assistant's catalog needs the profile and a chat in the assistant's
@@ -446,7 +444,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                             ownerKind: opts.owner ? hostOwner(opts.owner).kind : null,
                             getActivePageTurnAttribution: opts.getActivePageTurnAttribution,
                             cwd,
-                        }, input, services);
+                        }, input);
                         return { ...result, details: result.details };
                     },
                 };
@@ -829,6 +827,17 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                 };
             }
 
+            case "steps":
+                // The reply's card: an Agent Run has no reply to draw it in, and a maintenance batch no reader.
+                if (chatNodeOf(opts.owner) === undefined || isMaintenanceProfile(opts.toolProfile)) return null;
+                return {
+                    name: t.name,
+                    label: "Steps",
+                    description: t.description,
+                    parameters,
+                    execute: async (_id: string, args: unknown) => ({ ...stepsTool(args), details: {} }),
+                };
+
             case "list_ready_models":
             case "propose_multi_model_plan": {
                 // Chat-only, like send_to_thread: a plan's card and its
@@ -1095,7 +1104,8 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
         return withAskUser([...kept, ...assistantTools], opts);
     }
     const worker = runWorkerProfile(opts.owner, opts.toolProfile);
-    const withTodo = opts.todoList ? [...tools, buildPiTodoTool(opts.todoList, Type)] : tools;
+    // One list per reply: Pi's own todo stays out where the chat has the steps tool.
+    const withTodo = opts.todoList && !tools.some((tool) => tool.name === STEPS_TOOL) ? [...tools, buildPiTodoTool(opts.todoList, Type)] : tools;
     const external = worker && opts.runPermissionBroker ? RUN_EXTERNAL_TOOL_NAMES.filter(name => worker.allowedToolNames?.includes(name)).map(name => ({
         name, label: name, description: AGENT_RUN_TOOL_DEFINITIONS[name].description,
         parameters: paramToTypebox(AGENT_RUN_TOOL_DEFINITIONS[name].parameters, Type),
@@ -1109,7 +1119,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
     const botTools = BOT_TOOLS.filter(tool => BOT_TOOLS_READY.has(tool.name) && botToolAllowed(tool.name, boundBot)).map(tool => ({
         name: tool.name, label: tool.name, description: tool.description,
         parameters: withPurposeField(tool.parameters, Type), executionMode: 'sequential' as const,
-        execute: (id: string, args: Record<string, unknown>) => runBotTool(tool.name, caller(), args, { toolCallId: id }, services),
+        execute: (id: string, args: Record<string, unknown>) => runBotTool(tool.name, caller(), args, { toolCallId: id }),
     }));
     return withAskUser(offersSubmitResult(opts) ? [...workerTools, buildPiSubmitResultTool(opts.owner!, Type)] : workerTools, opts)
         .concat(botTools)

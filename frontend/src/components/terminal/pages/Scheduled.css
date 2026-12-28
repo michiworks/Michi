@@ -2,9 +2,13 @@
    Trash page (Trash.css supplies the shared .trash-* row/group/search
    primitives); only scheduling-specific pieces are defined here. */
 
-.terminal-scheduled {
+/* The page and, beside it, the cell of an open job (.sched-cell, below). */
+.sched-host { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
+.terminal-scheduled, .sched-cell {
   --trash-line: color-mix(in srgb, var(--term-line) 62%, transparent);
   --trash-hover: color-mix(in srgb, var(--term-fg) 4%, transparent);
+}
+.terminal-scheduled {
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -19,10 +23,7 @@
 .sched-content { max-width: 1000px; margin: 0 auto; }
 
 .sched-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 26px; }
-.sched-heading-title { display: flex; align-items: baseline; gap: 12px; }
 .sched-heading h1 { margin: 0; font-size: var(--fs-4xl); font-weight: 600; line-height: 1.3; }
-.sched-heading-title > span { color: var(--term-muted); font-size: var(--fs-xl); font-variant-numeric: tabular-nums; }
-.sched-subtitle { display: flex; gap: 6px; align-items: center; margin: 9px 0 0; font-size: var(--fs-md); color: var(--term-muted); }
 .sched-heading > .ui-btn { min-height: 34px; padding: 6px 12px; border-radius: var(--ui-radius); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; }
 .terminal-scheduled .ui-btn, .sched-editor .ui-btn, .sched-detail .ui-btn { display: inline-flex; align-items: center; gap: 7px; }
 
@@ -62,6 +63,18 @@
 .sched-blocked-run strong { display: block; color: var(--term-fg); font-size: var(--fs-md); font-weight: 500; overflow-wrap: anywhere; }
 .sched-blocked-run span { color: var(--term-muted); font-size: var(--fs-sm); }
 .sched-blocked-error { color: var(--term-danger-text); overflow-wrap: anywhere; }
+
+/* ── The line at the page's bottom: What should run, and when? (AskBar) ── */
+/* With the bar, the scroller stacks the column and the bar, and the column takes the room left, so a short
+   list has the bar at its bottom too. The scroller's bottom padding moves to the column, where it holds the
+   bar clear of the last row (on a phone with the safe area the bar keeps): a sticky bar stays inside the
+   scroller's content box, so padding under it would lift it off the bottom at the list's end. */
+.terminal-scheduled[data-ask-bar] { display: flex; flex-direction: column; padding-bottom: 0; }
+.terminal-scheduled[data-ask-bar] > .sched-content { flex: 1 0 auto; width: 100%; padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
+/* Both bars stand on the page's own ground (lib/pageBackground.ts), which covers the frame's veil. */
+.sched-ask-bar, .sched-cell-ask { --ask-bar-ground: var(--sched-ground, var(--term-bg)); --ask-bar-veil: transparent; }
+/* The box spans the list's column. */
+.sched-ask-bar { width: 100%; max-width: 1000px; margin-inline: auto; }
 
 .sched-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 22px; }
 .sched-result-count { color: var(--term-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
@@ -120,7 +133,7 @@
 
 /* ── Editor ─────────────────────────────────────────────────────────────── */
 .sched-editor { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; color: var(--term-fg); font-family: var(--ui-font); }
-.sched-editor-scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; padding: 20px 24px 22px; display: flex; flex-direction: column; gap: 18px; }
+.sched-editor-scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; padding: 8px 20px 22px; display: flex; flex-direction: column; gap: 18px; }
 .sched-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .sched-field-label { font-size: var(--fs-sm); font-weight: 500; color: var(--term-mid); }
 .sched-field-hint { margin: 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--term-muted); }
@@ -145,12 +158,12 @@
 
 .sched-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .sched-toggle { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: var(--fs-md); color: var(--term-mid); cursor: pointer; }
-.sched-editor-footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px; border-top: 1px solid var(--term-line); }
+.sched-editor-footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--term-line); }
 .sched-editor-actions { display: flex; gap: 8px; flex-shrink: 0; }
 
 /* ── Detail ─────────────────────────────────────────────────────────────── */
 .sched-detail { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; color: var(--term-fg); font-family: var(--ui-font); }
-.sched-detail-scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; padding: 22px 24px; }
+.sched-detail-scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; padding: 8px 20px 22px; }
 .sched-detail-eyebrow { display: flex; align-items: center; gap: 7px; margin-bottom: 14px; color: var(--term-muted); font-size: var(--fs-sm); }
 .sched-detail h2 { margin: 0 0 20px; font-size: var(--fs-4xl); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .sched-detail dl { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 16px; margin: 0 0 22px; font-size: var(--fs-md); }
@@ -181,13 +194,47 @@
   color: var(--term-mid); font-size: var(--fs-sm); line-height: 1.6; overflow-wrap: anywhere;
 }
 .sched-run-open { display: inline-flex; gap: 2px; margin-top: 3px; color: var(--term-muted); }
-.sched-detail footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; padding: 14px 24px; border-top: 1px solid var(--term-line); }
+.sched-detail footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; padding: 14px 20px; border-top: 1px solid var(--term-line); }
 .sched-detail-actions { display: flex; gap: 8px; }
 .sched-detail-note { margin: 10px 0 0; color: var(--term-muted); font-size: var(--fs-sm); line-height: 1.55; }
 /* Under the runs, one fold line (FoldLine.tsx) holds the job's settings and prompt. */
 .sched-detail-more { margin-top: 22px; }
 .sched-detail-fold { display: inline-flex; align-items: center; gap: 6px; color: var(--term-muted); font-size: var(--fs-md); }
 .sched-detail-more dl { margin-top: 12px; }
+
+/* ── An open job, in a cell (ScheduledJobCell, owner 2026-12-23) ─────────── */
+/* Beside the list on the desktop: 560px, with the line panes are divided by at its left (index.css
+   --term-pane-line). The list keeps the room left and lays itself out for it (the container rules below). */
+.sched-cell {
+  display: flex; flex: none; flex-direction: column; width: 560px; min-height: 0;
+  border-left: 1px solid var(--term-pane-line, var(--term-line));
+  background: var(--sched-ground, var(--term-bg));
+}
+/* It takes focus when a job opens in it; the region is not a control and draws no ring. */
+.sched-cell:focus { outline: none; }
+/* Without room for two columns the job takes the list's place: on a phone ('page'), where the top bar's back
+   returns to the list, and on a desktop page that narrowed under an open cell ('solo'), which keeps its ×. The
+   list stays laid out underneath, so it is where it was on return. */
+.sched-cell:is([data-layout='page'], [data-layout='solo']) { position: absolute; inset: 0; width: auto; border-left: 0; }
+.sched-host:is([data-job-view='page'], [data-job-view='solo']) > .terminal-scheduled { visibility: hidden; }
+.sched-cell-head { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 2px; height: 52px; padding: 8px 18px 0 24px; }
+.sched-cell-scroll { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow-y: auto; }
+.sched-cell-body { flex: 1 0 auto; min-width: 0; padding: 4px 24px 24px; }
+.sched-cell[data-layout='page'] .sched-cell-body { padding: 14px 20px 20px; }
+/* The room that holds the line at the bottom clear of the last thing in the cell. */
+.sched-cell[data-ask-bar] .sched-cell-body { padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
+.sched-cell-ask { padding-inline: 24px; }
+.sched-cell[data-layout='page'] .sched-cell-ask { padding-inline: 14px; }
+.sched-cell h2 { margin: 0; line-height: 30px; }
+.sched-cell-when { margin: 6px 0 0; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; overflow-wrap: anywhere; }
+/* The prompt as text, not in a box; a long one scrolls in its own few lines, as it did under Details. */
+.sched-cell-prompt {
+  margin: 16px 0 0; max-height: 168px; overflow-y: auto;
+  color: var(--term-mid); font-size: var(--message-body-size, 15px); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* The phone's action row, under the prompt: its first icon stands on the text's left edge. */
+.sched-cell-actions { display: flex; align-items: center; gap: 2px; margin: 12px 0 0 -13px; }
+.sched-cell-error { margin: 14px 0 0; }
 
 /* ── A run, as its conversation ─────────────────────────────────────────── */
 /* Fills the page like a pane; the bar sits where a composer would. */
@@ -226,6 +273,9 @@
   .sched-run:not(:disabled):hover .sched-run-open { color: var(--term-accent); }
 }
 
+/* The row of the job open in the cell beside: the selected fill, under the pointer too. */
+.terminal-scheduled .sched-row[data-current] { background: color-mix(in srgb, var(--term-fg) 6%, transparent); }
+
 @media (prefers-reduced-motion: reduce) {
   .sched-spin, .sched-loading span { animation: none; }
   .sched-row .trash-row-title, .sched-row .trash-row-icon { transition: none; }
@@ -234,7 +284,7 @@
 @container (max-width: 640px) {
   /* The actions drop below the title when they don't fit beside it. */
   .sched-heading { align-items: flex-start; flex-wrap: wrap; }
-  .sched-heading-text { flex: 1 1 0; }
+  .sched-heading > h1 { flex: 1 1 0; }
   .terminal-scheduled .sched-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 0 0 0 3px; min-height: 70px; }
   .sched-last { display: none; }
   /* Without the last-run column the note stands for the row's state: it takes
@@ -244,10 +294,17 @@
   .trash-row-meta[data-off] .sched-note-wide:has(+ .sched-note-short) { display: none; }
   .terminal-scheduled .sched-row + .sched-row::before { left: 31px; right: 4px; }
   .sched-banner { flex-direction: column; align-items: flex-start; }
+  /* The row's line of when may take a second line instead of running under the run button: the schedule
+     and the note wrap as flex items, and each breaks inside itself when it alone is too long. */
+  .terminal-scheduled .trash-row-meta { flex-wrap: wrap; row-gap: 2px; }
+  .terminal-scheduled .trash-row-meta > .sched-when { flex-shrink: 1; min-width: 0; overflow-wrap: anywhere; }
+  .sched-next { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 
 @media (max-width: 600px) {
   .terminal-scheduled { padding: 23px 18px 28px; }
+  /* The bar's box sits 14px from the screen's sides, 4px outside the list's column. */
+  .sched-ask-bar { width: calc(100% + 8px); max-width: none; margin-inline: -4px; }
   .sched-grid { grid-template-columns: minmax(0, 1fr); }
   .sched-editor-scroll, .sched-detail-scroll { padding: 18px; }
   .sched-run-page-bar { flex-wrap: wrap; }

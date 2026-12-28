@@ -1,0 +1,69 @@
+/* The composer as one row (BotComposer.tsx): ComposerShell's frame with its
+   field and its send side by side, both on the last line. ComposerShell lays
+   itself out inline, hence !important. */
+.bot-composer { --bot-composer-row: 44px; }
+.bot-composer .terminal-composer {
+  --composer-min-rows: 1;
+  --bot-composer-line: calc(var(--composer-body-size, var(--message-body-size)) * var(--message-body-leading));
+  --composer-input-padding: calc((var(--bot-composer-row) - var(--bot-composer-line)) / 2) 8px calc((var(--bot-composer-row) - var(--bot-composer-line)) / 2) 14px;
+  --composer-toolbar-padding: 7px 7px 7px 0;
+  --composer-att-row-padding: 12px 14px 0;
+  flex-flow: row wrap !important;
+  align-items: flex-end !important;
+}
+.bot-composer .composer-pre-blocks-scroll { flex: 0 0 100%; min-width: 0; }
+.bot-composer .terminal-composer__input { flex: 1 1 0; min-width: 0; box-sizing: border-box; }
+.bot-composer .terminal-composer__toolbar { flex: none; min-height: 0 !important; }
+/* The words that say who is spoken to: a pane's composer shows them on a phone only. */
+.bot-composer .mention-editor-host[data-empty='true'] > .mention-editor-placeholder {
+  display: block;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--term-muted);
+  font-family: var(--message-latin-font), var(--message-cjk-font);
+  font-size: var(--composer-body-size, var(--message-body-size));
+  line-height: var(--message-body-leading);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* It grows to six lines, then scrolls. */
+.bot-composer .mention-editor-host .ProseMirror {
+  max-height: min(calc(var(--bot-composer-line) * 6), var(--composer-field-room, 100vh));
+}
+
+.bot-composer__to { display: flex; gap: 1px; }
+.bot-composer__to button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: none;
+  cursor: pointer;
+}
+.bot-composer__face { display: grid; opacity: 0.4; transition: opacity var(--t-quick) var(--t-ease); }
+.bot-composer__to button[aria-pressed='true'] { background: var(--term-alt2); }
+.bot-composer__to button[aria-pressed='true'] .bot-composer__face { opacity: 1; }
+.bot-composer__to button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+@media (hover: hover) {
+  .bot-composer__to button:hover .bot-composer__face { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bot-composer__to button .bot-composer__face { transition: none; }
+}
+
+/* A phone: + before the field instead of ›_, 40px controls, the faces on a row of their own. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .bot-composer { --bot-composer-row: 56px; }
+  .bot-composer .terminal-composer { --composer-toolbar-padding: 8px 8px 8px 0; }
+  .bot-composer[data-attach] .terminal-composer { --composer-input-padding: calc((var(--bot-composer-row) - var(--bot-composer-line)) / 2) 8px calc((var(--bot-composer-row) - var(--bot-composer-line)) / 2) 6px; }
+  .bot-composer .terminal-composer__prompt { display: none; }
+  /* The + is taller than a line; it must not make the row so. */
+  .bot-composer__attach { flex: none; align-self: flex-end; width: 40px; justify-content: center; padding: 0; margin-block: calc((var(--bot-composer-line) - 40px) / 2); }
+  .bot-composer__to { padding: 6px 8px 0; }
+  .bot-composer__to button { width: 44px; height: 44px; }
+}

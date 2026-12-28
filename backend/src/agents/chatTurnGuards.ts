@@ -18,7 +18,9 @@ import {
   TURN_ERROR_CODES,
   type DurableMessageMetadata,
 } from "michi-shared";
+import { isBotMainNode } from '../services/bots/nodeRows';
 import type { DurableTurnIdentity, PostSelfMessageArgs, StartRequestedSelfTurnArgs } from './chatHubTypes';
+import { isAgentRunChatTurn } from '../services/agentRunChatIdentity';
 
 /** A post that passed postSelfMessage's checks: what it stores and records. */
 export interface PreparedPost {
@@ -85,9 +87,9 @@ export function assertTurnCanStart(shuttingDown: boolean): void {
   }
 }
 
-/** Turn-id prefixes only the backend's own Companion paths may use (a user turn never does). */
+/** Turn-id prefixes reserved for the backend's own turns (a user turn never uses them). */
 export function hasReservedTurnPrefix(turnId: string): boolean {
-  return turnId.startsWith(COMPANION_CHECKIN_TURN_PREFIX) || turnId.startsWith(COMPANION_SEND_TURN_PREFIX);
+  return isAgentRunChatTurn(turnId) || turnId.startsWith(COMPANION_CHECKIN_TURN_PREFIX) || turnId.startsWith(COMPANION_SEND_TURN_PREFIX);
 }
 
 /** postSelfMessage's checks, before anything is queued or written; the metadata to store. */
@@ -100,7 +102,8 @@ export function preparePost(
   if (isCheckinNodeId(args.nodeId) || isCheckinNodeId(args.chatId)) {
     throw new TurnGuardError('checkin_node', `nothing is posted into check-in node ${args.nodeId}`);
   }
-  if (!hub.isAssistantNode(args.nodeId)) {
+  // What a Bot's routine found goes into that Bot's own conversation (services/bots/work/routines.ts).
+  if (!hub.isAssistantNode(args.nodeId) && !isBotMainNode(args.nodeId)) {
     throw new TurnGuardError('not_main_node', `node ${args.nodeId} is not an assistant conversation`);
   }
   // A closed conversation (the MVP Companion's, meta purpose 'companion') is not the main one either.

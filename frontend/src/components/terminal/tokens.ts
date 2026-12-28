@@ -58,8 +58,8 @@ export interface TerminalTokens {
    * Something is running right now: a streaming turn, a working agent, a
    * running workflow. The palette's own accent, with motion and a spinner
    * telling it from the current item; where the accent is the ink (White,
-   * Black), a quiet steel blue of its own, so running neither reads as text
-   * nor stands at the ink's full contrast. Fixed per palette, not the user's
+   * Black) or reads as failed (Bone's rust), a quiet steel blue of its own, so
+   * running neither reads as text nor stands at the ink's full contrast. Fixed per palette, not the user's
    * accent, so a picked accent never makes running read as failed, waiting
    * or done.
    */
@@ -79,8 +79,9 @@ export const BONE: TerminalTokens = {
   digest: '#235f4c', digestF: '#d7e7df', digestMark: '#18964c',
   mauve: '#70695d', mauveF: '#efece5',
   danger: '#8a0219',
-  // Running words sit on their fill at 4.5:1, so the fill is paler than accentF.
-  run: '#b8451f', runF: '#f9ebe4',
+  // A steel like White's, not the rust accent: a rust dot read as failed beside the red one (owner
+  // 2026-12-24). A step bluer than White's, so tritan vision tells it from Bone's green.
+  run: '#4a5f86', runF: '#e9eef5',
 };
 
 export const SLATE: TerminalTokens = {
@@ -319,11 +320,11 @@ function paneLineFor(palette: TerminalPalette): string {
   return `#${blend(channels(p.line), channels(p.surface), 0.54).map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
 }
 
-/** How see-through the desktop's user bubble is (bubbleLiftFor). */
+/** How see-through the user bubble is (bubbleLiftFor). */
 export const BUBBLE_LIFT_ALPHA = 0.16;
 
 /**
- * The desktop's user bubble (--term-user-bubble-alt): an ink that, laid over
+ * The user bubble (--term-user-bubble-alt): an ink that, laid over
  * the palette's surface at BUBBLE_LIFT_ALPHA, is its alt, the ground a card
  * has. See-through instead of alt itself, because an unfocused pane sinks
  * only its surface (owner 2026-11-17): an opaque alt bubble would stay where
@@ -440,9 +441,9 @@ function focusRingFor(palette: TerminalPalette, accent: string): string {
  * the accent in force. Everything that wears the accent with ink on it reads
  * them: counts, a switch that is on, a tick, matched words, the armed key of
  * the terminal key bar, the chosen option of an accent Segmented, Mantine's
- * filled primary (accentFills.css.test.js keeps the list), and the primary
- * button on the phone layout. The desktop's primary button no longer wears
- * the accent (primaryButtonFor). Every palette's own accent reads the
+ * filled primary (accentFills.css.test.js keeps the list). The primary
+ * button no longer wears the accent, on the desktop or the phone
+ * (primaryButtonFor). Every palette's own accent reads the
  * surface's ink at 4.5:1 or more, so there the fill is the accent under the
  * surface's ink. A picked hue can miss it either way (cyan under Bone's
  * white ink reads 1.7:1, ink blue under Gruvbox's dark ink 1.6:1), so:
@@ -478,8 +479,8 @@ function accentButtonFor(palette: TerminalPalette, accent: string): { bg: string
  * take; the ink still reads on it at 8.7:1 where it is lowest, on Gruvbox
  * (tokens.test.ts holds it to 4.5:1). Plain colours, not var() or
  * color-mix(): a dialog and the docked Michi panel restate the grounds, and
- * the button is the same in both. The phone layout keeps the accent button's
- * pair for now (index.css).
+ * the button is the same in both. The phone layout draws the same button
+ * (owner 2026-12-23).
  */
 function primaryButtonFor(palette: TerminalPalette): { bg: string; fg: string; hover: string } {
   const p = PALETTES[palette];
@@ -527,6 +528,9 @@ export function cssVarsFor(
     '--term-sidebar-tint': `color-mix(in srgb, ${p.surface} 88%, #ffffff)`,
     '--term-alt': p.alt,
     '--term-alt2': p.alt2,
+    // A control on that raised ground (WorkRow.css .chat-ground): white paper on the light palettes, a step
+    // further up on the dark ones. No edge draws it (owner 2026-12-24).
+    '--term-field': isLight ? p.surface : `color-mix(in srgb, ${p.fg} 8%, ${p.alt})`,
     // What an unfocused pane's surface sinks toward (usePaneShellStyle's
     // recede): the well below the page on the dark palettes, and the darkest
     // alternate surface on the light ones, whose bgDeep is white and would
@@ -586,7 +590,7 @@ export function cssVarsFor(
     // here from the palette's own line and surface, so it is the same colour
     // inside the panel, whose grounds restate --term-line and --term-surface.
     '--term-pane-line': paneLineFor(palette),
-    // What I said, on the desktop (owner 2026-12-23): the card's ground,
+    // What I said (owner 2026-12-23, the phone too): the card's ground,
     // --term-alt, as a see-through ink, so it still sinks with an unfocused
     // pane (bubbleLiftFor).
     '--term-user-bubble-alt': bubbleLiftFor(palette),
@@ -600,8 +604,8 @@ export function cssVarsFor(
     '--term-accent-text': accentTextFor(palette, accent),
     // The one keyboard focus ring (index.css holds its fallback); see focusRingFor.
     '--focus-ring': focusRingFor(palette, accent),
-    // An accent fill that carries ink (a count, an on switch, a tick; the phone's
-    // primary button): fill, ink and hover fill; see accentButtonFor.
+    // An accent fill that carries ink (a count, an on switch, a tick): fill, ink
+    // and hover fill; see accentButtonFor.
     '--term-accent-btn-bg': accentButton.bg,
     '--term-accent-btn-fg': accentButton.fg,
     '--term-accent-btn-hover': accentButton.hover,

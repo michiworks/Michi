@@ -17,7 +17,7 @@ vi.mock('../../../state/pages/usePageDatabase', () => ({ usePageDatabase: vi.fn(
 vi.mock('./components/CustomDatabaseView', () => ({ CustomDatabaseView: () => null }));
 vi.mock('../../../services/api/taskDatabase', () => ({ fetchTaskActivity: vi.fn(() => new Promise(() => {})), fetchTaskOrigin: vi.fn(() => new Promise(() => {})) }));
 // The view itself is the board's business; here only the edits it makes matter.
-vi.mock('../content/db/DatabaseView', () => ({ DatabaseView: ({ edit }: { edit: DbEdit }) => { captured.edit = edit; return null; } }));
+vi.mock('../content/db/DatabaseView', () => ({ DatabaseView: ({ edit, notes }: { edit: DbEdit; notes: React.ReactNode }) => { captured.edit = edit; return notes; } }));
 
 const database: PageDatabase = {
   id: 'db-1', workspaceId: 'ws-1', title: 'Plan', revision: 4, updatedAt: 10,

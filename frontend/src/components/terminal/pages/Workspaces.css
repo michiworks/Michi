@@ -1,42 +1,177 @@
-/* The desktop Workspaces table. */
-
-/* A row's ⋯ rests dim for a pointer that can hover and shows in full while
-   the row is hovered, the keyboard is in it or its menu is open; a touch
-   screen always shows it in full (ST-04). */
-@media (hover: hover) {
-  .ws-table-more { opacity: 0.45; }
-  tr:is(:hover, :has(:focus-visible)) .ws-table-more,
-  .ws-table-more[aria-expanded='true'] { opacity: 1; }
-}
-
-/* A row lights under a pointer, or for keyboard focus in it; the open
-   workspace keeps its --term-alt fill. CSS, not React state: a pointer moving
-   over the table renders nothing (ST-27). */
-.workspaces-row {
-  background: transparent;
-  transition: background var(--t-quick) var(--t-ease);
-}
-.workspaces-row[data-active] {
-  background: var(--term-alt);
-}
-@media (hover: hover) {
-  .workspaces-row:not([data-active]):hover {
-    background: var(--term-hover-bg, var(--term-alt));
-  }
-}
-.workspaces-row:not([data-active]):has(:focus-visible) {
-  background: var(--term-hover-bg, var(--term-alt));
-}
-
-.workspaces-live {
+/* The Workspaces page: a list of rows on the page's ground, on the desktop and
+   on a phone. A row's fill reaches 12px past the text on both sides, so its
+   tile starts on the title's line. */
+.ws-list {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--term-bg);
+  color: var(--term-fg);
   font-family: var(--ui-font);
-  display: inline-flex;
+}
+.ws-list__column {
+  box-sizing: border-box;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 38px 36px 60px;
+}
+.ws-list__head {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
-  font-size: var(--fs-xs);
-  color: var(--term-run);
-  font-weight: 500;
+  gap: 8px;
+  min-height: 32px;
+}
+.ws-list__title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-4xl);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: var(--ls-tight);
+}
+.ws-list__bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-height: 28px;
+  margin: 18px 0 6px;
+}
+.ws-list__note { margin-right: auto; font-size: var(--fs-lg); color: var(--term-muted); }
+.ws-list__sort.t-text-btn { margin-right: -8px; font-size: var(--fs-lg); color: var(--term-muted); }
+.ws-list__rows {
+  margin: 0 -12px;
+  padding: 0;
+  list-style: none;
+}
+.ws-list__none,
+.ws-list__empty { margin: 48px 0; font-size: var(--fs-xl); color: var(--term-muted); }
+.ws-list__none { text-align: center; }
+.ws-list__empty { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.ws-list__archived { margin-top: 18px; }
+
+.ws-row {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+  padding: 0 12px;
+  border-radius: var(--ui-radius);
+  transition: background-color var(--t-quick) var(--t-ease);
+}
+@media (hover: hover) {
+  .ws-row:hover { background: var(--term-hover-bg, var(--term-alt)); }
+}
+.ws-row:has(.ws-row__open:active) { background: var(--term-hover-bg, var(--term-alt)); }
+.ws-row:has(.ws-row__open:focus-visible) {
+  background: var(--term-hover-bg, var(--term-alt));
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.ws-row__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ws-row__line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ws-row__line2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-lg);
+  line-height: 1.4;
+  color: var(--term-muted);
+}
+/* The name is the row's button; its ::after covers the row. */
+.ws-row__open {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ws-row__open::after { content: ''; position: absolute; inset: 0; }
+/* The row draws the ring instead. */
+.ws-row__open:focus-visible { outline: 2px solid transparent; }
+.ws-row[data-archived] .ws-row__open { color: var(--term-mid); }
+.ws-row__field {
+  flex: 1;
+  min-width: 0;
+  max-width: 420px;
+  box-sizing: border-box;
+  height: 24px;
+  margin: -2px 0 -2px -7px;
+  padding: 0 6px;
+  border: 1px solid var(--term-accent);
+  border-radius: var(--ui-radius);
+  background: var(--term-bg);
+  color: var(--term-fg);
+  font: inherit;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+}
+.ws-row__pin { flex: none; display: inline-flex; color: var(--term-muted); }
+.ws-row__machine {
+  flex: 0 1 auto;
+  min-width: 48px;
+  overflow: hidden;
+  font-size: var(--fs-lg);
+  color: var(--term-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-row__detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-row__hits { flex: none; font-variant-numeric: tabular-nums; }
+.ws-row__digest { flex: none; width: 7px; height: 7px; border-radius: var(--ui-radius-sm); background: var(--term-digest); }
+
+/* The age and the ⋯ share one place at the row's end: with a pointer the ⋯
+   takes it while the row is hovered, holds keyboard focus or has its menu
+   open. A touch screen has both, side by side. */
+.ws-row__end { flex: none; position: relative; display: grid; align-items: center; justify-items: end; min-width: 60px; }
+.ws-row__end > * { grid-area: 1 / 1; }
+.ws-row__age {
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+  color: var(--term-muted);
+  white-space: nowrap;
+}
+.ws-row__more.t-icon-btn { z-index: 1; margin-right: -5px; color: var(--term-muted); }
+@media (hover: hover) {
+  .ws-row:is(:hover, :has(:focus-visible), :has([aria-expanded='true'])) .ws-row__age { opacity: 0; }
+}
+@media (hover: none) {
+  .ws-row__end { display: flex; justify-content: flex-end; gap: 6px; }
 }
 
-.workspaces-live--measure { position: absolute; visibility: hidden; pointer-events: none; }
-.workspaces-live--measure::after { content: 'Live'; }
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .ws-list__column { padding: 16px 16px calc(40px + env(safe-area-inset-bottom, 0px)); }
+  .ws-list__head { min-height: 44px; }
+  .ws-list__bar { min-height: 44px; margin: 4px 0 0; }
+  .ws-list__sort.t-text-btn { min-height: 44px; }
+  .ws-row {
+    gap: 12px;
+    min-height: 66px;
+    /* A held finger opens the row's menu, not the text callout. */
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .ws-row__open { font-size: var(--fs-2xl); }
+  .ws-row__line2 { font-size: var(--fs-xl); }
+  .ws-row__end { display: flex; justify-content: flex-end; gap: 0; min-width: 0; }
+  .ws-row .ws-row__more.t-icon-btn { min-width: 44px; min-height: 44px; margin-right: -12px; opacity: 1; pointer-events: auto; }
+  .ws-row .ws-row__age { opacity: 1; }
+}

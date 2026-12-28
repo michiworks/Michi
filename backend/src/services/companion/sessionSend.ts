@@ -323,7 +323,7 @@ export function companionSendBody(text: unknown): string {
  * the conversation's owner, whose submissions answer it).
  */
 function requireTargetIdle(nodeId: string, ownerUserId: string): void {
-  if (liveWait(nodeId) || chatBlockAsk(ownerUserId, nodeId)?.waiting) {
+  if (liveWait(nodeId) || chatBlockAsk(ownerUserId, nodeId, { offers: true })?.waiting) {
     refuse('TARGET_WAITING_ON_USER', 'It is waiting for the user to answer an approval or a question there, or a form, poll, choice or buttons it showed. Tell the user to handle it in that conversation; never answer it for them.');
   }
   if ((sendDeps.busy ?? defaultBusy)(nodeId) || michiWorkerState(nodeId)?.turnStatus === 'active') {

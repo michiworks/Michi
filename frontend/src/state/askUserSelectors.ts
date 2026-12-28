@@ -81,14 +81,16 @@ export function pendingWaitsOf(id: string, node: ChatNodeState | undefined): rea
   const waits: PendingWait[] = [];
   if (isAwaitingUserInput(node)) {
     const request = node.pendingUserInput!;
+    const asking = messages.findLast((message) => message.blocks?.some((block) => block.kind === 'user-input' && block.requestId === request.requestId)) ?? last;
     const only = request.questions.length === 1 ? request.questions[0] : undefined;
     waits.push({
       ...base,
+      anchorMessageId: asking?.id ?? null,
       kind: 'question',
       text: only?.approval ? approvalLine(only.question, only.approval) : request.questions[0]?.question ?? '',
       ...(only?.approval ? { approval: { ...(only.id !== undefined ? { id: only.id } : {}), question: only.question, approval: only.approval } } : {}),
       requestId: request.requestId,
-      since: request.since ?? restoredAskStart(last, request.requestId),
+      since: request.since ?? restoredAskStart(asking, request.requestId),
     });
   }
   const permission = node.pendingPermission;
@@ -118,11 +120,10 @@ export function byWaitStart(a: Pick<PendingWait, 'since'>, b: Pick<PendingWait, 
  * Every wait on the person, oldest first (byWaitStart over nodes-map order).
  *
  * Reads only structural fields (`pendingUserInput`, `pendingPermission`,
- * `title`, `deletedAt`, the last message), so it is safe to pass to
- * `useStructuralSelector`. `anchorMessageId` reads the last message id, which
- * is stable for the lifetime of the pending request: the ask card is appended
- * to the message that is current when the request arrives, and a new message
- * can only appear via a version-bumping action.
+ * `title`, `deletedAt`, the message that asks), so it is safe to pass to
+ * `useStructuralSelector`. A question's `anchorMessageId` is the message that
+ * holds its card, which a message sent after it leaves alone; an approval's is
+ * the last message. A new message can only appear via a version-bumping action.
  */
 export function selectPendingWaits(nodes: Record<string, ChatNodeState>): PendingWait[] {
   const pending: PendingWait[] = [];

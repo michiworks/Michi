@@ -11,6 +11,7 @@ import { getAgentConfig, resolveRuntimeProfile } from '../agentConfig';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { log } from '../logger';
 import { writeNodePermissionMode } from '../chatPermissions';
+import { joinBot } from '../bots/registry/settings';
 import { answerSessionPermission, skipSessionUserInput, type ChatInteractionAnswers } from '../chatPermissionAnswers';
 import { writeNodeServiceTier } from '../chatServiceTier';
 import { chatNodeUnavailable } from '../chatTarget';
@@ -85,8 +86,10 @@ interface TurnWatcher {
   turnId: string;
   hooks: ScheduledRunHooks;
   unattended: boolean;
+  routine?: boolean;
   session: AgentSession;
   refusalError?: string;
+  errorCode?: string;
 }
 
 /**
@@ -146,6 +149,7 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
       send: (chatId, event) => {
         const watcher = this.watchers.get(chatId);
         if (!watcher || event.data.turnId !== watcher.turnId) return;
+        if (event.event === CHAT_STREAM_EVENTS.error) watcher.errorCode = event.data.code;
         if (watcher.unattended) {
           if (event.event !== CHAT_STREAM_EVENTS.permissionRequest && event.event !== CHAT_STREAM_EVENTS.userInputRequest) return;
           // Finish dispatching the request before appending its resolution.
@@ -159,6 +163,7 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
               const result = event.event === CHAT_STREAM_EVENTS.permissionRequest
                 ? answerSessionPermission(watcher.session, { requestId: event.data.requestId, cancel: true }, this.deps.chatHub)
                 : skipSessionUserInput(watcher.session, event.data.requestId, event.data.interactionId, this.deps.chatHub);
+              if (watcher.routine) watcher.refusalError = 'The routine needs permission or input before it can read its source';
               if (!result.ok && result.status !== 409) throw new Error(result.error);
             } catch (error) {
               watcher.refusalError = `Could not refuse unattended request: ${error instanceof Error ? error.message : String(error)}`;
@@ -271,11 +276,13 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
     assertCurrent();
     if (hooks.maintenanceContext) markNodeMaintenanceJob(nodeId, job.id);
     if (resolved) writeNodeServiceTier(nodeId, resolved.serviceTier ?? null, job.ownerUserId ?? LOCAL_AGENT_OWNER_ID);
-    writeNodePermissionMode(nodeId, job.permissionMode);
+    // A Bot's conversation takes its permissions from the Bot; writeNodePermissionMode refuses it.
+    if (job.botId) joinBot(nodeId, job.botId);
+    else writeNodePermissionMode(nodeId, job.permissionMode);
 
     let session: AgentSession | null;
     try {
-      session = await this.deps.ensureSession({ ownerUserId: LOCAL_AGENT_OWNER_ID, workspaceId: job.workspaceId, nodeId,
+      session = await this.deps.ensureSession({ ownerUserId: job.botId ? job.ownerUserId ?? LOCAL_AGENT_OWNER_ID : LOCAL_AGENT_OWNER_ID, workspaceId: job.workspaceId, nodeId,
         ...(hooks.maintenanceContext ? { maintenance: true, maintenancePlanId: hooks.maintenanceContext.planId } : {}) });
       assertCurrent();
     } catch (error) {
@@ -290,11 +297,11 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
     }
 
     const turnId = randomUUID();
-    const batch = hooks.conversationBatch ? bindConversationBatch(nodeId, job.workspaceId, hooks.conversationBatch, hooks.maintenanceContext) : null;
+    const batch = hooks.conversationBatch || job.botId ? bindConversationBatch(nodeId, job.workspaceId, hooks.conversationBatch, hooks.maintenanceContext) : null;
     this.ensureWatcher();
     const chatId = session.id;
-    const unattended = job.runMode === 'unattended';
-    const watcher: TurnWatcher = { turnId, hooks, unattended, session };
+    const unattended = job.runMode === 'unattended' || !!job.botId;
+    const watcher: TurnWatcher = { turnId, hooks, unattended, session, routine: !!job.botId };
     this.watchers.set(chatId, watcher);
     // Marked before the turn starts so its very first tool call already sees it.
     const releaseRunning = this.markRunning(nodeId);
@@ -316,7 +323,7 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
         return this.deps.chatHub.startRequestedSelfTurn({
           chatId,
           nodeId,
-          ownerUserId: LOCAL_AGENT_OWNER_ID,
+          ownerUserId: job.botId ? job.ownerUserId ?? LOCAL_AGENT_OWNER_ID : LOCAL_AGENT_OWNER_ID,
           turnId,
           text: job.prompt + carryOver + (batch?.prompt ?? '') + (unattended ? UNATTENDED_RUN_NOTICE : ''),
           displayText: job.prompt,
@@ -343,7 +350,9 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
       .then(() => ({ ...(watcher.refusalError
         ? { status: 'failed' as const, summary: null, error: watcher.refusalError }
         : this.outcome(turnId, started.assistantId, targetNodeId)),
-        ...(batch ? { conversationHandledTurnIds: batch.handledTurnIds(), conversationNoChangeReasons: batch.noChangeReasons() } : {}) }))
+        ...(batch ? { conversationHandledTurnIds: batch.handledTurnIds(), conversationNoChangeReasons: batch.noChangeReasons() } : {}),
+        ...(batch?.report() ? { report: batch.report() } : {}),
+        ...(job.botId && watcher.errorCode ? { errorCode: watcher.errorCode } : {}) }))
       .catch((error: unknown): ScheduledRunOutcome => ({
         status: 'failed', summary: null, error: error instanceof Error ? error.message : String(error),
       }))

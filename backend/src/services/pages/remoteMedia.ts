@@ -100,7 +100,7 @@ export type ViewRemoteRule =
 const INERT_VIEW: ViewRemoteRule = Object.freeze({ kind: 'inert' });
 
 export const VIEW_REMOTE_RULES: { readonly [T in MichiDbViewType]: ViewRemoteRule } = Object.freeze({
-  table: INERT_VIEW, board: INERT_VIEW, list: INERT_VIEW, calendar: INERT_VIEW, timeline: INERT_VIEW,
+  table: INERT_VIEW, board: INERT_VIEW, list: INERT_VIEW, calendar: INERT_VIEW, timeline: INERT_VIEW, plan: INERT_VIEW,
   // A gallery draws a picture on every card from its cover column, which is
   // `config.cover` when that names an image column and otherwise the first
   // image column (shared/src/database/viewModel.ts coverColumn). Setting a

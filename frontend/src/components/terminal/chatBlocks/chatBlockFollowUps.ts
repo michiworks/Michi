@@ -1,4 +1,4 @@
-import { isPersonChatMessage, type BlockAnswerSource, type MichiPageBlock } from 'michi-shared';
+import { isPersonChatMessage } from 'michi-shared';
 import type { ChatMessage, ChatNodeState } from '../../../state/chatTypes';
 
 /**
@@ -20,31 +20,17 @@ export interface ReplyFollowUps {
   firstAfterId?: string;
   /** Its blocks whose answer waits in the composer queue. */
   queued: ReadonlySet<string>;
-  /** Its blocks whose answer is a message in the transcript, which shows it. */
-  answered: ReadonlySet<string>;
 }
 
 export interface ChatBlockFollowUps {
   /** By the id of each assistant message that showed blocks. */
   replies: ReadonlyMap<string, ReplyFollowUps>;
-  /** The block each answering message answers, by the message's id, so the message can say what was answered. */
-  answers: ReadonlyMap<string, MichiPageBlock>;
   /** The thread is answering: an answer sent now waits in its queue. */
   streaming: boolean;
 }
 
 const NO_IDS: ReadonlySet<string> = new Set();
-export const NO_FOLLOW_UPS: ChatBlockFollowUps = { replies: new Map(), answers: new Map(), streaming: false };
-
-/** The block of `m` (a reply) an answer names. */
-function shownBlock(m: ChatMessage, blockId: string): MichiPageBlock | undefined {
-  for (const shown of m.blocks ?? []) {
-    if (shown.kind !== 'blocks') continue;
-    const block = shown.blocks.find((each) => !!each && typeof each === 'object' && (each as { id?: unknown }).id === blockId);
-    if (block) return block as MichiPageBlock;
-  }
-  return undefined;
-}
+export const NO_FOLLOW_UPS: ChatBlockFollowUps = { replies: new Map(), streaming: false };
 
 const showsBlocks = (m: ChatMessage) => m.role === 'assistant' && !!m.blocks?.some((block) => block.kind === 'blocks');
 
@@ -57,32 +43,20 @@ const showsBlocks = (m: ChatMessage) => m.role === 'assistant' && !!m.blocks?.so
 export function chatBlockFollowUps(node: ChatNodeState | undefined): ChatBlockFollowUps {
   if (!node) return NO_FOLLOW_UPS;
   const replies = new Map<string, ReplyFollowUps>();
-  const answers = new Map<string, MichiPageBlock>();
-  /** The answering messages met so far, waiting for the reply each names: it comes before them. */
-  const waiting = new Map<string, Array<{ id: string; source: BlockAnswerSource }>>();
   let usersAfter = 0;
   let firstAfterId: string | undefined;
   for (let i = node.messages.length - 1; i >= 0; i--) {
     const m = node.messages[i];
     if (m.role === 'user') {
       if (isPersonChatMessage(m)) { usersAfter += 1; firstAfterId = m.id; }
-      if (m.blockAnswer) waiting.set(m.blockAnswer.messageId, [...waiting.get(m.blockAnswer.messageId) ?? [], { id: m.id, source: m.blockAnswer }]);
-    } else if (showsBlocks(m)) {
-      const named = waiting.get(m.id) ?? [];
-      for (const { id, source } of named) {
-        const block = shownBlock(m, source.blockId);
-        if (block) answers.set(id, block);
-      }
-      replies.set(m.id, { usersAfter, ...(firstAfterId ? { firstAfterId } : {}), queued: NO_IDS,
-        answered: named.length ? new Set(named.map(({ source }) => source.blockId)) : NO_IDS });
-    }
+    } else if (showsBlocks(m)) replies.set(m.id, { usersAfter, ...(firstAfterId ? { firstAfterId } : {}), queued: NO_IDS });
   }
   for (const entry of node.pendingQueued ?? []) {
     const reply = entry.blockAnswer && replies.get(entry.blockAnswer.messageId);
     if (!reply || !entry.blockAnswer) continue;
     replies.set(entry.blockAnswer.messageId, { ...reply, queued: new Set([...reply.queued, entry.blockAnswer.blockId]) });
   }
-  return replies.size === 0 && node.status !== 'streaming' ? NO_FOLLOW_UPS : { replies, answers, streaming: node.status === 'streaming' };
+  return replies.size === 0 && node.status !== 'streaming' ? NO_FOLLOW_UPS : { replies, streaming: node.status === 'streaming' };
 }
 
 const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id));
@@ -90,11 +64,9 @@ const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b
 export function sameChatBlockFollowUps(a: ChatBlockFollowUps, b: ChatBlockFollowUps): boolean {
   if (a === b) return true;
   if (a.streaming !== b.streaming || a.replies.size !== b.replies.size) return false;
-  if (a.answers.size !== b.answers.size) return false;
-  for (const [id, block] of a.answers) if (b.answers.get(id) !== block) return false;
   for (const [id, x] of a.replies) {
     const y = b.replies.get(id);
-    if (!y || x.usersAfter !== y.usersAfter || x.firstAfterId !== y.firstAfterId || !sameIds(x.queued, y.queued) || !sameIds(x.answered, y.answered)) return false;
+    if (!y || x.usersAfter !== y.usersAfter || x.firstAfterId !== y.firstAfterId || !sameIds(x.queued, y.queued)) return false;
   }
   return true;
 }

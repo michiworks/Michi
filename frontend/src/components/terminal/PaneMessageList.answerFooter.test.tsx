@@ -13,9 +13,9 @@ vi.mock('../MarkdownContent', () => ({
 }));
 
 // The footer under an answer reads, top to bottom: the answer, ± N files
-// changed, the Subagents line, the meta line, then Explore further.
+// changed, the card of agents at work, the meta line, then Explore further.
 
-/** A background agent its launch chip does not show in full: it stays on the Subagents line, still running. */
+/** A background agent its launch chip does not show in full: it stays on the card of agents at work, still running. */
 const agent: SubagentInfo = {
   sessionId: 'w', sessionName: 'w', agentName: 'Explore', initialQuery: 'Check w', description: 'Check w',
   status: 'terminated', background: true, group: '', dependsOn: [], parentToolCallId: 't-w',
@@ -40,7 +40,7 @@ function footerOrder(container: HTMLElement, answer: string): string[] {
     ['answer', [...container.querySelectorAll('span')].find((span) => span.textContent === answer) ?? null],
     ['error', container.querySelector('.error-tail')],
     ['files', container.querySelector('[data-testid="diff-receipt"]')],
-    ['subagents', container.querySelector('[data-testid="message-subagents"]')],
+    ['subagents', container.querySelector('[data-testid="at-work-card"]')],
     ['meta', container.querySelector('.t-answer-meta')],
     ['explore', container.querySelector('.t-followups')],
   ];
@@ -52,7 +52,7 @@ function footerOrder(container: HTMLElement, answer: string): string[] {
 describe("an answer's footer", () => {
   beforeEach(() => markdownRenders.mockClear());
 
-  it('puts files changed and the Subagents line between the answer and its meta line, Explore further last', () => {
+  it('puts files changed and the card of agents at work between the answer and its meta line, Explore further last', () => {
     const { container } = render(list(node([ask, { id: 'a1', role: 'assistant', text: 'Both checked.', toolCalls: [launch, edit], subagents: [agent] }])));
     expect(footerOrder(container, 'Both checked.')).toEqual(['answer', 'files', 'subagents', 'meta', 'explore']);
   });
@@ -64,13 +64,13 @@ describe("an answer's footer", () => {
       { id: 'a2', role: 'assistant', text: 'Edited a.ts.', toolCalls: [edit] },
     ])));
     const first = container.querySelector('[data-msg-id="a1"]')!;
-    expect(first.querySelector('[data-testid="message-subagents"]')).toBeNull();
+    expect(first.querySelector('[data-testid="at-work-card"]')).toBeNull();
     const last = container.querySelector('[data-msg-id="a2"]') as HTMLElement;
     expect(footerOrder(last, 'Edited a.ts.')).toEqual(['answer', 'files', 'subagents', 'meta']);
     expect(footerOrder(container, 'Edited a.ts.')).toEqual(['answer', 'files', 'subagents', 'meta', 'explore']);
   });
 
-  it('keeps it under a failed turn: the failure, files changed, the Subagents line, then the meta line', () => {
+  it('keeps it under a failed turn: the failure, files changed, the card of agents at work, then the meta line', () => {
     const { container } = render(list(node(
       [ask, { id: 'a1', role: 'assistant', text: 'Half done.', toolCalls: [launch, edit], subagents: [agent] }],
       { status: 'error', error: 'The model stopped answering', followUps: [] },
@@ -78,7 +78,7 @@ describe("an answer's footer", () => {
     expect(footerOrder(container, 'Half done.')).toEqual(['answer', 'error', 'files', 'subagents', 'meta']);
   });
 
-  it('shows the Subagents line under a reply that has no meta line yet', () => {
+  it('shows the card of agents at work under a reply that has no meta line yet', () => {
     const { container } = render(list(node(
       [ask, { id: 'a1', role: 'assistant', text: 'Working on it.', toolCalls: [launch], subagents: [agent], streaming: true }],
       { status: 'streaming', followUps: [] },
@@ -86,14 +86,14 @@ describe("an answer's footer", () => {
     expect(footerOrder(container, 'Working on it.')).toEqual(['answer', 'subagents']);
   });
 
-  it('does not re-render a finished reply that holds the Subagents line while a later reply streams', () => {
+  it('does not re-render a finished reply that holds the card of agents at work while a later reply streams', () => {
     const reply: ChatMessage = { id: 'a2', role: 'assistant', text: 'Going', toolCalls: [], streaming: true };
     const live = node([
       ask, { id: 'a1', role: 'assistant', text: 'Started the agent.', toolCalls: [launch], subagents: [agent] },
       { id: 'u2', role: 'user', text: 'Go on.', toolCalls: [] }, reply,
     ], { status: 'streaming', followUps: [] });
     const { container, rerender } = render(list(live));
-    expect(container.querySelector('[data-msg-id="a1"] [data-testid="message-subagents"]')).not.toBeNull();
+    expect(container.querySelector('[data-msg-id="a1"] [data-testid="at-work-card"]')).not.toBeNull();
     markdownRenders.mockClear();
     // A chunk: a new node and messages array, the finished reply's message kept.
     rerender(list({ ...live, messages: [...live.messages.slice(0, -1), { ...reply, text: 'Going on' }] }));

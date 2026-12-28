@@ -1,0 +1,8 @@
+/* The outline an Answer UI block holds until it draws: label, control, rows (AnswerUiPending.tsx). */
+.aui-pending { gap: 12px; padding: 2px 0; }
+.aui-pending__label { width: 72px; }
+.aui-pending__control { display: flex; align-items: center; gap: 16px; max-width: 360px; }
+.aui-pending__track { flex: 1; height: 6px; border-radius: var(--ui-radius-pill); }
+.aui-pending__value { width: 28px; }
+.aui-pending__row { width: 100%; height: 12px; }
+.aui-pending__row--short { width: 62%; }

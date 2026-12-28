@@ -26,10 +26,20 @@ describe('page database validation', () => {
     const written = write(base, [
       { op: 'column.add', column: { id: 'pri', name: 'Priority', type: 'select', options: [{ value: 'high', label: 'High', color: 'red' }, { value: 'low' }] } },
       { op: 'column.add', column: { id: 'due', name: 'Due', type: 'date', width: 120 } },
+      { op: 'column.update', id: 'name', patch: { width: 320, lines: 'all' } },
       { op: 'option.add', id: 'status', option: { value: 'done', color: 'green' } },
       { op: 'view.save', view: { id: 'board', name: 'Board', type: 'board', config: { filters: [{ column: 'pri', op: 'is', value: 'high' }, { column: 'due', op: 'not-empty' }], match: 'any', sorts: [{ column: 'due', dir: 'desc' }], group: 'status', visible: ['name', 'pri'], date: 'due' } } },
     ]);
     assert.equal(inHistory(written), true);
+    assert.deepEqual([written.columns[0]!.width, written.columns[0]!.lines], [320, 'all']);
+  });
+
+  test('a column shows one line, two or all of its text', () => {
+    for (const lines of [1, 2, 'all']) assert.equal(write(base, [{ op: 'column.update', id: 'name', patch: { lines } }]).columns[0]!.lines, lines);
+    for (const lines of [0, 3, '2', null]) {
+      assert.throws(() => write(base, [{ op: 'column.update', id: 'name', patch: { lines } }]), /invalid column update/);
+      assert.throws(() => write(base, [{ op: 'column.add', column: { name: 'Note', type: 'text', lines } }]), /invalid column/);
+    }
   });
 
   test("a column's 101st option is refused on write, with the reason", () => {

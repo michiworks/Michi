@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   FAILED_MARK_MS,
-  hiddenBranchAttention,
   maxAttention,
   nodeAttention,
   subtreeAttention,
@@ -9,7 +8,6 @@ import {
 } from './sidebarSelectors';
 import { workspaceAttention } from './sidebarSelectors';
 import type { ChatNodeState, Project, ProjectEdge, Tree } from './chatTypes';
-import type { TreeNode } from './tree';
 
 const NOW = 1_700_000_000_000;
 
@@ -113,13 +111,6 @@ describe('rolling attention up a subtree', () => {
   it('skips a deleted branch with everything under it', () => {
     expect(subtreeAttention('root', edges, alive, of({ 'under-dead': 'waiting' }))).toBe('none');
     expect(subtreeAttention('dead', edges, alive, of({ dead: 'waiting' }))).toBe('none');
-  });
-
-  it('reads only below a collapsed branch, deeply', () => {
-    const children: TreeNode[] = [{ nodeId: 'b1', depth: 1, children: [{ nodeId: 'b2', depth: 2, children: [] }] }];
-    expect(hiddenBranchAttention(children, of({ b2: 'waiting' }))).toBe('waiting');
-    expect(hiddenBranchAttention(children, of({ root: 'waiting' }))).toBe('none');
-    expect(hiddenBranchAttention([], of({ b2: 'waiting' }))).toBe('none');
   });
 
   it('maxAttention ranks waiting over failed over none', () => {

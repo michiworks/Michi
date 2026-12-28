@@ -696,7 +696,9 @@ test('a hidden phone pane renders no streamed chunks and catches up when shown',
   const trigger = page.getByRole('button', { name: /^Switch pane or view,/ });
   const show = async (title: string) => {
     await trigger.click();
-    await page.getByRole('navigation', { name: 'Branches and panes' }).getByRole('button', { name: title, exact: true }).click();
+    const list = page.getByRole('navigation', { name: 'Branches and panes' });
+    // The hidden pane can still be streaming when the test switches back.
+    await list.getByRole('button', { name: new RegExp(`^${title}(, working|, unread)?$`) }).click();
   };
   const pane = page.locator('.terminal-pane[data-node-id="n0"]');
   await show('Heavy pane 0');

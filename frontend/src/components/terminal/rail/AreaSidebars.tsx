@@ -10,7 +10,6 @@ import { useVisibleRemoteRecoveryIssues } from '../../../state/remoteRecovery';
 import { useBackendConnections } from '../../../state/useBackendConnections';
 import { remoteMachineName } from '../../WorkspaceLocation';
 import { describeSchedule, NEEDS_YOU_LABEL, needsYouReason, RUN_STATUS_LABELS, runStatusTone } from '../scheduled/scheduleModel';
-import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { Button } from '../../ui/controls';
 import { useMetaAgentOverview } from '../../../state/metaAgent/useMetaAgentOverview';
 import { SidebarScroller } from '../SidebarScroller';
@@ -46,7 +45,6 @@ export function ScheduledSidebar({ selectedJobId, onSelectJob, onNavigate }: {
   onNavigate?: () => void;
 }) {
   const descriptionId = React.useId();
-  const phone = usePhoneLayout();
   const { projects } = useChatProjects();
   const remoteConnectionIds = useMemo(() => remoteConnectionIdsOf(projects.filter((project) => !project.deletedAt && !project.system)), [projects]);
   const { jobs, loading, error, unavailable, refresh } = useScheduledJobs(remoteConnectionIds);
@@ -84,8 +82,8 @@ export function ScheduledSidebar({ selectedJobId, onSelectJob, onNavigate }: {
           // The glyph already spins for a run in progress; the word is for the last finished one (a word, not a dot alone: UX-ST-07).
           const lastFailed = !job.activeRunId && runStatusTone(job.lastStatus) === 'error';
           const signIn = lastFailed ? signInWords(job, null) : null;
-          // The desktop names a failed last run by what it asks of the user (owner 2026-12-23); opening the job says how it failed.
-          const needsYou = lastFailed && !signIn && !phone;
+          // A failed last run is named by what it asks of the user (owner 2026-12-23); opening the job says how it failed.
+          const needsYou = lastFailed && !signIn;
           return (
             <div className="area-side__item" key={job.id}>
               <div className="area-side__row is-strong" role="button" tabIndex={0} aria-current={current ? 'true' : undefined} onClick={select} onKeyDown={rowKeys(select)}

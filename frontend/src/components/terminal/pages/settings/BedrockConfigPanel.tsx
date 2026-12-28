@@ -104,8 +104,8 @@ function BedrockForm({
 
   const handleClear = async () => {
     if (!(await confirmDialog({
-      title: 'Clear Bedrock config',
-      message: 'Clear all saved Bedrock credentials?',
+      title: 'Clear all saved Bedrock credentials?',
+      message: 'They are deleted from Michi. To use them again, you have to enter them again.',
       confirmLabel: 'Clear',
     }))) return;
     setError(null);

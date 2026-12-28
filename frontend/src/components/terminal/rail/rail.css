@@ -35,7 +35,8 @@
 }
 /* The area in view: the icon in the ink on a raised step, not in the accent
    (owner 2026-12-22: colour is left to states; the dot on an icon says one).
-   The phone drawer's tab row keeps its own rule (.area-tabs__btn below). */
+   The phone drawer's tab row marks its open area in the ink as well, on a
+   selected tab's pill (.area-tabs__btn below). */
 .area-rail__btn[aria-current='page'],
 .area-rail__btn[aria-expanded='true'] {
   background: var(--term-alt2);
@@ -54,6 +55,24 @@
 }
 .area-rail__dot[data-tone='done'] { background: var(--term-digest); }
 .area-rail__dot[data-tone='warn'] { background: var(--term-danger); }
+/* A number in place of the dot, in the ink of the heading it counts (Needs you). */
+.area-rail__dot--count {
+  right: 1px;
+  top: 0;
+  width: auto;
+  min-width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  padding: 0 2px;
+  background: var(--term-sidebar-bg, var(--term-surface));
+  color: var(--term-waiting-text);
+  font-size: var(--fs-2xs);
+  font-style: normal;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  text-align: center;
+}
 
 /* Phone drawer: the rail's areas as one labelled row. */
 .area-tabs {
@@ -96,6 +115,7 @@
 }
 .area-tabs__icon { position: relative; display: grid; place-items: center; }
 .area-tabs__icon .area-rail__dot { right: -5px; top: -3px; }
+.area-tabs__icon .area-rail__dot--count { right: -11px; top: -6px; }
 
 @media (prefers-reduced-motion: reduce) {
   .area-rail__btn { transition: none; }
@@ -207,7 +227,7 @@ button.area-side__twist::after { content: ''; position: absolute; inset: 0 -5px;
 .scheduled-side__failed { color: var(--term-danger-text); }
 /* A sign-in the user can redo waits for them; the job itself did not fail. */
 .scheduled-side__failed[data-sign-in] { color: var(--term-waiting-text); }
-/* The desktop says a failed last run "Needs you", in the waiting hue (owner 2026-12-23); the phone keeps "Failed" above. */
+/* A failed last run reads "Needs you", in the waiting hue (owner 2026-12-23). */
 .scheduled-side__failed[data-needs-you] { color: var(--term-waiting-text); }
 .terminal-sidebar[data-row-style]:not([data-row-style='classic']) .area-side__row[aria-current],
 .terminal-sidebar[data-row-style]:not([data-row-style='classic']) .area-side__row[data-menu-open] { background: var(--sb-card-fill); }

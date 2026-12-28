@@ -31,12 +31,13 @@ beforeEach(() => {
   window.localStorage.clear();
   resetSpaceConversationsForTests();
 });
-afterEach(() => { act(() => publishSpaceTopbar(null)); });
+afterEach(() => { act(() => publishSpaceTopbar(null)); vi.unstubAllGlobals(); });
 
 describe('Spaces topbar', () => {
-  it('reads Spaces › workspace › page on a Space page, with Start a task and Open beside chat', () => {
+  it('reads Spaces › workspace › page on a Space page, with Start a task, Open beside chat and the page\'s ⋯', () => {
     const onOpenBeside = vi.fn();
-    act(() => { publishSpaceTopbar({ title: 'Michi 0.9 发布', onOpenBeside }); registerSpaceScope(pageScope); });
+    const onToggleActions = vi.fn();
+    act(() => { publishSpaceTopbar({ title: 'Michi 0.9 发布', onOpenBeside, onToggleActions, actionsOpen: false }); registerSpaceScope(pageScope); });
     renderTopbar({ page: 'space' });
     expect(crumb()).toBe('Pages›rabbitholes›Michi 0.9 发布');
     // The last segment, the page's own title, is 14px semibold on the desktop
@@ -49,15 +50,59 @@ describe('Spaces topbar', () => {
     expect(workspace.style.fontSize).toBe('var(--fs-md)');
     expect(workspace.style.fontWeight).toBe('');
 
-    const newChat = screen.getByRole('button', { name: 'Start a task from this page' });
-    expect(newChat.textContent).toBe('Start a task');
-    fireEvent.click(newChat);
+    // Three icon buttons, always shown, in this order (owner 2026-12-23): no words, the name in the label.
+    const actions = Array.from(document.querySelectorAll<HTMLElement>('.space-topbar-actions > button'));
+    expect(actions.map((button) => [button.getAttribute('aria-label'), button.textContent])).toEqual([
+      ['Start a task from this page', ''], ['Open beside chat', ''], ['Page actions', ''],
+    ]);
+    expect(actions.every((button) => button.classList.contains('topbar-icon-btn') && button.querySelector('svg'))).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start a task from this page' }));
     expect(readSpaceConversations().sheet).toMatchObject({ workspaceId: 'w1', text: '' });
 
-    const beside = screen.getByRole('button', { name: 'Open beside chat' });
-    expect(beside.textContent).toBe('Open beside chat');
-    fireEvent.click(beside);
+    fireEvent.click(screen.getByRole('button', { name: 'Open beside chat' }));
     expect(onOpenBeside).toHaveBeenCalled();
+
+    // ⋯ is the page's menu: the page opens it under this button, and says when it is open.
+    const more = screen.getByRole('button', { name: 'Page actions' });
+    expect(more.getAttribute('aria-haspopup')).toBe('menu');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(more);
+    expect(onToggleActions).toHaveBeenCalledWith(more);
+  });
+
+  it('shows only the page\'s name on a phone, not "Pages › workspace ›" before it (owner 2026-12-23)', () => {
+    // With three buttons at the right of a phone's bar the name was cut to one letter.
+    vi.stubGlobal('innerWidth', 390);
+    act(() => { publishSpaceTopbar({ title: 'Michi 0.9 发布', onOpenBeside: vi.fn(), onToggleActions: vi.fn(), actionsOpen: false }); registerSpaceScope(pageScope); });
+    renderTopbar({ page: 'space' });
+    expect(crumb()).toBe('Michi 0.9 发布');
+    const bar = document.querySelector('.terminal-topbar-breadcrumb')!;
+    expect(bar.children).toHaveLength(1);
+    // The name is the same title step as on the desktop, and still says itself whole in its tooltip.
+    const title = screen.getByTitle('Michi 0.9 发布');
+    expect(title).toBe(bar.firstElementChild);
+    expect(title.style.fontSize).toBe('var(--topbar-title-size, var(--fs-xl))');
+    expect(title.style.fontWeight).toBe('600');
+    expect(screen.queryByTitle('rabbitholes')).toBeNull();
+  });
+
+  it('keeps the phone\'s other Pages crumbs: the overview\'s "Pages" and a workspace home\'s "Pages › workspace"', () => {
+    vi.stubGlobal('innerWidth', 390);
+    const { unmount } = renderTopbar({ page: 'spaces' });
+    expect(crumb()).toBe('Pages');
+    unmount();
+    renderTopbar({ page: 'spaces', spacesCrumb: 'rabbitholes' });
+    expect(crumb()).toBe('Pages›rabbitholes');
+  });
+
+  it('says "Pages" on a phone until the page has said its name, so the bar is never empty', () => {
+    vi.stubGlobal('innerWidth', 390);
+    act(() => { registerSpaceScope(pageScope); });
+    renderTopbar({ page: 'space' });
+    expect(crumb()).toBe('Pages');
+    act(() => { publishSpaceTopbar({ title: 'Michi 0.9 发布', onOpenBeside: vi.fn(), onToggleActions: vi.fn(), actionsOpen: false }); });
+    expect(crumb()).toBe('Michi 0.9 发布');
   });
 
   it('names the Pages overview once, with Start a task but nothing to open beside the chat', () => {
@@ -66,6 +111,8 @@ describe('Spaces topbar', () => {
     expect(crumb()).toBe('Pages');
     expect(screen.getByRole('button', { name: 'Start a task from this page' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Open beside chat' })).toBeNull();
+    // The overview has no page menu.
+    expect(screen.queryByRole('button', { name: 'Page actions' })).toBeNull();
   });
 
   it('offers Start a task only where a page can show the sheet', () => {

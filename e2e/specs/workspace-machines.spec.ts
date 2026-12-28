@@ -45,18 +45,19 @@ for (const palette of ['bone', 'gruvbox']) {
     await expect(page.getByRole('complementary').getByText('API service', { exact: true })).toBeVisible();
     // The desktop sidebar has no "All N ›" (owner 2026-12-22): the Workspaces page is ⌘O.
     await page.keyboard.press('ControlOrMeta+O');
-    const remote = page.getByTestId(`workspace-table-row-${backendEntityId('build-box', 'remote-api')}`);
-    await expect(remote.getByText('Remote - Build box', { exact: true })).toBeVisible();
-    await expect(page.getByTestId('workspace-table-row-local-project').getByText('Local', { exact: true })).toBeVisible();
-    await expect(page.getByTestId(`workspace-table-row-${backendEntityId('direct', 'remote-build')}`).getByText('Remote - Build server', { exact: true })).toBeVisible();
-    await expect(page.getByRole('columnheader', { name: 'Connection', exact: true })).toBeVisible();
+    const remote = page.getByTestId(`workspace-list-row-${backendEntityId('build-box', 'remote-api')}`);
+    await expect(remote.getByText('Build box', { exact: true })).toBeVisible();
+    // Only another machine is named.
+    await expect(page.getByTestId('workspace-list-row-local-project').locator('.ws-row__machine')).toHaveCount(0);
+    await expect(page.getByTestId(`workspace-list-row-${backendEntityId('direct', 'remote-build')}`).getByText('Build server', { exact: true })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath(`workspaces-${palette}.png`) });
+    await page.getByRole('button', { name: 'Search workspaces' }).click();
     const filter = page.getByRole('searchbox', { name: 'Filter workspaces' });
     await filter.fill('build+');
-    await expect(page.getByTestId(/^workspace-table-row-/)).toHaveCount(2);
+    await expect(page.getByTestId(/^workspace-list-row-/)).toHaveCount(2);
     await filter.fill('');
     await remote.getByRole('button', { name: 'API service', exact: true }).click();
-    await expect(page.locator('header').getByText('Remote · Build box', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('workspace-manage').getByText(/^Build box · /)).toBeVisible();
     const settings = await openSettings(page, 'General');
     const list = settings.getByRole('list', { name: 'Workspaces on Build box' });
     // Each machine's workspace list starts collapsed behind its count.
@@ -73,7 +74,7 @@ for (const palette of ['bone', 'gruvbox']) {
     await list.getByRole('button', { name: 'Research', exact: true }).click();
     await expect(settings).toBeHidden();
     await expect(page.getByRole('heading', { name: 'Research', exact: true })).toBeVisible();
-    await expect(page.locator('header').getByText('Remote · Build box', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('workspace-manage').getByText(/^Build box · /)).toBeVisible();
     expect(errors).toEqual([]);
   });
 }

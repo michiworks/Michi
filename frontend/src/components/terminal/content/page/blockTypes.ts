@@ -6,6 +6,12 @@ import type { MichiMenuEntry } from './MichiMenu';
 export interface MichiBlockCtx {
   /** 0 at the top of the page; containers pass their children one level down. */
   depth: number;
+  /**
+   * The block stands in a conversation's reply, not on a page: a few types
+   * draw another structure there (rows, a title line with the figures); the
+   * rest is chatBlocks/displayBlocks.css. A page never sets it.
+   */
+  conversation?: boolean;
   /** Hands explicit block interaction to the native Spaces Assistant. False means unavailable/busy. */
   requestAssistant?: (block: MichiPageBlock, prompt: string, title: string, send: boolean) => boolean;
   /**

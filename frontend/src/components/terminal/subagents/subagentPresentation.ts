@@ -1,4 +1,4 @@
-import type { ChatNodeState, SubagentInfo, ToolCallState } from '../../../state/chatTypes';
+import type { ChatNodeState, SubagentActivity, SubagentInfo, ToolCallState } from '../../../state/chatTypes';
 import { conversationSubagents, type ConversationSubagentState } from '../../../state/backgroundWork';
 import { RUN_STATUS_WORD } from '../backgroundWork/runNesting';
 import {
@@ -138,11 +138,32 @@ export function subagentMission(subagent: SubagentInfo | undefined, fallback?: s
 export function firstPlainLine(text: string | undefined): string | undefined {
   const line = summaryLine(text);
   if (!line) return undefined;
-  const plain = line
+  return withoutMarkers(line) || undefined;
+}
+
+function withoutMarkers(line: string): string {
+  return line
     .replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, '')
     .replace(/(\*\*|__|`)/g, '')
     .trim();
-  return plain || undefined;
+}
+
+/** The first `max` lines of markdown that say something, each without its markers. */
+export function firstPlainLines(text: string | undefined, max: number): string {
+  const lines: string[] = [];
+  for (const line of text?.split('\n') ?? []) {
+    const plain = withoutMarkers(line.trim());
+    if (plain) lines.push(plain);
+    if (lines.length === max) break;
+  }
+  return lines.join('\n');
+}
+
+/** A step's words: its tool and the argument beside it, or what the agent said. */
+export function stepParts(item: SubagentActivity): { tool?: string; arg: string } {
+  if (item.kind === 'message') return { arg: item.title };
+  const tool = item.toolKind || item.title.split(/\s+/)[0] || 'tool';
+  return { tool, arg: item.detail && item.detail !== item.title ? item.detail : item.title.slice(tool.length).trim() };
 }
 
 /** The one line a compact subagent row says about it. */
@@ -323,6 +344,28 @@ export function subagentsForTool(tool: ToolCallState, roster: readonly SubagentI
   if (!subagentToolInfo(tool)) return [];
   const legacy = roster.find((entry) => !entry.parentToolCallId && subagentTitleMatches(tool, entry));
   return legacy ? [legacy] : [];
+}
+
+/**
+ * Every agent counts as Done: nothing runs, failed or stopped. A stopped one
+ * keeps the card, as the roster cannot tell a stop the person made from an
+ * agent that was interrupted (owner 2026-12-15).
+ */
+export function rosterAllDone(counts: Readonly<Record<SubagentTone, number>>): boolean {
+  return counts.completed + counts.ended > 0
+    && counts.running + counts.background + counts.failed + counts.cancelled === 0;
+}
+
+/**
+ * The inline roster is rebuilt with each stream chunk: the same agents in
+ * the same tones are the same roster. What draws it reads each agent's live
+ * state itself.
+ */
+export function sameRoster(a: readonly SubagentInfo[] | undefined, b: readonly SubagentInfo[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a?.length || !b?.length) return !a?.length && !b?.length;
+  return a.length === b.length
+    && a.every((agent, i) => agent.sessionId === b[i].sessionId && subagentTone(agent) === subagentTone(b[i]));
 }
 
 /**

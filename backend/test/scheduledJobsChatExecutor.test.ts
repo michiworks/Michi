@@ -306,6 +306,16 @@ describe('ChatScheduledJobExecutor', () => {
     assert.deepEqual({ ...origin(maintenance.nodeId) }, { origin: null, origin_job_id: null, claimed_at: null });
   });
 
+  test('a Bot\'s routine runs in a conversation of the Bot, on the Bot\'s permissions', async () => {
+    getDb().prepare(`INSERT INTO bots(id,owner_user_id,name,name_key,default_workspace_id,runtime_profile,permission_tier,created_at,updated_at)
+      VALUES('bot','local-user','Travel','travel','ws-1','{}','approve_for_me',1,1)`).run();
+    const handle = await executor().start(job({ ownerUserId: 'local-user', permissionMode: 'ask', botId: 'bot' }), run, { onAttention: () => {} });
+    await handle.done;
+    const node = getNode(handle.nodeId)!;
+    assert.deepEqual([node.bot_id, node.permission_mode, node.permission_approve_for_me], ['bot', 'ask', 1]);
+    assert.equal(sessions.length, 1);
+  });
+
   test('reuses the persistent thread on later runs', async () => {
     const first = await executor().start(job({ sessionMode: 'persistent' }), run, { onAttention: () => {} });
     await first.done;

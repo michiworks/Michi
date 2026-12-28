@@ -28,18 +28,14 @@ test.describe('Custom Agents release flow', () => {
     await expect(page.getByText('I delegated two durable Agent Runs.')).toBeVisible({ timeout: 5_000 });
     await expect.poll(() => agents.ensureSessionBodies.some((body) => body.agentDefinitionId === 'agent-e2e')).toBe(true);
 
-    // Each Run is a subagent line in the reply that started it: no card, no Run pane.
-    // Two side by side stack into one line, which opens on both.
-    const stack = page.getByTestId('agent-stack');
-    const stackLine = stack.locator('button.agent-line').first();
-    await expect(stackLine).toContainText('2 agents');
-    const lines = page.getByTestId('subagent-card');
-    await expect(lines).toHaveCount(0);
-    await stackLine.click();
-    await expect(lines).toHaveCount(2);
+    // Each Run the reply went on without has a row in the card under it: no line, no card of its own, no Run pane.
+    const rows = page.getByTestId('at-work-card').getByTestId('at-work-row');
+    await expect(rows).toHaveCount(2);
+    await expect(page.getByTestId('agent-stack')).toHaveCount(0);
     await expect(page.getByTestId('agent-run-card')).toHaveCount(0);
-    const saved = lines.filter({ hasText: 'Saved Agent completed' });
-    await expect(saved).toBeVisible();
+    const saved = rows.filter({ has: page.locator('[data-mark="done"]') });
+    await saved.getByRole('button').first().click();
+    await expect(saved).toContainText('Saved Agent completed');
     await expect(page.getByRole('group', { name: 'Permission request' })).toHaveCount(0);
     // On the desktop the pane's caption states its work; the top bar has no button over captions.
     const badge = page.getByTestId('pane-background-work-badge');
@@ -65,8 +61,8 @@ test.describe('Custom Agents release flow', () => {
     expect(target?.height).toBeGreaterThanOrEqual(40);
     await background.click();
     const drawer = page.getByRole('dialog', { name: 'Background work' });
-    await drawer.getByRole('button', { name: 'Ephemeral fallback Run, Running · Restricted' }).click();
-    await expect(drawer.getByRole('group', { name: 'Restricted' })).toContainText(reason);
+    await drawer.getByTestId('background-work-row').filter({ hasText: 'Ephemeral fallback Run' }).click();
+    await expect(drawer.getByTestId('background-work-restricted')).toContainText(reason);
     await expect(drawer.getByRole('button', { name: 'Stop' })).toBeVisible();
     await expect(drawer.getByRole('button', { name: /^(Allow|Deny)$/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -74,23 +70,28 @@ test.describe('Custom Agents release flow', () => {
     await page.setViewportSize(desktop);
     await page.screenshot({ path: test.info().outputPath('agent-run-lines.png'), animations: 'disabled' });
     agents.complete();
-    const done = lines.filter({ hasText: 'Ephemeral Agent completed using the existing test results' });
+    // With every Run done the card goes, and the reply's own lines stand again: two side by side in one stack.
+    await expect(page.getByTestId('at-work-card')).toHaveCount(0);
+    const stackLine = page.getByTestId('agent-stack').locator('button.agent-line').first();
+    await expect(stackLine).toContainText('2 agents');
+    await stackLine.click();
+    const done = page.getByTestId('subagent-card').filter({ hasText: 'Ephemeral fallback Run' });
     await expect(done).toBeVisible();
     // Nothing of the pane runs any more: its badge goes; the reply's lines and the drawer keep the Runs.
     await expect(badge).toHaveCount(0);
 
     // The line opens the Background work drawer on the Run, with what only a Run has.
     await done.locator('button[data-subagent-id]').click();
-    const detail = page.getByTestId('subagent-detail').filter({ has: page.getByTestId('agent-run-detail-head') });
+    const detail = page.getByTestId('background-work-agent');
     await expect(detail).toBeVisible();
-    // Where it works is on the detail's footer line; the head holds what it was refused.
-    await expect(detail.getByTestId('subagent-meta')).toContainText('Git worktree');
-    const denied = detail.getByRole('group', { name: 'Restricted' });
+    // Where it works is on its quiet last line; what it was refused stands above.
+    await expect(detail.getByTestId('background-work-meta')).toContainText('Git worktree');
+    const denied = detail.getByTestId('background-work-restricted');
     await expect(denied).toContainText('Write');
     await expect(denied).toContainText(reason);
     await page.screenshot({ path: test.info().outputPath('agent-run-drawer.png'), animations: 'disabled' });
     await expect(page.getByTestId('agent-run-pane')).toHaveCount(0);
-    await detail.getByRole('button', { name: 'Continue as branch' }).click();
-    await expect.poll(() => agents.continuedRunIds).toEqual(['run-ephemeral']);
+    await drawer.getByRole('button', { name: 'Open as chat' }).click();
+    await expect.poll(() => agents.openedRunIds).toEqual(['run-ephemeral']);
   });
 });

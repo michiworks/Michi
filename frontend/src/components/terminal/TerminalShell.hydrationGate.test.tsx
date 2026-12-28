@@ -22,6 +22,9 @@ const mutations = vi.hoisted(() => ({ createProject: vi.fn(), createBlankChild: 
 vi.mock('./pages/settings/AppearancePane', () => ({ AppearancePane: () => <div>Appearance pane</div> }));
 vi.mock('./pages/Home', () => ({ default: () => <div>Workspace content</div> }));
 vi.mock('./companion/CompanionPanel', () => ({ CompanionPanelHost: () => null }));
+vi.mock('./companion/CompanionTodayLine', () => ({
+  CompanionTodayLine: ({ narrow }: { narrow: boolean }) => <div data-testid="today-line" data-narrow={narrow} />,
+}));
 
 const projectsValue = () => ({
   activeProject: null,
@@ -71,6 +74,18 @@ describe('TerminalShell hydration gate', () => {
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false }));
   });
   afterEach(() => vi.useRealTimers());
+
+  it('mounts Today’s line first in the content column, above the page, only after hydration', () => {
+    const view = renderShell();
+    expect(screen.queryByTestId('today-line')).toBeNull();
+    gate.hydrated = true;
+    view.rerender(<PrefsProvider><TerminalShell /></PrefsProvider>);
+    const row = screen.getByTestId('today-line');
+    const column = document.querySelector('.terminal-content-col')!;
+    expect(column.firstElementChild).toBe(row);
+    expect(row.nextElementSibling).toBe(screen.getByText('Workspace content'));
+    expect(row.getAttribute('data-narrow')).toBe('false');
+  });
 
   it('offers Retry after eight seconds of loading', () => {
     vi.useFakeTimers();

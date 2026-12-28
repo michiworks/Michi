@@ -1,17 +1,17 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
-import { isWorkflowRunTerminal, parseWorkflowScriptToolResult, type WorkflowScriptToolResult } from 'michi-shared';
+import { isWorkflowRunTerminal } from 'michi-shared';
 import type { ToolCallState } from '../../../state/chatTypes';
 import type { AgentResourceIdentity } from '../../../state/agentIdentity';
 import { useOptionalWorkflowDomain, useRefetchPartialWorkflowRun, useWorkflowRun, workflowRunKey } from '../../../state/workflowDomain';
 import { useWorkflowScriptsAvailability } from '../../../state/workflowScriptsAvailability';
-import { michiToolNamed, normalizeToolResultEnvelope } from '../../../lib/turnPageReceipt';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { openWorkflowRunDrawer, type WorkflowRunFocus } from '../backgroundWork/backgroundWorkEvents';
 import { CompareRunCard } from '../multiModel/CompareRunCard';
 import { isCompareScriptRun } from '../multiModel/compareRun';
 import { FinishedRunLine } from './MessageWorkflowRuns';
-import { PlanKindIcon, WorkflowPlanCard } from './WorkflowPlanCard';
+import { GonePlanLine, WorkflowPlanCard } from './WorkflowPlanCard';
 import { WorkflowRunCard } from './WorkflowRunCard';
+import { scriptToolResult } from './scriptToolResult';
 import { useWorkflowPlanCommands } from './useWorkflowPlanCommands';
 import './WorkflowRunCard.css';
 import './WorkflowPlanCard.css';
@@ -24,36 +24,10 @@ import './WorkflowPlanCard.css';
  * the card's place. A plan the agent revised in place since is one line
  * here; the reply that proposed the revision has the card. A Compare that
  * runs on the workflow engine (its plan's card 'compare') shows the compare
- * skin in every phase instead. Known by the call's output (JSON first), as
- * the multi-model receipt is. A backend without script workflows (GET
+ * skin in every phase instead. The card stands for the call, which has no
+ * tool row of its own (withoutWorkflowCardCalls). A backend without script workflows (GET
  * /workflows unknown there) shows none.
  */
-
-const TOOL_NAMES = ['propose_workflow', 'run_workflow', 'michi_call_tool'] as const;
-
-/** The script results among a reply's completed calls, in call order. */
-function scriptResults(tools: readonly ToolCallState[]): WorkflowScriptToolResult[] {
-  return tools.flatMap((tool) => {
-    if (tool.status !== 'completed' || !michiToolNamed(tool, TOOL_NAMES)) return [];
-    const values = normalizeToolResultEnvelope(tool.output);
-    for (let i = values.length - 1; i >= 0; i -= 1) {
-      const result = parseWorkflowScriptToolResult(values[i]);
-      if (result) return [result];
-    }
-    return [];
-  });
-}
-
-/** A plan the agent revised in place after this reply proposed it. */
-function RevisedPlanLine({ name, revision }: { name: string; revision: number }) {
-  return (
-    <article className="workflow-run-card wf-plan-card wf-plan-card--gone" data-testid="workflow-plan-revised" aria-label={`Workflow plan ${name}, revised below`}>
-      <PlanKindIcon />
-      <span className="wf-plan-title-inline">{name}</span>
-      <span className="wf-plan-gone">Plan revised below (version {revision})</span>
-    </article>
-  );
-}
 
 /** One script run's card, subscribed to its own run. `revision`: the plan revision this reply proposed. */
 const ConnectedScriptRunCard = React.memo(function ConnectedScriptRunCard({ identity, revision, readOnly }: {
@@ -80,22 +54,12 @@ const ConnectedScriptRunCard = React.memo(function ConnectedScriptRunCard({ iden
   if (!run || !plan || availability === 'missing') return null;
   let card: React.ReactNode;
   // An earlier reply's plan stays one line in every phase: only the reply with the newest revision has the card.
-  if (revision !== undefined && revision < plan.planRevision) card = <RevisedPlanLine name={run.name} revision={plan.planRevision} />;
+  if (revision !== undefined && revision < plan.planRevision) card = <GonePlanLine name={run.name} says={`revised below, version ${plan.planRevision}`} testId="workflow-plan-revised" />;
   else if (isCompareScriptRun(run)) card = <CompareRunCard run={run} identity={identity} pending={pending} error={error} readOnly={readOnly} onOpenDrawer={onOpenRow} />;
   else if (plan.phase !== 'started') card = <WorkflowPlanCard run={run} identity={identity} commands={commands} pending={pending} error={error} readOnly={readOnly} onRefresh={refresh} />;
-  // A finished run is one line; a failed command keeps the card, which shows the alert.
-  else if (isWorkflowRunTerminal(run.status) && !error) card = <FinishedRunLine run={run} onOpen={onOpen} />;
-  else {
-    card = (
-      <WorkflowRunCard
-        run={run}
-        pending={pending}
-        error={error}
-        onOpen={onOpen}
-        onAnswer={domain && !readOnly ? (approvalId, optionId) => { void domain.answer(identity, approvalId, optionId); } : undefined}
-      />
-    );
-  }
+  // A finished run is one line, which also says when a command on it (Apply) failed.
+  else if (isWorkflowRunTerminal(run.status)) card = <FinishedRunLine run={run} identity={readOnly ? undefined : identity} pending={pending} error={error} onOpen={onOpen} />;
+  else card = <WorkflowRunCard run={run} error={error} onOpen={onOpen} />;
   return <div className="wf-receipt-card" data-run-id={run.id}>{card}</div>;
 });
 
@@ -105,7 +69,7 @@ export function WorkflowScriptReceipt({ tools, backendConnectionId, readOnly }: 
   readOnly?: boolean;
 }) {
   // Every tool event replaces `tools`; the identities change only with the runs, so each card's memo holds.
-  const results = useMemo(() => scriptResults(tools), [tools]);
+  const results = useMemo(() => tools.flatMap((tool) => scriptToolResult(tool) ?? []), [tools]);
   const key = useMemo(() => {
     const latest = new Map<string, number>();
     for (const result of results) latest.set(result.runId, Math.max(latest.get(result.runId) ?? 0, result.status === 'workflow_proposed' ? result.revision : 0));

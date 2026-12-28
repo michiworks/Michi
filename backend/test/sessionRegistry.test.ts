@@ -2,7 +2,7 @@
 import { describe, test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { configureRuntimeDeps, __resetRuntimeDeps } from "../src/agents/runtimeDeps";
-import { HISTORY_STUB_TTL_MS, clearAllSessions, dropSessionForOwner, ensureAncestorChainLoaded, evictHistoryStubs, getSession, getSessionForOwner, registerSession } from "../src/agents/sessionRegistry";
+import { HISTORY_STUB_TTL_MS, clearAllSessions, dropSession, dropSessionForOwner, ensureAncestorChainLoaded, evictHistoryStubs, getSession, getSessionForOwner, registerSession } from "../src/agents/sessionRegistry";
 import type { AgentSession } from "../src/agents/types";
 import type { HistoryStore } from "../src/agents/ports";
 import { chatOwner, runOwner } from "./helpers/owners";
@@ -120,4 +120,15 @@ test('owner-scoped lookup and release require the same Attempt and the correct o
     } finally {
         clearAllSessions();
     }
+});
+
+test('a drop hook runs once when its session leaves by any path, and not for a rejected owner', () => {
+  const fake = (id: string): AgentSession => ({ id, runtimeId: 'pi', getHistory: () => [], getPendingAssistant: () => undefined, async *send() {}, cancel: () => {} });
+  const dropped: string[] = [];
+  for (const id of ['a', 'b', 'c']) registerSession(fake(id), null, chatOwner(id), { onDrop: () => dropped.push(id) });
+  dropSession('a'); dropSession('a');
+  assert.equal(dropSessionForOwner('b', runOwner('b', 'b')), false);
+  assert.equal(dropSessionForOwner('b', chatOwner('b')), true);
+  clearAllSessions();
+  assert.deepEqual(dropped, ['a', 'b', 'c']);
 });

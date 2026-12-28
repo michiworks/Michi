@@ -69,7 +69,7 @@ export function listInterruptedTurns(ownerUserId: string, now = Date.now()): Int
     FROM turns t JOIN nodes n ON n.id=t.node_id JOIN workspaces w ON w.id=n.workspace_id
     LEFT JOIN trees tr ON tr.id=n.tree_id
     LEFT JOIN messages um ON um.id=t.user_message_id AND um.node_id=n.id
-    WHERE t.status='error' AND COALESCE(t.completed_at,t.updated_at)>=? AND substr(t.turn_id,1,3)<>'mm-'
+    WHERE t.status='error' AND COALESCE(t.completed_at,t.updated_at)>=? AND substr(t.turn_id,1,3)<>'mm-' AND t.turn_id NOT GLOB 'agent-run-chat:*'
       AND t.turn_id=(SELECT l.turn_id FROM turns l WHERE l.node_id=n.id ORDER BY l.started_at DESC,l.rowid DESC LIMIT 1)
       AND NOT EXISTS(SELECT 1 FROM messages r WHERE r.node_id=n.id AND r.role='user' AND r.id IS NOT t.user_message_id
         AND r.created_at>COALESCE(t.completed_at,t.updated_at))

@@ -293,13 +293,14 @@ test('an existing Codex chat keeps YOLO after the default runtime switches to Pi
 });
 
 /**
- * A narrow banner (a phone, a narrow pane) lays its choices out as the
- * corner card does: Deny and Allow once share the first row, half each, and
- * each grant that lasts (Always allow this tool, Trust all tools) has a row
- * of its own (owner pick C, 2026-12-13). A wide banner keeps them on one row.
+ * The phone's banner keeps the desktop's order, weights and words (owner
+ * 2026-12-23: the phone follows the desktop); only the row is laid out for
+ * its width: Allow once and Deny share the first row, half each, and each
+ * choice that lasts (Always allow, Trust all tools) has a line of its own
+ * under them. A wide banner keeps them on one row.
  */
-/** The phone's choices (.t-permission-choice) and the desktop's (.t-permission-decision, owner 2026-12-23). */
-const CHOICES = '.t-permission-choice, .t-permission-decision';
+/** An approval's choices, on both layouts (.t-permission-decision, owner 2026-12-23). */
+const CHOICES = '.t-permission-decision';
 
 async function choiceRows(page: Page): Promise<string[][]> {
   return page.locator(CHOICES).evaluateAll((buttons) => {
@@ -316,17 +317,21 @@ async function choiceRows(page: Page): Promise<string[][]> {
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('a narrow banner puts Deny and Allow once on one row and each lasting grant on its own', async ({ page }) => {
+  test('the banner puts Allow once and Deny on one row, half each, and each lasting choice on a line under them', async ({ page }) => {
     await fixture(page); await send(page);
     await requestPermission(page, 'michi_policy');
-    await expect(page.locator('.t-permission-choice')).toHaveCount(4);
-    await expect(page.locator('.t-permission-decision')).toHaveCount(0);
-    expect(await choiceRows(page)).toEqual([['Deny', 'Allow once'], ['Always allow this tool'], ['Trust all tools for this session']]);
-    // The pair splits the row; a lasting grant spans it; none wraps its label.
-    const [deny, once, always] = await Promise.all(['Deny', 'Allow once', 'Always allow this tool'].map((name) => page.getByRole('button', { name, exact: true }).boundingBox()));
+    await expect(page.locator(CHOICES)).toHaveCount(4);
+    expect(await choiceRows(page)).toEqual([['Allow once', 'Deny'], ['Always allow this tool in this chat'], ['Trust all tools for this session']]);
+    // The pair splits the row; a lasting choice spans it.
+    const [once, deny, always] = await Promise.all(['Allow once', 'Deny', 'Always allow this tool in this chat'].map((name) => page.getByRole('button', { name, exact: true }).boundingBox()));
     expect(Math.abs(deny!.width - once!.width)).toBeLessThanOrEqual(1);
     expect(always!.width).toBeGreaterThan(deny!.width + once!.width);
-    await expectDecisionSize(page.locator('.t-permission-choice'), true);
+    await expectDecisionSize(page.locator(CHOICES), true);
+    // The desktop's weights: Allow once and Deny are fills, and Always allow has no line of its own.
+    const filled = await page.locator(CHOICES).evaluateAll((buttons) => buttons
+      .filter((el) => !/rgba\(0, 0, 0, 0\)|transparent/.test(getComputedStyle(el).backgroundColor)).map((el) => (el.textContent ?? '').trim()));
+    expect(filled).toEqual(['Allow once', 'Deny']);
+    await expect(page.getByText('Always allow covers this tool in this chat only.')).toHaveCount(0);
   });
 });
 
@@ -336,13 +341,13 @@ test('a wide banner keeps its choices on one row: Allow once, Deny, then the las
   await requestPermission(page, 'michi_policy');
   await expect(page.locator(CHOICES)).toHaveCount(4);
   expect(await choiceRows(page)).toEqual([['Allow once', 'Deny', 'Always allow this tool in this chat', 'Trust all tools for this session']]);
-  // Allow once is the one filled button; the lasting choices sit at the row's far end, muted.
+  // Allow once and Deny are fills on the ground; the lasting choices sit at the row's far end, muted.
   const look = await page.locator(CHOICES).evaluateAll((buttons) => buttons.map((el) => {
     const s = getComputedStyle(el);
     return { label: (el.textContent ?? '').trim(), fill: s.backgroundColor, ink: s.color, right: el.getBoundingClientRect().right, rowRight: el.parentElement!.getBoundingClientRect().right };
   }));
   const filled = look.filter((button) => !/rgba\(0, 0, 0, 0\)|transparent/.test(button.fill)).map((button) => button.label);
-  expect(filled).toEqual(['Allow once']);
+  expect(filled).toEqual(['Allow once', 'Deny']);
   expect(Math.abs(look[3].right - look[3].rowRight)).toBeLessThanOrEqual(1);
   expect(look[2].ink).toBe(look[3].ink);
   expect(look[2].ink).not.toBe(look[1].ink);

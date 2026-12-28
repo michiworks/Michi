@@ -13,8 +13,8 @@ A rule that can fail belongs in a test or lint rule, not here
   share it: leave their uncommitted files alone.
 - Work in your own worktree: `git worktree add <path> -b <branch> dev`, then
   `node scripts/worktree-setup.mjs <path>`. Never `npm install` there. Commit
-  there; validated commits reach dev from the main checkout by
-  `git cherry-pick` or `git merge --ff-only`.
+  there, except as an Agent Run, whose Git is Michi's; validated commits reach
+  dev from the main checkout by `git cherry-pick` or `git merge --ff-only`.
 - Merging into dev makes a release candidate and only the user pushes dev:
   finish validation before merging.
 
@@ -56,8 +56,8 @@ A rule that can fail belongs in a test or lint rule, not here
 - CSS selectors, hover or pointer state: `frontend/src/designScans.css.test.js`
   plus `e2e/specs/hover-restyle-budget.spec.ts`.
 - Run from the repository root; paths after `-w frontend --` are relative to
-  `frontend/`. Pass the selected files in one invocation per workspace. In a
-  shared dirty checkout name files instead of using `test:changed`. Zero
+  `frontend/`. Pass independent test files in one invocation per workspace. In
+  a shared dirty checkout name files instead of using `test:changed`. Zero
   selected tests is not validation.
 - One full suite at a time on this machine. On a hang or timeout inspect the
   failing test first, stop only your own processes, then lower concurrency or
@@ -81,7 +81,7 @@ A rule that can fail belongs in a test or lint rule, not here
   not a user-facing error.
 - Visible response completion, durable turn completion and runtime cleanup are
   separate boundaries. A completed visible answer can leave runtime ownership
-  active: keep both `chatHub.isActive()` and `isOwnerTurnActive()` guards.
+  active: ask `chatHub.holdsSession()` or `isBusy()`, not `isActive()` alone.
 - Keep normal cleanup invisible: no receipt, withdrawal or wait notices, and
   no request to retry or branch.
 - Late events from an older turn must not consume a newer turn's queue,
@@ -100,4 +100,4 @@ A rule that can fail belongs in a test or lint rule, not here
   export and runtime lookups.
 - Preserve archive read-only behavior and cross-tree validation. Deleting a
   tree must not cascade across merge/link or digest-source relationships.
-- Context budgets come from `frontend/src/state/contextBudget.ts`.
+- When a mentioned chat or page notes go inline: `frontend/src/state/contextBudget.ts`.

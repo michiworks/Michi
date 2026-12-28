@@ -41,7 +41,7 @@
       "index.css": 9
     },
     "TK-02 legacy alias": {
-      "index.css": 40
+      "index.css": 34
     },
     "TK-10 font-size literal": {
       "components/terminal/assistant/assistant.css": 1,
@@ -66,7 +66,6 @@
       "components/terminal/pages/settings/skills.css": 1,
       "components/terminal/pages/settings/workflowsSettings.css": 1,
       "components/terminal/pageview/pageview.css": 3,
-      "components/terminal/workflows/WorkflowRunCard.css": 1,
       "components/terminal/workflows/workflowScript.css": 2,
       "components/ui/PhoneContextMenu.css": 1,
       "index.css": 2
@@ -91,13 +90,9 @@
       "components/terminal/pages/docLayout.ts": 1
     },
     "ST-08 inline outline none": {
-      "components/MoveThreadDialog.tsx": 1,
       "components/terminal/BranchRow.tsx": 1,
-      "components/terminal/CommandPalette.tsx": 1,
       "components/terminal/ThreadRow.tsx": 1,
-      "components/terminal/WorkspaceRow.tsx": 1,
-      "components/terminal/manage/FolderList.tsx": 1,
-      "components/terminal/pages/Workspaces.tsx": 1
+      "components/terminal/WorkspaceRow.tsx": 1
     },
     "ST-20 button without a type": {
       "components/terminal/MergeBanner.tsx": 1,
@@ -107,7 +102,6 @@
     "TK-01 literal token fallback": {
       "components/terminal/ThreadRow.tsx": 2,
       "components/terminal/pages/Digest.tsx": 15,
-      "components/terminal/pages/Workspaces.tsx": 5,
       "lib/mermaidDiagram.ts": 1
     },
     "TK-01 undefined custom property": {

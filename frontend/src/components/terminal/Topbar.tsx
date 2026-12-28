@@ -1,3 +1,4 @@
+import { agentRunOfChat, plural } from 'michi-shared';
 import { LabelSwap } from './agentBlockMotion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -38,9 +39,10 @@ import { ChatReviewToggle } from './review/ChatReviewToggle';
 import type { PageId } from '../../state/commands';
 import { useCommandKey } from '../../state/keymapDisplay';
 import { pageBackground } from '../../lib/pageBackground';
-import { ArtifactsIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ColumnsIcon, PagesIcon, PlusIcon, SearchIcon } from './icons';
+import { ArtifactsIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, PagesIcon, PlusIcon, SearchIcon } from './icons';
 import { useSpaceTopbar } from '../../state/pages/spaceTopbar';
-import { openNewChatSheet, useCurrentSpaceScope } from '../../state/spaceConversations/store';
+import { SpaceTopbarActions } from './spaces/SpaceTopbarActions';
+import { useCurrentSpaceScope } from '../../state/spaceConversations/store';
 import { Button } from '../ui/controls';
 import { HoverTip } from '../ui/Popover';
 import { toast } from 'sonner';
@@ -198,6 +200,10 @@ export default function TerminalTopbar({
     (nodesMap) => openPanes.map((id) => !paneItems[id] && nodesMap[id]?.temporary === true),
     shallowArrayEqual,
   );
+  const paneAgentRuns = useStructuralSelector(
+    (nodesMap) => openPanes.map((id) => (paneItems[id] ? undefined : agentRunOfChat(nodesMap[id]?.originJobId))),
+    shallowArrayEqual,
+  );
   // Pane widths drive the cell grid template — keep zone-2 cells aligned with
   // the Dashboard's pane columns so caption ↔ pane is a single visual stack.
   const savedPaneWidths = useStructuralSelector(
@@ -352,8 +358,9 @@ export default function TerminalTopbar({
   const threadPage = page === 'map' || page === 'digest';
   // One Page is opened from somewhere, as Map and Digest are; the Pages area is a root, so it keeps ≡.
   const pagesPage = page === 'space';
-  const phoneBackAction = phone && page !== 'dashboard' && page !== 'workspace-manage'
-    ? threadPage ? () => _onNav('dashboard') : phoneBack
+  // A workspace's page names itself, so a phone's bar has only the arrow back to the list.
+  const phoneBackAction = phone && page !== 'dashboard'
+    ? threadPage ? () => _onNav('dashboard') : page === 'workspace-manage' ? () => _onNav('workspaces') : phoneBack
     : undefined;
   const replaceSidebarToggle = phoneBackAction && (threadPage || pagesPage);
   // Dashboard reuses Home once the shared presentation layer has finished
@@ -431,10 +438,12 @@ export default function TerminalTopbar({
   const barRef = useRef<HTMLDivElement>(null);
   useThemeColorSync(barRef, [topbarBg, prefs.terminalPalette, prefs.terminalAccentOverrides]);
   const pagesOverview = page === 'spaces' && !spacesCrumb;
+  // A phone's bar has room for one name beside its buttons: a Pages page shows
+  // its own, without "Pages › workspace ›" before it (owner 2026-12-23).
+  const pageNameOnly = phone && page === 'space';
   const pageLabel =
     page === 'map' ? 'Map'
     : page === 'digest' ? 'Digest'
-    : page === 'workspaces' ? 'Workspaces'
     : page === 'scheduled' ? 'Scheduled'
     : page === 'bots' ? 'Bots'
     : page === 'settings' ? 'Settings'
@@ -690,6 +699,7 @@ export default function TerminalTopbar({
           <MobilePaneSwitcher
             title={threadPage ? `${page === 'map' ? 'Map' : 'Digest'} · ${threadTitle}` : paneTitles[phoneTitlePane] || 'Michi'}
             temporary={!threadPage && paneTemporary[phoneTitlePane]}
+            agentRun={threadPage ? undefined : paneAgentRuns[phoneTitlePane]}
             drawerOpen={!sidebarCollapsed} titlePaneId={openPanes[phoneTitlePane]}
             page={page} onNav={_onNav} workspaceControls={!!activeProject && !inAssistant}
             digestEnabled={prefs.digestEnabled} unreadDigest={hasUnreadDigest}
@@ -810,6 +820,7 @@ export default function TerminalTopbar({
                           isNew={isCellNew}
                           kind={paneKinds[i]}
                           temporary={paneTemporary[i]}
+                          agentRun={paneAgentRuns[i]}
                           onFocus={focusPane}
                           onClose={closePane}
                           onCloseOthers={closeOtherPanes}
@@ -873,7 +884,7 @@ export default function TerminalTopbar({
                 ‹ back
               </BreadcrumbBackButton>
             )}
-            {pagesOverview ? <span style={BREADCRUMB_TITLE_STYLE}>Pages</span> : page !== 'workspace-manage' && (
+            {pagesOverview ? <span style={BREADCRUMB_TITLE_STYLE}>Pages</span> : page !== 'workspace-manage' && page !== 'workspaces' && !pageNameOnly && (
               areaCrumb && onAreaHome ? <BreadcrumbBackButton onClick={onAreaHome} title="Back to Scheduled"><span className="topbar-page-back">{pageLabel}</span></BreadcrumbBackButton> : <span className="t-small-heading topbar-page-label">
                 {pageLabel}
               </span>
@@ -883,16 +894,16 @@ export default function TerminalTopbar({
               && page !== 'scheduled' && page !== 'bots' && page !== 'settings' && (
               <span aria-hidden="true" style={{ color: 'var(--term-faint)', fontSize: 'var(--fs-sm)' }}>›</span>
             )}
-            {page === 'workspace-manage' ? (
-              <BreadcrumbBackButton onClick={() => _onNav('workspaces')}>
-                ‹ All workspaces
-              </BreadcrumbBackButton>
+            {/* A page's name is written once (owner 2026-12-23): Workspaces and a
+                workspace's page have theirs as the page's own heading. */}
+            {page === 'workspace-manage' ? phone ? null : (
+              <BreadcrumbBackButton onClick={() => _onNav('workspaces')}><span style={{ fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-xl)' }}>Workspaces</span></BreadcrumbBackButton>
             ) : page === 'workspaces' || page === 'bots' ? null : page === 'scheduled' || page === 'settings' ? (
               areaCrumb ? <CrumbTitle title={areaCrumb} /> : null
             ) : page === 'spaces' ? (
               spacesCrumb ? <CrumbTitle title={spacesCrumb} /> : null
             ) : page === 'space' ? (
-              <SpaceCrumb />
+              <SpaceCrumb nameOnly={pageNameOnly} />
             ) : (
               <span title={threadTitle} style={BREADCRUMB_TITLE_STYLE}>
                 <LabelSwap key={activeTree?.id} k={activeTree && !inAssistant && !activeTree.name?.trim() && !hasRootTitle ? 'provisional' : 'durable'} layerStyle={BREADCRUMB_TITLE_STYLE}>{threadTitle}</LabelSwap>
@@ -909,17 +920,6 @@ export default function TerminalTopbar({
         // The dock's line from the panes, as the dock below draws it (BrowserDock); none without a dock.
         borderLeft: 'min(var(--term-dashboard-gap, 0px), var(--browser-dock-width, 0px)) solid var(--term-pane-line, transparent)',
       }} />}
-      {/* Over the docked Michi panel's column, where its header's name and status stand (CompanionPanel).
-          The column includes the panel's line from the page, which runs on up here to the window's top.
-          On the panel's grounds, as the panel is (index.css .ui-raised-grounds), flat: nothing without a panel,
-          whose width this is. */}
-      <div data-companion-caption-host className="ui-raised-grounds" style={{
-        position: 'absolute', right: 0, top: 0, bottom: 0, zIndex: 2,
-        width: 'var(--companion-dock-width, 0px)', boxSizing: 'border-box', background: 'var(--term-surface)',
-        borderLeft: 'min(var(--term-dashboard-gap, 0px), var(--companion-dock-width, 0px)) solid var(--term-pane-line, transparent)',
-        display: 'flex', alignItems: 'stretch',
-      }} />
-
       {/* Right cluster: Update banner (when available), pane launchers and
           Artifacts drawer trigger. Absolutely
           positioned so it doesn't shrink zone-2 — that would make the caption
@@ -930,11 +930,12 @@ export default function TerminalTopbar({
           ends before it, so it states nothing of any one pane
           (captionFade.ts); elsewhere it lies over Zone 2's topbarBg. */}
       <div
-        // Over the docked Michi panel, its icons take the panel's grounds, so a hover or a pressed fill reads on it.
-        className={companionDocked ? 'terminal-topbar-right ui-raised-grounds' : 'terminal-topbar-right'}
+        className="terminal-topbar-right"
         style={{
           position: 'absolute',
-          right: 0,
+          // Left of the docked Michi panel's column, against the rightmost pane as with the panel closed
+          // (owner 2026-12-23): that column is the panel's header alone. 0 without a docked panel.
+          right: 'var(--companion-dock-width, 0px)',
           top: 0,
           bottom: 0,
           zIndex: 3,
@@ -1025,9 +1026,20 @@ export default function TerminalTopbar({
               {!phone && <span className="topbar-temporary-chat__label" aria-hidden="true">Temporary</span>}
             </TopbarIconButton>
           )}
-          {/* Every area, with or without a workspace: the Companion is global. */}
-          <CompanionTopbarButton />
+          {/* Every area, with or without a workspace: the Companion is global. Docked, the panel's own ×
+              stands where this button was, and closing brings the button, and focus, back. */}
+          {!companionDocked && <CompanionTopbarButton />}
       </div>
+      {/* Over the docked Michi panel's column, where its header's one row stands (CompanionPanel).
+          The column includes the panel's line from the page, which runs on up here to the window's top.
+          On the panel's grounds, as the panel is (index.css .ui-raised-grounds), flat: nothing without a panel,
+          whose width this is. After the buttons left of it, so the keyboard reaches them in the order they are read. */}
+      <div data-companion-caption-host className="ui-raised-grounds" style={{
+        position: 'absolute', right: 0, top: 0, bottom: 0, zIndex: 2,
+        width: 'var(--companion-dock-width, 0px)', boxSizing: 'border-box', background: 'var(--term-surface)',
+        borderLeft: 'min(var(--term-dashboard-gap, 0px), var(--companion-dock-width, 0px)) solid var(--term-pane-line, transparent)',
+        display: 'flex', alignItems: 'stretch',
+      }} />
       {/* Since Chromium 156 (Electron 45) app-region is inherited, so every box
           under the topbar is a drag box, and Electron applies the boxes in tree
           order. With the sidebar closed Zone 2 lies under Zone 1 and comes after
@@ -1092,9 +1104,18 @@ function BrandHomeButton({ onClick }: { onClick: () => void }) {
 }
 
 /** `› <workspace> › <Space page title>` after SPACES, published by the open Space page. */
-function SpaceCrumb() {
+/**
+ * A Pages page's crumbs after "Pages": its workspace, then its name. `nameOnly`
+ * (a phone) draws the name alone, and "Pages" until the page has said its name.
+ */
+function SpaceCrumb({ nameOnly = false }: { nameOnly?: boolean }) {
   const space = useSpaceTopbar();
   const scope = useCurrentSpaceScope();
+  if (nameOnly) {
+    return space?.title
+      ? <span title={space.title} style={BREADCRUMB_TITLE_STYLE}>{space.title}</span>
+      : <span className="t-small-heading topbar-page-label">Pages</span>;
+  }
   if (!space?.title) return null;
   return <>
     {scope?.workspaceName && <CrumbSegment title={scope.workspaceName} />}
@@ -1126,34 +1147,6 @@ function CrumbTitle({ title }: { title: string }) {
 }
 
 /**
- * Spaces actions: Start a task opens the sheet on the page on screen, and a
- * page (not a home) opens beside the chat. A phone shows one pane at a time,
- * so it has no beside. The agent is the Topbar's one <name> button, as in
- * every area (DESIGN-v2 §1.2).
- */
-function SpaceTopbarActions({ page }: { page: PageId }) {
-  const space = useSpaceTopbar();
-  const scope = useCurrentSpaceScope();
-  const phone = usePhoneLayout();
-  const beside = page === 'space' && !phone ? space?.onOpenBeside : undefined;
-  if (!scope && !beside) return null;
-  return (
-    <>
-      {scope && (phone ? (
-        <TopbarIconButton onClick={() => openNewChatSheet()} active={false} label="Start a task from this page" tooltip="Start a task" className="topbar-start-task">
-          <PlusIcon bold />
-        </TopbarIconButton>
-      ) : (
-        <TopbarTextButton onClick={() => openNewChatSheet()} label="Start a task" ariaLabel="Start a task from this page" icon={<PlusIcon />} />
-      ))}
-      {beside && (
-        <TopbarTextButton onClick={beside} label="Open beside chat" icon={<ColumnsIcon />} />
-      )}
-    </>
-  );
-}
-
-/**
  * A pane's caption with its own running background work in its badge. Each
  * caption reads its own, so one workflow's progress re-renders one caption,
  * not the top bar.
@@ -1161,14 +1154,6 @@ function SpaceTopbarActions({ page }: { page: PageId }) {
 function PaneCaptionWithWork({ workspaceId, ...props }: Omit<React.ComponentProps<typeof PaneCaption>, 'backgroundWork'> & { workspaceId: string | undefined }) {
   const work = usePaneWorkIndicator(props.nodeId, workspaceId);
   return <PaneCaption {...props} backgroundWork={work} />;
-}
-
-function TopbarTextButton({ onClick, label, ariaLabel, icon }: { onClick: () => void; label: string; ariaLabel?: string; icon: React.ReactNode }) {
-  return (
-    <Button size="sm" className="space-topbar-btn" aria-label={ariaLabel} onClick={onClick} style={{ height: ZONE1_BUTTON_W }}>
-      {icon}{label}
-    </Button>
-  );
 }
 
 function BreadcrumbBackButton({

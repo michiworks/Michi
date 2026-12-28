@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MichiDbColumn } from 'michi-shared';
+import type { MichiDbCellValue, MichiDbColumn } from 'michi-shared';
 import type { SampleThread as DatabaseRowStatus } from './dbTestData';
 import {
   addColumnOps,
@@ -15,13 +15,15 @@ import {
   calendarMoveOps,
   cellEditLabel,
   cellEditOps,
+  columnLinesOp,
   columnTypeOp,
   deleteColumnOp,
-  filterByColumnOp,
   hideColumnOp,
+  planMoveOps,
   renameColumnOp,
   rowContextItem,
   setColumnOps,
+  shiftDate,
   sortByColumnOp,
   toggleColumnOp,
 } from './dbOps';
@@ -100,6 +102,41 @@ describe('calendar moves', () => {
   });
 });
 
+describe('a plan move', () => {
+  const db = userDatabase();
+  const due = db.columns.find((c) => c.id === 'c_due')!;
+  const pri = db.columns.find((c) => c.id === 'c_pri')!;
+  const dated = (c_due: MichiDbCellValue) => ({ ...db.rows[0], values: { ...db.rows[0].values, c_due } });
+
+  it('moves the day and the time of day in one edit, only what changed', () => {
+    const move = (to: { day: string; time: string | null }) => planMoveOps(db, due, pri, db.rows[0], { day: '2026-10-25', time: 'High' }, to);
+    expect(move({ day: '2026-10-30', time: 'Low' })).toEqual({ ok: true, ops: [{ op: 'row.update', id: 'r1', values: { c_due: { start: '2026-10-30', end: '2026-11-01' }, c_pri: 'Low' } }] });
+    expect(move({ day: '2026-10-25', time: null })).toEqual({ ok: true, ops: [{ op: 'row.update', id: 'r1', values: { c_pri: null } }] });
+    expect(move({ day: '2026-10-26', time: 'High' })).toEqual({ ok: true, ops: [{ op: 'row.update', id: 'r1', values: { c_due: { start: '2026-10-26', end: '2026-10-28' } } }] });
+    expect(move({ day: '2026-10-25', time: 'High' })).toEqual({ ok: true, ops: [] });
+  });
+
+  it('moves a range picked up on its second day by as many days as the card went', () => {
+    expect(planMoveOps(db, due, pri, db.rows[0], { day: '2026-10-26', time: 'High' }, { day: '2026-10-27', time: 'High' }))
+      .toEqual({ ok: true, ops: [{ op: 'row.update', id: 'r1', values: { c_due: { start: '2026-10-26', end: '2026-10-28' } } }] });
+  });
+
+  it('keeps the clock time of a date that has one', () => {
+    const out = planMoveOps(db, due, pri, dated({ start: '2026-10-25T14:30', end: '2026-10-25T16:00' }), { day: '2026-10-25', time: 'High' }, { day: '2026-11-02', time: 'High' });
+    expect(out).toEqual({ ok: true, ops: [{ op: 'row.update', id: 'r1', values: { c_due: { start: '2026-11-02T14:30', end: '2026-11-02T16:00' } } }] });
+    expect(shiftDate('2026-02-27T09:00:00+09:00', 2)).toBe('2026-03-01T09:00:00+09:00');
+    // A UTC time stays the same local time, also over a clock change.
+    const local = new Date(2026, 9, 25, 14, 30);
+    expect(shiftDate(local.toISOString(), 8)).toBe(new Date(2026, 10, 2, 14, 30).toISOString());
+  });
+
+  it('refuses a locked column, and only when the move changes it', () => {
+    const locked = { ...due, editable: false };
+    expect(planMoveOps(db, locked, pri, db.rows[0], { day: '2026-10-25', time: 'High' }, { day: '2026-10-26', time: 'High' })).toEqual({ ok: false, reason: "Due can't be changed" });
+    expect(planMoveOps(db, locked, pri, db.rows[0], { day: '2026-10-25', time: 'High' }, { day: '2026-10-25', time: 'Low' }).ok).toBe(true);
+  });
+});
+
 describe('column menu ops', () => {
   const db = userDatabase();
   const view = db.views[0];
@@ -119,10 +156,15 @@ describe('column menu ops', () => {
     expect(hideColumnOp(db, view, db.columns[0])).toEqual([]);
   });
 
-  it('sorts and filters by a column', () => {
+  it('shows other lines of a column only when they change', () => {
+    expect(columnLinesOp(db.columns[0], 2)).toEqual([]);
+    expect(columnLinesOp(db.columns[0], 'all')).toEqual([{ op: 'column.update', id: 'c_name', patch: { lines: 'all' } }]);
+    expect(columnLinesOp({ ...db.columns[0], lines: 1 }, 2)).toEqual([{ op: 'column.update', id: 'c_name', patch: { lines: 2 } }]);
+  });
+
+  it('sorts by a column', () => {
     const sorted = { ...view, config: { ...view.config, sorts: [{ column: 'c_effort', dir: 'asc' as const }] } };
     expect(sortByColumnOp(sorted, pri, 'desc')).toMatchObject({ view: { config: { sorts: [{ column: 'c_pri', dir: 'desc' }, { column: 'c_effort', dir: 'asc' }] } } });
-    expect(filterByColumnOp(view, pri)).toMatchObject({ view: { config: { filters: [{ column: 'c_pri', op: 'is' }] } } });
   });
 
   it('adds a column after the last shown one, listing it in a view that lists its columns', () => {

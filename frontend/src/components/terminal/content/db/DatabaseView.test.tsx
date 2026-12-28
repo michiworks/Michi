@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { MichiDatabase, MichiDbEditOp, MichiDbView } from 'michi-shared';
 import { DatabaseView, type DatabaseViewServices } from './DatabaseView';
+import { RESIZE_SAVE_MS } from './useColumnResize';
 import { DOUBLE_CLICK_MS } from './views/TableView';
 import { findBoardCard } from './views/BoardView';
 import { applyOpsLocally, userDatabase } from './dbTestData';
@@ -100,7 +101,7 @@ describe('the column menu', () => {
     expect(headers()).not.toContain('Due');
   });
 
-  it('sorts by a column and opens the filter panel on a new condition', () => {
+  it('sorts by a column and starts a condition on it', () => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Effort' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Sort High → low' }));
@@ -111,8 +112,10 @@ describe('the column menu', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Priority' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Filter by Priority' }));
-    expect(lastOps()[0]).toMatchObject({ view: { config: { filters: [{ column: 'c_pri', op: 'is' }] } } });
-    expect(screen.getByRole('dialog', { name: 'Filter' })).toBeTruthy();
+    expect(edits).toHaveBeenCalledTimes(2); // the two sorts: a condition waits for its value
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Priority filter' })).getByRole('option', { name: 'Low' }));
+    expect(lastOps()[0]).toMatchObject({ view: { config: { filters: [{ column: 'c_pri', op: 'is', value: 'Low' }] } } });
+    expect(rowNames()).toEqual(['Pack']);
   });
 
   it('adds a column with a name and a type', () => {
@@ -132,7 +135,7 @@ describe('view creation adapters', () => {
     const desk = setup();
     fireEvent.click(screen.getByRole('button', { name: 'Add view' }));
     expect(within(screen.getByRole('menu', { name: 'Add view' })).getAllByRole('menuitem').map((item) => item.textContent))
-      .toEqual(['Table', 'Board', 'List', 'Timeline', 'Calendar', 'Gallery']);
+      .toEqual(['Table', 'Board', 'List', 'Timeline', 'Calendar', 'Plan', 'Gallery']);
     desk.unmount();
 
     const onAddCustomView = vi.fn();
@@ -144,112 +147,216 @@ describe('view creation adapters', () => {
   });
 });
 
+describe('how a table shares its width', () => {
+  const withNote = (note: Partial<MichiDatabase['columns'][number]> = {}) => {
+    const db = userDatabase();
+    return { ...db, columns: [...db.columns, { id: 'c_note', name: 'Note', type: 'text' as const, ...note }] };
+  };
+  const col = (id: string) => document.querySelector<HTMLElement>(`col[data-column='${id}']`)!.style.width;
+  const lastCol = () => document.querySelector<HTMLElement>('col[data-last]')!.style.width;
+  /** Every header measures this wide: jsdom lays nothing out. */
+  const measured = (width: number) => vi.spyOn(HTMLTableCellElement.prototype, 'getBoundingClientRect').mockReturnValue({ width } as DOMRect);
+  const rest = () => act(async () => { await vi.advanceTimersByTimeAsync(RESIZE_SAVE_MS); });
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it('gives text no one has sized the spare room, and every other column a width', () => {
+    setup(withNote());
+    expect(col('c_note')).toBe('');
+    expect(col('c_name')).toBe('260px');
+    expect(lastCol()).toBe('40px');
+    for (const id of ['c_pri', 'c_due', 'c_effort', 'c_tags', 'c_done']) expect(parseInt(col(id), 10), id).toBeGreaterThan(0);
+  });
+
+  it('sizes a column with the arrows, saving once they rest', async () => {
+    setup(withNote());
+    const width = measured(100);
+    const edge = screen.getByRole('separator', { name: 'Resize Priority' });
+    fireEvent.keyDown(edge, { key: 'ArrowRight' });
+    width.mockReturnValue({ width: 124 } as DOMRect);
+    fireEvent.keyDown(edge, { key: 'ArrowRight' });
+    expect(col('c_pri')).toBe('148px');
+    expect(edits).not.toHaveBeenCalled();
+    await rest();
+    expect(edits).toHaveBeenCalledTimes(1);
+    expect(lastOps()).toEqual([{ op: 'column.update', id: 'c_pri', patch: { width: 148 } }]);
+    // The note is after it, so it still takes the room that is left.
+    expect(col('c_note')).toBe('');
+  });
+
+  it('keeps the width the filling column had when it is sized', async () => {
+    setup(withNote());
+    measured(400);
+    fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize Note' }), { key: 'ArrowLeft' });
+    expect(col('c_note')).toBe('376px');
+    expect(lastCol()).toBe('');
+    await rest();
+    expect(lastOps()).toEqual([{ op: 'column.update', id: 'c_note', patch: { width: 376 } }]);
+  });
+
+  it('puts the widths back when Michi refuses them', async () => {
+    render(<DatabaseView db={withNote()} edit={async () => false} viewId={null} onViewChange={() => {}} threadOf={() => undefined} now={NOW} />);
+    const before = col('c_pri');
+    measured(300);
+    fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize Priority' }), { key: 'ArrowRight' });
+    expect(col('c_pri')).toBe('324px');
+    await rest();
+    expect(col('c_pri')).toBe(before);
+  });
+
+  it('saves a width still waiting when the table goes', () => {
+    const { unmount } = setup(withNote());
+    measured(300);
+    fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize Priority' }), { key: 'ArrowRight' });
+    unmount();
+    expect(lastOps()).toEqual([{ op: 'column.update', id: 'c_pri', patch: { width: 324 } }]);
+  });
+
+  it('sizes no column of All tasks: each belongs to a workspace', () => {
+    setup({ ...withNote(), merged: true });
+    expect(screen.queryByRole('separator')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Note' }));
+    expect(screen.queryByRole('group', { name: 'Lines' })).toBeNull();
+  });
+
+  it("shows two lines of a text column until its menu says otherwise", () => {
+    setup(withNote());
+    const lines = () => document.querySelector("td[data-type='text']:not(:has([data-title]))")!.getAttribute('data-lines');
+    expect(lines()).toBe('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Note' }));
+    const choice = within(screen.getByRole('group', { name: 'Lines' }));
+    fireEvent.click(choice.getByRole('menuitemradio', { name: 'All' }));
+    expect(lastOps()).toEqual([{ op: 'column.update', id: 'c_note', patch: { lines: 'all' } }]);
+    expect(lines()).toBe('all');
+    // The menu stays, on the new choice.
+    expect(choice.getByRole('menuitemradio', { name: 'All' }).getAttribute('aria-checked')).toBe('true');
+  });
+});
+
 describe('filters, sorts and groups', () => {
+  const pills = () => screen.queryByRole('group', { name: 'Filters' });
+  const addFilter = (column: string, from: 'Filter' | 'Add filter' = 'Filter') => {
+    fireEvent.click(screen.getByRole('button', { name: from }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Filter by' })).getByRole('menuitem', { name: column }));
+    return within(screen.getByRole('dialog', { name: `${column} filter` }));
+  };
+  const type = (field: HTMLElement, value: string) => {
+    fireEvent.change(field, { target: { value } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+  };
+
   it('starts the table from its first row when the filters change', () => {
     const { container } = setup();
     const table = container.querySelector('.michi-db-table') as HTMLElement;
     table.scrollTop = 120;
-    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Add filter' }));
-    const value = screen.getByRole('textbox', { name: 'Filter 1 value' });
-    fireEvent.change(value, { target: { value: 'hotel' } });
-    fireEvent.keyDown(value, { key: 'Enter' });
+    type(addFilter('Name').getByRole('textbox', { name: 'Value' }), 'hotel');
     expect(rowNames()).toEqual(['Book the hotel']);
     expect(table.scrollTop).toBe(0);
   });
 
-  it('adds a condition, shows it as a chip, and takes it off', () => {
+  it('adds a condition, shows it with the count, and takes it off', () => {
     setup();
-    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Add filter' }));
+    const editor = addFilter('Name');
     // Nothing is saved on the shared view until the condition has a value.
     expect(edits).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Filter' })).toBeTruthy();
-    const value = screen.getByRole('textbox', { name: 'Filter 1 value' });
-    fireEvent.change(value, { target: { value: 'hotel' } });
-    fireEvent.keyDown(value, { key: 'Enter' });
+    expect(screen.getByText('3 rows')).toBeTruthy();
+    type(editor.getByRole('textbox', { name: 'Value' }), 'hotel');
     expect(lastOps()[0]).toMatchObject({ view: { config: { filters: [{ column: 'c_name', op: 'contains', value: 'hotel' }] } } });
     expect(rowNames()).toEqual(['Book the hotel']);
-    expect(screen.getByText('1 row')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Filter, 1 on' })).toBeTruthy();
-
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    const chips = screen.getByRole('group', { name: 'Filters' });
-    expect(within(chips).getByText('Name contains hotel')).toBeTruthy();
-    fireEvent.click(within(chips).getByRole('button', { name: 'Remove filter Name contains hotel' }));
-    expect(rowNames()).toHaveLength(3);
-    expect(screen.queryByRole('group', { name: 'Filters' })).toBeNull();
-  });
-
-  it('keeps an unfinished condition in the panel only, and saves one that needs no value at once', () => {
-    setup();
-    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Add filter' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter 1 column' }), { target: { value: 'c_pri' } });
-    expect(edits).not.toHaveBeenCalled();
-    // Removing it again: still nothing to save.
-    fireEvent.click(screen.getByRole('button', { name: 'Remove filter 1' }));
-    expect(edits).not.toHaveBeenCalled();
-    expect(screen.getByText('No filters')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: '+ Add filter' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter 1 condition' }), { target: { value: 'empty' } });
-    expect(lastOps()).toMatchObject([{ view: { config: { filters: [{ column: 'c_name', op: 'empty' }] } } }]);
+    expect(screen.getByText('1 / 3 rows')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Filter, 1 on' }).getAttribute('data-on')).toBe('true');
 
-    // A second, unfinished one waits while the first stays saved.
-    fireEvent.click(screen.getByRole('button', { name: '+ Add filter' }));
-    expect(edits).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('textbox', { name: 'Filter 2 value' })).toBeTruthy();
+    expect(within(pills()!).getByRole('button', { name: 'Name contains hotel' }).getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(within(pills()!).getByRole('button', { name: 'Remove filter Name contains hotel' }));
+    expect(rowNames()).toHaveLength(3);
+    expect(pills()).toBeNull();
   });
 
-  it('matches any condition when asked', () => {
+  it('edits a condition where it stands: another option, another comparison', () => {
+    setup(withView({ config: { filters: [{ column: 'c_pri', op: 'is', value: 'High' }], match: 'all', sorts: [] } }));
+    fireEvent.click(within(pills()!).getByRole('button', { name: /^Priority ?: High$/ }));
+    const editor = within(screen.getByRole('dialog', { name: 'Priority filter' }));
+    expect(editor.getByRole('option', { name: 'High' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.change(editor.getByRole('combobox', { name: 'Condition' }), { target: { value: 'is-not' } });
+    expect(rowNames()).toEqual(['Pack', 'Rail pass']);
+    fireEvent.click(editor.getByRole('option', { name: 'Low' }));
+    expect(lastOps()[0]).toMatchObject({ view: { config: { filters: [{ column: 'c_pri', op: 'is-not', value: 'Low' }] } } });
+    expect(within(pills()!).getByRole('button', { name: 'Priority is not Low' }).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('drops an unfinished condition when its editor closes, and saves one that needs no value at once', () => {
+    setup();
+    addFilter('Priority');
+    expect(within(pills()!).getByRole('button', { name: 'Priority' })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(pills()).toBeNull();
+    expect(edits).not.toHaveBeenCalled();
+
+    fireEvent.change(addFilter('Name').getByRole('combobox', { name: 'Condition' }), { target: { value: 'empty' } });
+    expect(lastOps()).toMatchObject([{ view: { config: { filters: [{ column: 'c_name', op: 'empty' }] } } }]);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    // A second, unfinished one waits while the first stays saved.
+    addFilter('Priority', 'Add filter');
+    expect(edits).toHaveBeenCalledTimes(1);
+    expect(within(pills()!).getAllByRole('button', { name: /^Remove filter/ })).toHaveLength(2);
+  });
+
+  it('goes back to the saved condition when a new comparison gets no value', () => {
+    setup(withView({ config: { filters: [{ column: 'c_name', op: 'empty' }], match: 'all', sorts: [] } }));
+    fireEvent.click(within(pills()!).getByRole('button', { name: 'Name is empty' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Condition' }), { target: { value: 'contains' } });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(edits).not.toHaveBeenCalled();
+    expect(within(pills()!).getByRole('button', { name: 'Name is empty' })).toBeTruthy();
+  });
+
+  it('matches any condition when asked, and clears them together', () => {
     setup(withView({ config: { filters: [{ column: 'c_pri', op: 'is', value: 'High' }, { column: 'c_done', op: 'checked' }], match: 'all', sorts: [] } }));
     expect(rowNames()).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Filter, 2 on' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Any of' }));
+    fireEvent.click(screen.getByRole('button', { name: 'And: match any instead' }));
     expect(rowNames()).toEqual(['Book the hotel', 'Rail pass']);
+    fireEvent.click(screen.getByRole('button', { name: 'Or: match all instead' }));
+    expect(rowNames()).toEqual([]);
+    fireEvent.click(within(pills()!).getByRole('button', { name: 'Clear' }));
+    expect(rowNames()).toHaveLength(3);
+  });
+
+  it('puts a condition back when Michi refuses it', async () => {
+    const db = userDatabase();
+    render(<DatabaseView db={db} edit={async () => false} viewId={null} onViewChange={() => {}} threadOf={() => undefined} now={NOW} />);
+    const value = addFilter('Name').getByRole('textbox', { name: 'Value' });
+    await act(async () => { type(value, 'hotel'); });
+    expect(pills()).toBeNull();
   });
 
   it('reads a typed percent and a number with separators as a cell does', () => {
     setup(withProgress());
-    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Add filter' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter 1 column' }), { target: { value: 'c_prog' } });
-    const value = screen.getByRole('textbox', { name: 'Filter 1 value' });
-    fireEvent.change(value, { target: { value: '40%' } });
-    fireEvent.keyDown(value, { key: 'Enter' });
+    type(addFilter('Progress').getByRole('textbox', { name: 'Value' }), '40%');
     expect(lastOps()[0]).toMatchObject({ view: { config: { filters: [{ column: 'c_prog', op: 'gt', value: 0.4 }] } } });
     expect(rowNames()).toEqual(['Pack']);
 
-    fireEvent.click(screen.getByRole('button', { name: '+ Add filter' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter 2 column' }), { target: { value: 'c_effort' } });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter 2 condition' }), { target: { value: 'lt' } });
-    const effort = screen.getByRole('textbox', { name: 'Filter 2 value' });
-    fireEvent.change(effort, { target: { value: '1,200' } });
-    fireEvent.keyDown(effort, { key: 'Enter' });
+    const editor = addFilter('Effort', 'Add filter');
+    fireEvent.change(editor.getByRole('combobox', { name: 'Condition' }), { target: { value: 'lt' } });
+    type(editor.getByRole('textbox', { name: 'Value' }), '1,200');
     expect(lastOps()[0]).toMatchObject({ view: { config: { filters: [{ column: 'c_prog', op: 'gt', value: 0.4 }, { column: 'c_effort', op: 'lt', value: 1200 }] } } });
-
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    const chips = screen.getByRole('group', { name: 'Filters' });
-    expect(within(chips).getByText('Progress is more than 40%')).toBeTruthy();
-    expect(within(chips).getByText('Effort is less than 1200')).toBeTruthy();
+    expect(within(pills()!).getByRole('button', { name: 'Progress is more than 40%' })).toBeTruthy();
+    expect(within(pills()!).getByRole('button', { name: 'Effort is less than 1200' })).toBeTruthy();
   });
 
   it('keeps a saved condition when its new value is not a number, and says so', () => {
     setup(withView({ config: { filters: [{ column: 'c_effort', op: 'gt', value: 2 }], match: 'all', sorts: [] } }));
-    fireEvent.click(screen.getByRole('button', { name: 'Filter, 1 on' }));
-    const value = screen.getByRole('textbox', { name: 'Filter 1 value' });
-    fireEvent.change(value, { target: { value: 'abc' } });
-    fireEvent.keyDown(value, { key: 'Enter' });
+    fireEvent.click(within(pills()!).getByRole('button', { name: 'Effort is more than 2' }));
+    const value = screen.getByRole('textbox', { name: 'Value' });
+    type(value, 'abc');
     expect(edits).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toBe('Type a number');
     fireEvent.change(value, { target: { value: 'ab' } });
     expect(screen.queryByRole('alert')).toBeNull();
 
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    fireEvent.keyDown(value, { key: 'Escape' });
     expect(edits).not.toHaveBeenCalled();
-    expect(within(screen.getByRole('group', { name: 'Filters' })).getByText('Effort is more than 2')).toBeTruthy();
+    expect(within(pills()!).getByRole('button', { name: 'Effort is more than 2' })).toBeTruthy();
   });
 
   it('orders by several sorts and removes one', () => {
@@ -607,7 +714,7 @@ describe('the row drawer', () => {
 describe('views of a database a person made', () => {
   it('renames a view and keeps the last one from being deleted', () => {
     setup();
-    fireEvent.click(screen.getByRole('button', { name: 'More for Table' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Table' }));
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toHaveProperty('disabled', true);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
     const field = screen.getByRole('textbox', { name: 'View name' });
@@ -615,6 +722,14 @@ describe('views of a database a person made', () => {
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(lastOps()).toEqual([{ op: 'view.save', view: { id: 'table', name: 'Everything', type: 'table', config: { filters: [], match: 'all', sorts: [] } } }]);
     expect(screen.getByRole('tab', { name: 'Everything' })).toBeTruthy();
+  });
+
+  it('still draws beside a view whose type only a newer Michi knows', () => {
+    const db = userDatabase();
+    setup({ ...db, views: [db.views[0], { ...db.views[0], id: 'new', name: 'Orbit', type: 'orbit' as MichiDbView['type'], position: 1 }] });
+    fireEvent.click(screen.getByRole('tab', { name: 'Orbit' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Table' }));
+    expect(screen.getByText('Pack')).toBeTruthy();
   });
 
   it('moves along the views with the arrows, wrapping round, and to the ends with Home and End', () => {
@@ -749,7 +864,6 @@ describe('views of a database a person made', () => {
     expect(lastOps()).toMatchObject([{ op: 'view.save', view: { type: 'list', config: { visible: ['c_name', 'c_pri', 'c_due', 'c_effort'] } } }]);
     expect(lastLabel()).toBe('Showed Effort');
     expect(row().querySelector('.michi-db-facts--line')!.textContent).toBe('HighOct 25 → 273');
-    expect(screen.getByRole('button', { name: 'Properties' }).getAttribute('data-on')).toBe('true');
   });
 
   it('offers in Properties only the columns the view draws', () => {
@@ -840,7 +954,7 @@ describe('keys an input method is composing with', () => {
 
   it.each(COMPOSING)('keeps a view being renamed on Esc or Enter (%o)', (ime) => {
     setup();
-    fireEvent.click(screen.getByRole('button', { name: 'More for Table' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Table' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
     const field = screen.getByRole('textbox', { name: 'View name' });
     fireEvent.change(field, { target: { value: 'quan' } });
@@ -850,16 +964,16 @@ describe('keys an input method is composing with', () => {
     expect(screen.getByRole('textbox', { name: 'View name' })).toHaveProperty('value', 'quan');
   });
 
-  it.each(COMPOSING)('keeps the filter panel and does not save the value on Esc or Enter (%o)', (ime) => {
+  it.each(COMPOSING)('keeps a condition open and does not save its value on Esc or Enter (%o)', (ime) => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Add filter' }));
-    const value = screen.getByRole('textbox', { name: 'Filter 1 value' });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Name' }));
+    const value = screen.getByRole('textbox', { name: 'Value' });
     fireEvent.change(value, { target: { value: 'jiu' } });
     fireEvent.keyDown(value, { key: 'Escape', ...ime });
     fireEvent.keyDown(value, { key: 'Enter', ...ime });
     expect(edits).not.toHaveBeenCalled();
-    expect(screen.getByRole('textbox', { name: 'Filter 1 value' })).toBe(value);
+    expect(screen.getByRole('textbox', { name: 'Value' })).toBe(value);
   });
 
   it.each(COMPOSING)('keeps the new-card field and its text on Esc (%o)', (ime) => {

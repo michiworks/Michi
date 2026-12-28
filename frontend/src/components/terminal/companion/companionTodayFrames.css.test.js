@@ -3,9 +3,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-// Owner 2026-12-23 (mock michi-home, items 4 and 5): on the desktop Today's
-// head is a small heading, a group has no frame and no line between its rows,
-// and a row's icon has no tile; the phone layout draws all three as before.
+// Owner 2026-12-23 (mock michi-home, items 4 and 5): Today's head is a small
+// heading, a group has no frame and no line between its rows, and a row's
+// icon has no tile. The phone follows the desktop (mock michi-phone, place 7):
+// no rule under the phone layout's condition gives Today its old look back.
+// The head, the groups' headings and the icons start on one left edge.
 // jsdom applies no stylesheet, so this reads the sheet; CompanionToday.test.tsx
 // holds the head's words.
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,7 +31,7 @@ function rules(text) {
   return found;
 }
 const all = rules(css);
-const desktop = all.filter((rule) => rule.media === '');
+const base = all.filter((rule) => rule.media === '');
 const phone = all.filter((rule) => rule.media === PHONE);
 const only = (list, selector) => {
   const hits = list.filter((rule) => rule.selector === selector);
@@ -41,76 +43,84 @@ const parts = (rule) => rule.selector.split(/,(?![^(]*\))/).map((part) => part.t
 /** A hairline between rows: an absolutely placed 1px pseudo-element of a group's rows. */
 const isDivider = (rule) => /::(after|before)/.test(rule.selector) && rule.body.includes('height: 1px;')
   && /companion-(group|fold__body|members)/.test(rule.selector);
+/** A rule about Today's head, groups, folds, rows, lines or reminders. */
+const isToday = (rule) => /\.companion-(today|group|fold|row|line|members|reminder)/.test(rule.selector);
+/** A px length of a rule, by property. */
+const px = (body, property) => {
+  const match = body.match(new RegExp(`(?<![-\\w])${property}: (\\d+)px;`));
+  expect(match, `${property} in "${body}"`).toBeTruthy();
+  return Number(match[1]);
+};
+/** The left side of a margin or padding shorthand, in px. */
+const leftOf = (body, property) => {
+  const match = body.match(new RegExp(`(?<![-\\w])${property}: ([^;]+);`));
+  expect(match, `${property} in "${body}"`).toBeTruthy();
+  const sides = match[1].split(' ').map((side) => Number(side.replace('px', '')));
+  return sides.length === 4 ? sides[3] : sides.length === 1 ? sides[0] : sides[1];
+};
 
-describe('Today’s head on the desktop', () => {
+describe('Today’s head', () => {
   it('leaves its size, weight, colour and tracking to .t-small-heading, and keeps the count in tabular figures', () => {
-    const head = only(desktop, '.companion-today__head');
+    const head = only(all, '.companion-today__head');
     for (const property of ['font-size', 'font-weight', 'color', 'letter-spacing', 'display']) expect(head).not.toMatch(sets(property));
-    expect(only(desktop, '.companion-today__count')).toBe('font-variant-numeric: tabular-nums;');
+    expect(only(all, '.companion-today__count')).toBe('font-variant-numeric: tabular-nums;');
   });
+});
 
-  it('gives the phone its large count back', () => {
-    expect(only(phone, '.companion-today__head')).toBe('display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-2xl); font-weight: 500; letter-spacing: var(--ls-tight);');
-    expect(only(phone, '.companion-today__count')).toBe('font-size: var(--fs-4xl); font-weight: 600; line-height: 1;');
+describe('the phone layout', () => {
+  it('has no rule of its own for Today: it draws the desktop’s head, groups and icons', () => {
+    expect(phone.filter(isToday).map((rule) => rule.selector)).toEqual([]);
   });
 });
 
 describe('a group of Today’s rows', () => {
-  it('has no frame and no line between its rows on the desktop', () => {
-    expect(desktop.filter((rule) => parts(rule).includes('.companion-group') && sets('border').test(rule.body))).toEqual([]);
-    expect(desktop.filter(isDivider).map((rule) => rule.selector)).toEqual([]);
-  });
-
-  it('keeps its frame and its hairlines on the phone', () => {
-    expect(only(phone, '.companion-group')).toBe('border: 1px solid color-mix(in srgb, var(--term-line) 70%, transparent);');
-    const dividers = phone.filter(isDivider).flatMap(parts);
-    expect(dividers).toEqual([
-      '.companion-group > :is(.companion-row, .companion-fold, .companion-reminder, .companion-reminder-add) + :is(.companion-row, .companion-fold, .companion-reminder, .companion-reminder-add)::after',
-      '.companion-fold__body > :is(.companion-line, .companion-moved, .companion-row)::after',
-      '.companion-members > .companion-line::after',
-      '.companion-members::before',
-    ]);
-    expect(only(phone, '.companion-members > .companion-line:first-child::after')).toBe('content: none;');
+  it('has no frame and no line between its rows, under any condition', () => {
+    expect(all.filter((rule) => parts(rule).includes('.companion-group') && sets('border').test(rule.body))).toEqual([]);
+    expect(all.filter(isDivider).map((rule) => rule.selector)).toEqual([]);
   });
 });
 
 describe('a row’s icon', () => {
-  it('has no tile on the desktop: the glyph alone, muted for every source, in its 32px box', () => {
-    const icon = only(desktop, '.companion-row__icon');
+  it('has no tile: the glyph alone, muted for every source, in its 32px box', () => {
+    const icon = only(all, '.companion-row__icon');
     expect(icon).toContain('width: 32px; height: 32px;');
     expect(icon).toContain('color: var(--term-muted);');
     expect(icon).not.toMatch(sets('background'));
     // No source and no severity colours it.
-    expect(desktop.filter((rule) => rule.selector.includes('.companion-row__icon') && rule.selector !== '.companion-row__icon' && rule.selector !== '.companion-row__icon > svg')).toEqual([]);
+    expect(all.filter((rule) => rule.selector.includes('.companion-row__icon') && rule.selector !== '.companion-row__icon' && rule.selector !== '.companion-row__icon > svg')).toEqual([]);
   });
 
   it('marks an item that interrupts in amber on its time instead, unless a check marks the row', () => {
-    expect(only(desktop, ".companion-row[data-now] .companion-row__age:is(:not([data-check]), [data-check='same']) > .companion-check__meta")).toBe('color: var(--term-waiting-text);');
-  });
-
-  it('keeps the phone’s tiles and its amber tile, with the time as it was', () => {
-    expect(only(phone, '.companion-row__icon')).toBe('background: var(--term-alt); color: var(--term-mid);');
-    expect(only(phone, ".companion-row__icon[data-source='michi']")).toBe('background: var(--term-accent-f); color: var(--term-accent);');
-    expect(only(phone, ".companion-row__icon[data-source='cr']")).toBe('background: var(--term-mauve-f); color: var(--term-mauve);');
-    expect(only(phone, '.companion-row[data-now] .companion-row__icon')).toBe('background: var(--term-waiting-f); color: var(--term-waiting-text);');
-    // The time's own colour (.companion-check__meta), not the amber.
-    expect(only(desktop, '.companion-check__meta')).toContain('color: var(--term-faint);');
-    expect(only(phone, ".companion-row[data-now] .companion-row__age:is(:not([data-check]), [data-check='same']) > .companion-check__meta")).toBe('color: var(--term-faint);');
+    expect(only(all, ".companion-row[data-now] .companion-row__age:is(:not([data-check]), [data-check='same']) > .companion-check__meta")).toBe('color: var(--term-waiting-text);');
   });
 });
 
 describe('the icons of Today’s folds and lines', () => {
-  it('are the glyph alone on the desktop, muted, and keep their tiles on the phone', () => {
+  it('are the glyph alone, muted, under any condition', () => {
     for (const selector of ['.companion-fold__icon', '.companion-line__icon']) {
-      const body = only(desktop, selector);
+      const body = only(all, selector);
       expect(body, selector).not.toMatch(sets('background'));
       expect(body, selector).toContain('color: var(--term-muted);');
-      expect(only(phone, selector), selector).toBe('background: var(--term-alt); color: var(--term-mid);');
     }
-    // No desktop rule gives any of them a tile, by source or for the reminder row.
-    expect(desktop.filter((rule) => /companion-(fold|line)__icon/.test(rule.selector) && sets('background').test(rule.body))).toEqual([]);
-    expect(only(phone, '.companion-reminder-add > .companion-fold__icon')).toBe('background: var(--term-accent-f); color: var(--term-accent);');
-    expect(only(phone, ".companion-line__icon[data-source='michi']")).toBe('background: var(--term-accent-f); color: var(--term-accent);');
-    expect(only(phone, ".companion-line__icon[data-source='cr']")).toBe('background: var(--term-mauve-f); color: var(--term-mauve);');
+    // No rule gives any of them a tile, by source or for the reminder row.
+    expect(all.filter((rule) => /companion-(fold|line)__icon/.test(rule.selector) && sets('background').test(rule.body))).toEqual([]);
+  });
+});
+
+describe('Today’s left edge', () => {
+  it('starts the head, a group’s heading, a row’s icon and a fold’s icon on one line', () => {
+    const head = leftOf(only(base, '.companion-today__top'), 'margin');
+    const groupHeading = leftOf(only(base, '.companion-section__head'), 'margin');
+    // A row's glyph sits centred in its box.
+    const rowBox = only(base, '.companion-row__icon');
+    expect(rowBox).toContain('place-items: center;');
+    const rowGlyph = leftOf(only(base, '.companion-row__head'), 'padding') + (px(rowBox, 'width') - px(only(base, '.companion-row__icon > svg'), 'width')) / 2;
+    // A fold's glyph is smaller, so its box starts it at the same inset instead of centring it.
+    const foldBox = only(base, '.companion-fold__icon');
+    expect(foldBox).toContain('place-items: center start;');
+    const foldGlyph = leftOf(only(base, '.companion-fold__summary'), 'padding') + px(foldBox, 'padding-left');
+    // A reminder's row holds the same icon box.
+    const reminderGlyph = leftOf(only(base, '.companion-reminder'), 'padding') + px(foldBox, 'padding-left');
+    expect({ head, groupHeading, rowGlyph, foldGlyph, reminderGlyph }).toEqual({ head: 20, groupHeading: 20, rowGlyph: 20, foldGlyph: 20, reminderGlyph: 20 });
   });
 });

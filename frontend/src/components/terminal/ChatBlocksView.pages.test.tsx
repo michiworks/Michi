@@ -50,4 +50,49 @@ describe('the same blocks on a page', () => {
     expect(container.querySelector('.t-cb-stats [data-michi-block="stat"]')).not.toBeNull();
     expect(container.querySelector('.desk-form, .mantine-Radio-root, fieldset.michi-doc-choice, .michi-doc-metric')).toBeNull();
   });
+
+  const DISPLAY: MichiPageBlock[] = [
+    { type: 'keyvalue', id: 'kv', title: 'This sync', items: [{ key: 'From', value: 'Laptop' }] },
+    { type: 'progress', id: 'pr', title: 'Migration', actual: 0.62, expected: 0.8 },
+    { type: 'milestones', id: 'ms', title: 'Plan', items: [
+      { label: 'Read both files', date: '2020-12-21', done: true }, { label: 'Turn it on', date: 'Q3', done: false, tone: 'danger', note: 'No reviewer' },
+    ] },
+    { type: 'pros-cons', id: 'pc', title: 'Newest wins', pros: ['Nobody has to answer'], cons: ['Overwrites a choice'] },
+    { type: 'leaderboard', id: 'lb', title: 'Changed most', items: [{ name: 'Fonts', value: 12 }, { name: 'Theme', value: 48 }, { name: 'Lost', value: -4 }] },
+    { type: 'stepper', id: 'st', title: 'Rollout', steps: [{ label: 'Build' }, { label: 'Canary' }], current: 1 },
+    { type: 'code', id: 'co', code: 'const x = 1;' },
+    { type: 'nonsense', id: 'no', title: 'Odd one' },
+  ];
+
+  it('gives each display block a ground and the rows of the conversation in a reply, and none of it on a page', () => {
+    const chat = render(<ChatBlocksView messageId="a-1" blocks={[{ id: 'a-1-b-0', kind: 'blocks', fallbackText: '', blocks: DISPLAY }]} />).container;
+    const block = (id: string) => chat.querySelector<HTMLElement>(`[data-block-id="${id}"]`)!;
+    const grounds = [...chat.querySelectorAll('.chat-ground')].map((el) => el.getAttribute('data-block-id'));
+    // Code is a surface of its own; a type nobody knows still says what it is.
+    expect(grounds).toEqual(['kv', 'pr', 'ms', 'pc', 'lb', 'st', 'no']);
+    expect(block('no').textContent).toContain('Odd one');
+    expect(block('pr').querySelector('.t-db-aside')?.textContent).toBe('62%, plan says 80%');
+    expect(within(block('pr')).getByRole('progressbar', { name: 'Migration' }).getAttribute('aria-valuetext')).toBe('actual 62% · plan by now 80%');
+    expect([...block('ms').querySelectorAll('.work-row')].map((row) => [row.getAttribute('data-mark'), row.querySelector('.work-row__end')?.textContent]))
+      .toEqual([['done', 'Dec 21, 2020'], ['pending', 'Q3']]);
+    expect(block('ms').querySelector('.work-row__second')?.getAttribute('data-tone')).toBe('failed');
+    expect(within(block('pc')).getByRole('heading', { name: 'Cons' }).className).toBe('sr-only');
+    expect([...block('lb').querySelectorAll('li')].map((li) => [li.querySelector('.t-db-board__name')?.textContent, li.querySelector('i')?.style.width]))
+      .toEqual([['Theme', '100%'], ['Fonts', '25%'], ['Lost', '0%']]);
+    expect(block('st').querySelector('[aria-current="step"] .work-row')?.getAttribute('data-mark')).toBe('running');
+    cleanup();
+
+    const page = render(<>{DISPLAY.map((item) => <MichiBlock key={item.id as string} block={item} ctx={{ depth: 0 }} />)}</>).container;
+    expect(page.querySelector('.chat-ground, .work-row, [class*="t-db-"]')).toBeNull();
+    for (const own of ['.michi-doc-kv', '.michi-doc-progress__legend', '.michi-doc-track', '.michi-doc-pc h4.michi-doc-label', '.desk-lb']) {
+      expect(page.querySelector(own), own).not.toBeNull();
+    }
+  });
+
+  it('says a stat’s change in words, with an arrow only where the words leave the direction out', () => {
+    const { container } = render(<ChatBlocksView messageId="a-1" blocks={[{ id: 'a-1-b-0', kind: 'blocks', fallbackText: '', blocks: [
+      { type: 'stat', id: 's1', label: 'Settings', value: '214', delta: '+12' }, { type: 'stat', id: 's2', label: 'Focus', value: '128 h', delta: '18%', deltaTone: 'up' },
+    ] }]} />);
+    expect([...container.querySelectorAll('.t-cb-stat__delta')].map((el) => el.textContent)).toEqual(['+12', '↑ 18%']);
+  });
 });

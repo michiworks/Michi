@@ -93,7 +93,7 @@
 .skills-field .skills-mono { font-family: var(--message-code-font); font-size: var(--fs-md); }
 .skills-field__error { margin: 6px 0 0; color: var(--term-danger-text); font-size: var(--fs-md); }
 
-.skills-dialog { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+.skills-dialog { display: flex; flex-direction: column; gap: 10px; padding: 8px 20px 20px; }
 .skills-dialog p { margin: 0; color: var(--term-mid); font-size: var(--fs-lg); line-height: 1.5; }
 .skills-dialog .ui-input { font-size: var(--fs-lg); }
 .skills-dialog .skills-field__error { margin: 0; }

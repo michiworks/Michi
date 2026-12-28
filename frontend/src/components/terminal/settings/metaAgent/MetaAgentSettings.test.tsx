@@ -6,7 +6,7 @@ import type { AgentCapabilities, AgentModelInfo } from '../../../../services/api
 import { MetaAgentApiError } from '../../../../services/api/metaAgent';
 import { resetMetaAgentStore } from '../../../../state/metaAgent/useMetaAgent';
 import { resetMetaAgentOverviewStore } from '../../../../state/metaAgent/useMetaAgentOverview';
-import { pickerGroups, pickModel } from '../../modelPickerTestUtils';
+import { pickEffort, pickerGroups, pickModel } from '../../modelPickerTestUtils';
 import { BackgroundWorkSettings, PagesUpkeepSettings } from './MetaAgentSettings';
 
 const api = vi.hoisted(() => ({
@@ -267,11 +267,12 @@ describe('Settings › <name> › Model › Background work', () => {
     await mount(CUSTOM_CODEX);
     expect(catalog.calls.at(-1)).toMatchObject({ runtime: 'codex', connectionId: 'local' });
     api.updateMetaAgentSettings.mockResolvedValue(CUSTOM_CODEX);
-    fireEvent.click(within(openPicker()).getByRole('menuitemradio', { name: 'Low' }));
+    const picker = openPicker();
+    pickEffort('Low');
     await flush();
     expect(lastPatch()).toEqual({ reasoning: 'low' });
     // A model without reasoning drops the explicit level.
-    fireEvent.click(within(openPicker()).getByRole('menuitemradio', { name: 'GPT mini' }));
+    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'GPT mini' }));
     await flush();
     expect(lastPatch()).toEqual({ modelId: 'gpt-mini', reasoning: null });
   });

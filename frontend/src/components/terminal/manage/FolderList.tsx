@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { getElectron } from '../../../lib/electronBridge';
 import { appendFolders, FOLDER_OVERLAP_MESSAGE, MAX_WORKSPACE_FOLDERS, pathBasename } from '../../../lib/workspaceFolders';
@@ -6,7 +7,8 @@ import type { FolderEntry } from '../../../state/chatTypes';
 import { InlineRenameInput } from '../../ui/InlineRenameInput';
 import { Button } from '../../ui/controls';
 import { HoverTip } from '../../ui/Popover';
-import { CloseIcon, FolderIcon, LockIcon } from '../icons';
+import { displayPath } from '../pages/workspaceList';
+import { CloseIcon, LockIcon, PlusIcon } from '../icons';
 import './manage.css';
 
 interface Props {
@@ -27,11 +29,13 @@ export default function FolderList({
   onUpdateLabel,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [nameHeight, setNameHeight] = useState(0);
   const [remotePath, setRemotePath] = useState('');
+  const [enteringPath, setEnteringPath] = useState(false);
+  const remoteField = useRef<HTMLInputElement>(null);
+  const full = folders.length >= MAX_WORKSPACE_FOLDERS;
 
   const handleAdd = async () => {
-    if (folders.length >= MAX_WORKSPACE_FOLDERS) {
+    if (full) {
       toast.error(`Maximum ${MAX_WORKSPACE_FOLDERS} folders reached`);
       return;
     }
@@ -43,6 +47,7 @@ export default function FolderList({
       }
       onAddFolder(projectId, path, pathBasename(path));
       setRemotePath('');
+      setEnteringPath(false);
       return;
     }
     const electron = getElectron();
@@ -89,111 +94,77 @@ export default function FolderList({
     }
   };
 
+  /** A remote folder is typed as a path on its machine; a local one is picked. */
+  const onAddClick = () => {
+    if (!remote) { void handleAdd(); return; }
+    flushSync(() => setEnteringPath((open) => !open));
+    remoteField.current?.focus();
+  };
+
   return (
-    <div style={{ marginTop: 10 }}>
-      {remote && (
-        <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+    <section className="wm-card" aria-labelledby="wm-folders">
+      <div className="wm-card__head">
+        <h2 id="wm-folders" className="wm-card__title">Folders</h2>
+        <HoverTip label={full ? `Limit: ${MAX_WORKSPACE_FOLDERS} folders` : 'Add folder'}>
+          {/* aria-disabled, so its tip can still say why. */}
+          <button type="button" className="t-icon-btn wm-card__add" aria-label="Add folder" aria-disabled={full || undefined}
+            aria-expanded={remote ? enteringPath : undefined} onClick={onAddClick}>
+            <PlusIcon aria-hidden="true" />
+          </button>
+        </HoverTip>
+      </div>
+      {remote && enteringPath && (
+        <form className="wm-folder-path" onSubmit={(event) => { event.preventDefault(); void handleAdd(); }}>
           <input
+            ref={remoteField}
+            className="wm-field"
             value={remotePath}
-            onChange={(e) => setRemotePath(e.target.value)}
+            onChange={(event) => setRemotePath(event.target.value)}
             placeholder="/remote/path"
             aria-label="Remote folder path"
-            style={{ flex: 1, minWidth: 0, border: '1px solid var(--term-line)', background: 'var(--term-alt)', color: 'var(--term-fg)', padding: '5px 7px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-sm)' }}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
           />
-          <Button size="sm" onClick={() => { void handleAdd(); }}>
-            add server path
-          </Button>
-        </div>
+          <Button type="submit" size="sm">Add</Button>
+        </form>
       )}
+      {folders.length === 0 && <div className="wm-card__none">None</div>}
       {folders.map((f, idx) => (
-        <div
-          key={f.id}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '5px 0',
-            borderBottom: idx < folders.length - 1 ? '1px solid var(--term-line)' : undefined,
-          }}
-        >
-          {/* Lock icon for first (cwd) folder */}
-          {idx === 0 ? (
-            <LockIcon size="sm" aria-label="Locked" style={{ flexShrink: 0, color: 'var(--term-muted)' }} />
-          ) : (
-            <span style={{ width: 14, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-              <FolderIcon size="sm" aria-label="Folder" style={{ flexShrink: 0, color: 'var(--term-muted)' }} />
-            </span>
-          )}
-
-          <div style={{ flex: 1, minWidth: 0 }}>
+        <div key={f.id} className="wm-folder t-reveal-host">
+          <div className="wm-folder__text">
             {editingId === f.id ? (
               <InlineRenameInput
                 autoFocus
+                className="wm-field wm-folder__field"
                 aria-label="Folder name"
                 value={f.label || pathBasename(f.path)}
                 onCommit={(label) => onUpdateLabel(projectId, f.id, label)}
                 onEnd={() => setEditingId(null)}
-                style={{
-                  display: 'block', height: nameHeight, boxSizing: 'border-box',
-                  width: '100%',
-                  fontSize: 'var(--fs-md)',
-                  fontFamily: 'var(--ui-font)',
-                  background: 'var(--term-alt)',
-                  // Mounted only while it holds focus: the accent border is its focus cue.
-                  border: '1px solid var(--term-accent)',
-                  color: 'var(--term-fg)',
-                  padding: '1px 4px',
-                  outline: 'none',
-                }}
               />
             ) : idx > 0 ? (
-              <button type="button" className="manage-folder__name" title="Click to rename" onClick={event => {
-                setNameHeight(event.currentTarget.offsetHeight);
-                setEditingId(f.id);
-              }}>
+              <button type="button" className="wm-folder__name" title="Click to rename" onClick={() => setEditingId(f.id)}>
                 {f.label || pathBasename(f.path)}
               </button>
             ) : (
-              <div className="manage-folder__name">
-                {f.label || pathBasename(f.path)}
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--term-muted)', marginLeft: 6, fontWeight: 400 }}>
-                  (working directory)
-                </span>
-              </div>
+              <div className="wm-folder__name">{f.label || pathBasename(f.path)}</div>
             )}
-            <div style={{
-              fontSize: 'var(--fs-sm)', color: 'var(--term-muted)', fontFamily: 'var(--font-mono)',
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-            }} title={f.path}>
-              {f.path}
-            </div>
+            <div className="wm-folder__path" title={f.path}>{displayPath(f.path)}</div>
           </div>
-
-          {/* Delete button (not for index 0) */}
-          {idx > 0 && (
+          {idx === 0 ? (
+            <HoverTip label="Working directory">
+              <span className="wm-folder__lock" role="img" aria-label="Working directory, locked"><LockIcon size="sm" aria-hidden="true" /></span>
+            </HoverTip>
+          ) : editingId !== f.id && (
             <HoverTip label="Remove folder">
-              <button
-                type="button"
-                className="t-icon-btn manage-icon-btn"
-                onClick={() => onRemoveFolder(projectId, f.id)}
-                aria-label="Remove folder"
-                style={{ flexShrink: 0, visibility: editingId === f.id ? 'hidden' : undefined }}
-              >
+              <button type="button" className="t-icon-btn t-reveal wm-folder__remove" onClick={() => onRemoveFolder(projectId, f.id)} aria-label="Remove folder">
                 <CloseIcon aria-hidden="true" />
               </button>
             </HoverTip>
           )}
         </div>
       ))}
-
-      {/* Add folder button */}
-      {!remote && <Button
-        className="manage-folder__add"
-        onClick={() => { void handleAdd(); }}
-        disabled={folders.length >= MAX_WORKSPACE_FOLDERS}
-      >
-        + Add folder{folders.length >= MAX_WORKSPACE_FOLDERS ? ` (limit: ${MAX_WORKSPACE_FOLDERS})` : ''}
-      </Button>}
-    </div>
+    </section>
   );
 }

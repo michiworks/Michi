@@ -10,7 +10,7 @@ Applies to: ordinary desktop/web chats, including remote workspaces. Agent Runs 
 | Active tool call | Command, network request or tool running | Inspect that call's output/duration |
 | Approval card; the work line says **Waiting for you** | Permission decision needed | Review and answer it, in the chat or the Needs you queue |
 | Ask User card | Information needed | Answer the question, or write your answer as a message (the card then reads **Answered in chat**); Trust does not answer it for you |
-| A line under the last reply naming a command, or **2 commands** | A shell command the agent left running in the background (Claude) | Open it: Background work's Commands card shows the command line, its latest output and **Stop** |
+| A row in the card under the last reply naming a command | A shell command the agent left running in the background (Claude) | Open it for its latest output; **Open in Background work** also shows the command line and **Stop** |
 | Queued message | Input awaits a boundary or later turn | Check the queue before sending a copy |
 | Failed line with a clock (**Usage limit reached · resumes at …**, **Throttled · retrying in …**) | Michi will carry the turn on by itself | Wait, or use its button; see below |
 | Disconnected view | Lost backend/stream connection | Reopen the same chat; check the connection |
@@ -31,7 +31,7 @@ The composer follows current session capabilities.
 | Crew | Queues for the next turn; official App callers cannot same-turn steer |
 | Antigravity (opt-in: `MICHI_ENABLE_ANTIGRAVITY=1`, or `antigravity` listed in `MICHI_ENABLED_RUNTIMES`) | No steering; a busy send waits for the next turn |
 
-Queued messages wait above the composer as lines at the prompt, under one caption (**Queued · sends when the reply ends**). Several ordinary messages go as one message; a command, a skill and an answer to a block each go alone, in order. **Steer** steers what goes next into the running turn as that one message, where the runtime supports steering: it sits beside Stop, and ⌥↵ / Alt+Enter with an empty composer does the same; on a phone it is in the queue's caption. A queued skill is a turn of its own and is never steered. If the reply ends before the steer reaches it, those messages go as the next message instead. Clicking a line takes its message back into the composer, in front of what you have typed since. After Stop or a failed reply the queue pauses (**Paused after Stop**, **Paused · the reply failed**): a later turn end does not send it, so press **Send now**, or take the lines back and send them yourself.
+Queued messages wait above the composer as lines at the prompt, under one caption (**Queued · sends when the reply ends**). Several ordinary messages go as one message; a command, a skill and an answer to a block each go alone, in order. **Steer** steers what goes next into the running turn as that one message, where the runtime supports steering: it sits beside Stop, and ⌥↵ / Alt+Enter with an empty composer does the same; on a phone it is in the queue's caption. In a Bot's conversation a message steers by itself once the reply has begun, and waits in the queue only if the runtime does not take it. A queued skill is a turn of its own and is never steered. If the reply ends before the steer reaches it, those messages go as the next message instead. Clicking a line takes its message back into the composer, in front of what you have typed since. After Stop or a failed reply the queue pauses (**Paused after Stop**, **Paused · the reply failed**): a later turn end does not send it, so press **Send now**, or take the lines back and send them yourself.
 
 Steering does not instantly roll back an executing command. If execution must stop, use Stop, inspect actual effects, then send the corrected request. Queueing and steering do not undo prior effects.
 
@@ -99,3 +99,5 @@ A conversation your agent starts in a git repository works in its own worktree o
 Success check: the intended chat is open, its backend/folder are correct, the original task's state is understood, and a follow-up succeeds without duplicate changes.
 
 Related documents: `troubleshooting`, `permissions`, `runtime-capabilities`, `data-and-backups`, `remote-backend`.
+
+An Agent Run opened as a chat keeps the Run’s task and activity in one turn. If Michi restarts, that view ends with its saved output; it does not automatically rerun the task. The Run keeps its own recovery and result delivery. Your next message opens a normal session with the saved conversation history.

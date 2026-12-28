@@ -1,6 +1,7 @@
 import { usePaneChromeChange } from './usePaneChromeChange';
 import { GlyphSwap, LabelSwap } from './agentBlockMotion';
 import React, { useEffect, useRef, useState } from 'react';
+import { agentRunOfChat } from 'michi-shared';
 import { AnimatePresence } from 'motion/react';
 import {
   shallowArrayEqual,
@@ -15,6 +16,7 @@ import ContextMenu, { menuOpenKey } from '../ContextMenu';
 import { Dot } from './primitives';
 import PaneLauncher from './PaneLauncher';
 import { TemporaryChatGlyph } from './TemporaryChat';
+import { AgentFace } from './backgroundWork/WorkFace';
 import { ChatIcon, CloseIcon, MinimizeIcon, MoreIcon } from './icons';
 import { tabStripKeyTarget } from './tabKeys';
 import { HoverTip } from '../ui/Popover';
@@ -44,11 +46,12 @@ const KIND_GLYPH: Partial<Record<TabKind, string>> = {
   digest: '§',
 };
 
-function TabIcon({ kind, status, temporary }: { kind: TabKind; status: string; temporary: boolean }) {
+function TabIcon({ kind, status, temporary, agentRun }: { kind: TabKind; status: string; temporary: boolean; agentRun?: string }) {
   if (status === 'streaming') return <Dot color="var(--term-run)" size={7} pulse />;
   if (status === 'error') return <Dot color="var(--term-danger)" size={7} />;
   const glyph = KIND_GLYPH[kind];
   // A temporary chat's ghost, before its title, stands in for the chat glyph.
+  if (!glyph && agentRun) return <AgentFace seed={agentRun} size={16} />;
   if (!glyph) return temporary ? null : <ChatIcon style={{ flexShrink: 0 }} />;
   return (
     <span aria-hidden style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-sm)', fontWeight: 700, flexShrink: 0 }}>
@@ -96,6 +99,10 @@ export default function PaneTabStrip({ titleOverride, leftInset, zoom }: {
   );
   const temporaries = useStructuralSelector(
     (nodesMap) => tabPanes.map((id) => !paneItems[id] && nodesMap[id]?.temporary === true),
+    shallowArrayEqual,
+  );
+  const agentRuns = useStructuralSelector(
+    (nodesMap) => tabPanes.map((id) => (paneItems[id] ? undefined : agentRunOfChat(nodesMap[id]?.originJobId))),
     shallowArrayEqual,
   );
 
@@ -151,6 +158,7 @@ export default function PaneTabStrip({ titleOverride, leftInset, zoom }: {
           kind={(kinds[i] ?? 'chat') as TabKind}
           status={statuses[i] ?? 'idle'}
           temporary={temporaries[i] ?? false}
+          agentRun={agentRuns[i]}
           active={id === focusedPane}
           tabStop={id === tabStop}
           menuOpen={menu?.id === id}
@@ -218,13 +226,14 @@ export default function PaneTabStrip({ titleOverride, leftInset, zoom }: {
   );
 }
 
-function PaneTab({ id, title, titlePhase, kind, status, temporary, active, tabStop, menuOpen, tabRef, onKeyDown, onSelect, onDoubleClick, onClose, onMenu, onReorder }: {
+function PaneTab({ id, title, titlePhase, kind, status, temporary, agentRun, active, tabStop, menuOpen, tabRef, onKeyDown, onSelect, onDoubleClick, onClose, onMenu, onReorder }: {
   id: string;
   title: string;
   titlePhase: string;
   kind: TabKind;
   status: string;
   temporary: boolean;
+  agentRun?: string;
   active: boolean;
   /** The strip's one Tab stop. */
   tabStop: boolean;
@@ -298,7 +307,7 @@ function PaneTab({ id, title, titlePhase, kind, status, temporary, active, tabSt
     >
       {(!temporary || status === 'streaming' || status === 'error' || KIND_GLYPH[kind]) && (
         <GlyphSwap key={change.key} glyph={glyph} justify="center">
-          <TabIcon kind={kind} status={status} temporary={temporary} />
+          <TabIcon kind={kind} status={status} temporary={temporary} agentRun={agentRun} />
         </GlyphSwap>
       )}
       {temporary && <TemporaryChatGlyph size={14} />}

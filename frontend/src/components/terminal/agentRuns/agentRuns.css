@@ -75,15 +75,22 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-/* A question's reply and its button share a row. */
+/* A question's reply and its button share a row and a height; the field is a
+   light fill with no outline, like a form's (FormRows.css). */
 .agent-run-ask__reply {
+  flex: 1;
   flex-wrap: nowrap;
-  align-items: center;
+  align-items: stretch;
 }
 .agent-run-ask__reply > .ui-input {
   flex: 1;
   min-width: 0;
+  padding-inline: 12px;
+  border: 0;
+  background: color-mix(in srgb, var(--term-fg) 6%, transparent);
 }
+.agent-run-ask__reply > .ui-input::placeholder { color: var(--term-mid); }
+.agent-run-ask__reply > .ui-input:focus { box-shadow: inset 0 0 0 1px var(--term-faint); }
 .agent-run-ask__reply > .ui-btn { flex-shrink: 0; }
 
 /* ── A worktree Run's changes ───────────────────────────────────────────── */

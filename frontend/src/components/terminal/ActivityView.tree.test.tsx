@@ -247,16 +247,18 @@ describe('ActivityView tree controller', () => {
     await waitFor(() => expect(row('childA')).toBeNull());
   });
 
-  it('draws the phone drawer\'s branches at one level and marks only the current row, as Structure does', async () => {
-    renderActivity({}, { phoneDrawer: true }, ({ nodes, projects }) => {
-      nodes.grandA = chat('grandA', 'p1', 'Grandchild of A', 'childA');
-      projects[0].chatIds.push('grandA');
-      projects[0].edges.push({ source: 'childA', target: 'grandA', kind: 'branch' });
-    });
-    fireEvent.click(await screen.findByText('Grandchild of A'));
-    await waitFor(() => expect(row('grandA')?.getAttribute('aria-current')).toBe('true'));
-    expect(row('rootA')?.hasAttribute('aria-current')).toBe(false);
-    expect(row('grandA')?.style.paddingLeft).toBe(row('childA')?.style.paddingLeft);
+  it('lists no branch in the phone drawer: the conversation\'s one row is the current one while a branch is on screen', async () => {
+    renderActivity({}, { phoneDrawer: true });
+    await screen.findByText('Thread A');
+    act(() => { actionsRef.current!.openPane('childA'); actionsRef.current!.setFocusedNodeId('childA'); });
+    await waitFor(() => expect(storeRef.current?.focusedNodeId).toBe('childA'));
+    expect(row('childA')).toBeNull();
+    expect(row('childC')).toBeNull();
+    expect(row('rootA')?.getAttribute('aria-current')).toBe('true');
+    // A tap goes to the start of the conversation, as on the desktop.
+    fireEvent.click(row('rootA')!);
+    await waitFor(() => expect(storeRef.current?.focusedNodeId).toBe('rootA'));
+    expect(row('childA')).toBeNull();
   });
 
   // Owner decision 14 (F26): ⌘/⇧ select threads as in Structure, across the

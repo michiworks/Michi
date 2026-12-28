@@ -34,6 +34,9 @@ vi.mock('../../state/chatStore', async () => {
     }),
   };
 });
+// The two sets a conversation row's state reads, as the sidebar's rows do: none here.
+vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set<string>() }));
+vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
 vi.mock('../../state/useNodeSearch', () => ({
@@ -74,7 +77,7 @@ beforeEach(() => {
 afterEach(() => { resetCompanionStoreForTests(); resetCompanionPanelForTests(); });
 
 function search(query: string) {
-  fireEvent.change(screen.getByPlaceholderText('Search chats, commands, messages…'), { target: { value: query } });
+  fireEvent.change(screen.getByPlaceholderText('Find or do anything'), { target: { value: query } });
 }
 
 function named(name: string) {

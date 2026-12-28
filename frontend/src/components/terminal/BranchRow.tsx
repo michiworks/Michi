@@ -1,6 +1,7 @@
 import { GrowIn } from './sidebar/sidebarRowMotion';
 import { LabelSwap } from './agentBlockMotion';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { agentRunOfChat } from 'michi-shared';
 import { motion, useReducedMotionConfig } from 'motion/react';
 import { DUR } from '../../motion/tokens';
 import { isFresh } from '../../motion/useFresh';
@@ -8,18 +9,19 @@ import { useChatProjects, useStructuralSelector } from '../../state/chatStore';
 import type { ChatNodeState, ProjectEdge } from '../../state/chatTypes';
 import { usePrefs } from '../../state/prefs';
 import { Row, RowKebab } from './primitives';
-import { CardCaret, Chevron, CARD_FILL, CARD_FILL_SELECT, PIN_MARK_LEAD, PinMark, sameRowFields } from './ThreadRow';
+import { CardCaret, Chevron, CARD_FILL, CARD_FILL_SELECT, PinMark, sameRowFields } from './ThreadRow';
 import { sidebarRowGeom, rowPadding, caretKebabClearance } from './sidebarRowStyle';
 import type { TreeNode } from '../../state/tree';
-import { branchSubtreeHasUnread, hiddenBranchAttention, isNodeUnread, maxAttention, nodeAttention, type OpenState, type RowAttention } from '../../state/sidebarSelectors';
+import { isNodeUnread, nodeAttention, type OpenState, type RowAttention } from '../../state/sidebarSelectors';
 import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import { BRANCH_TITLE_CHARS } from '../../state/branchAnchors';
-import { UnreadDot, unreadTitleWeight, type UnreadMark } from './UnreadDot';
+import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
 import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
 import { relativeTime } from '../../lib/relativeTime';
 import { useNewPanePulse } from './useNewPanePulse';
 import { useTreePrefetchIntent } from '../../state/treePrefetch';
+import { AgentFace } from './backgroundWork/WorkFace';
 import { InlineRenameInput } from '../ui/InlineRenameInput';
 import { isBranchEdge } from '../../state/tree';
 import { PROVISIONAL_LABEL_STYLE, rowLabel } from './sidebar/rowLabel';
@@ -65,12 +67,6 @@ interface Props {
   onRenameNode?: (nodeId: string, title: string) => void;
   /** Clear the renaming state. */
   onRenameEnd?: () => void;
-  /** Extra left indent in px that the whole branch block inherits, card modes
-   *  only. Structure view passes the workspace header's folder-glyph slot so
-   *  branches keep stepping in from their thread, which itself sits under the
-   *  workspace name. */
-  baseIndent?: number;
-  phoneDrawer?: boolean;
 }
 
 /**
@@ -111,8 +107,6 @@ export default function BranchRow({
   renamingNodeId,
   onRenameNode,
   onRenameEnd,
-  baseIndent = 0,
-  phoneDrawer = false,
 }: Props) {
   const prefetchIntent = useTreePrefetchIntent(node.nodeId);
   const { prefs } = usePrefs();
@@ -137,32 +131,21 @@ export default function BranchRow({
       durable: !!(n?.title?.trim()),
       unread: !!n && isNodeUnread(n, focusedNodeId),
       pinnedAt: n?.pinnedAt,
+      agentRun: agentRunOfChat(n?.originJobId),
       updatedAt: n?.lastAssistantAt ?? n?.messages[n.messages.length - 1]?.createdAt ?? n?.releasedLastMessageAt ?? 0,
     };
   }, [nodeId, focusedNodeId]);
-  const { title, provisional, durable, unread, pinnedAt, updatedAt: nodeUpdatedAt } = useStructuralSelector(fieldsSelector, sameRowFields);
-  // Desktop hidden work has its own dot beside the caret. Keep the phone's
-  // existing rail behavior separate from that desktop disclosure.
-  const hiddenUnreadSelector = useCallback(
-    (nodes: Parameters<typeof branchSubtreeHasUnread>[1]) =>
-      phoneDrawer && hasChildren && !expanded && branchSubtreeHasUnread(node.children, nodes, focusedNodeId),
-    [phoneDrawer, hasChildren, expanded, node.children, focusedNodeId],
-  );
-  const hiddenUnread = useStructuralSelector(hiddenUnreadSelector);
-  const unreadMark: UnreadMark = unread ? 'self' : phoneDrawer && hiddenUnread ? 'within' : 'none';
+  const { title, provisional, durable, unread, pinnedAt, agentRun, updatedAt: nodeUpdatedAt } = useStructuralSelector(fieldsSelector, sameRowFields);
+  const unreadMark: UnreadMark = unread ? 'self' : 'none';
   // The rail and words describe this branch; hidden work uses the caret dot.
   const questions = useWaitingOnYouNodeIds();
-  const attentionSelector = useCallback((nodes: Record<string, ChatNodeState>): RowAttention => {
-    const now = Date.now();
-    const perNode = (id: string) => nodeAttention(id, nodes[id], focusedNodeId, now, questions);
-    const own = perNode(nodeId);
-    if (!phoneDrawer || expanded || !hasChildren) return own;
-    return maxAttention(own, hiddenBranchAttention(node.children, perNode));
-  }, [nodeId, focusedNodeId, expanded, hasChildren, node.children, questions, phoneDrawer]);
+  const attentionSelector = useCallback((nodes: Record<string, ChatNodeState>): RowAttention =>
+    nodeAttention(nodeId, nodes[nodeId], focusedNodeId, Date.now(), questions),
+  [nodeId, focusedNodeId, questions]);
   const attention = useStructuralSelector(attentionSelector);
   const innerStateSelector = useCallback((nodes: Record<string, ChatNodeState>) =>
-    expanded || phoneDrawer ? 'none' : innerBranchState(node.children, { nodes, focusedNodeId, questions, getOpenState }),
-  [expanded, phoneDrawer, node.children, focusedNodeId, questions, getOpenState]);
+    expanded ? 'none' : innerBranchState(node.children, { nodes, focusedNodeId, questions, getOpenState }),
+  [expanded, node.children, focusedNodeId, questions, getOpenState]);
   const innerState = useStructuralSelector(innerStateSelector);
   // Decided once, on mount: a row a branch, fan-out or spawn just added grows
   // in under its parent. Hydrated rows, and rows shown by expanding a thread
@@ -174,8 +157,8 @@ export default function BranchRow({
   });
   const reduced = useReducedMotionConfig();
   const [washed, setWashed] = useState(!!reduced);
-  const geom = sidebarRowGeom(phoneDrawer);
-  const cardPaddingLeft = rowPadding(geom, baseIndent + depth * geom.branchStep).paddingLeft;
+  const geom = sidebarRowGeom();
+  const cardPaddingLeft = rowPadding(geom, depth * geom.branchStep).paddingLeft;
   // The current or menu-open row keeps its ⋯ showing, so its right padding
   // keeps the title and state chip from running under it. (A caret, when there
   // is one, already keeps that room.)
@@ -234,7 +217,7 @@ export default function BranchRow({
         // A button to the keyboard: Tab reaches it, Enter/Space opens it (sidebar/rowKeyboard).
         role="button"
         tabIndex={0}
-        className={phoneDrawer ? 't-row-focus' : 't-row-focus sb-branch-row'}
+        className="t-row-focus sb-branch-row"
         // Its title, not the ⋯ inside it.
         aria-label={attentionLabel([title, !expanded && innerState !== 'none' && `contains ${innerState} branches`], attention)}
         aria-current={focused ? 'true' : undefined}
@@ -262,7 +245,7 @@ export default function BranchRow({
           display: 'flex',
           alignItems: 'center',
           gap: 6,
-          paddingTop: phoneDrawer ? 'var(--sb-row-py, 4px)' : 2,
+          paddingTop: 2,
           // Classic: +--sb-inset on both sides indents the text while the
           // full-bleed row box (negative margin cancels the container inset)
           // keeps the borderLeft indicator + streaming bar flush to the sidebar
@@ -277,7 +260,7 @@ export default function BranchRow({
               ? `calc(${rowPadding(geom).paddingRight} + ${caretKebabClearance(geom)}px)`
               : rowPadding(geom).paddingRight
             : 'calc(10px + var(--sb-inset, 0px))',
-          paddingBottom: phoneDrawer ? 'var(--sb-row-py, 4px)' : 2,
+          paddingBottom: 2,
           paddingLeft: geom.isCard
             ? cardPaddingLeft
             : `calc(${8 + depth * 10}px + var(--sb-inset, 0px))`,
@@ -298,7 +281,7 @@ export default function BranchRow({
               }),
           // Match ThreadRow: focus changes the fill, unread changes the title.
           color: unread ? 'var(--term-fg)' : 'var(--term-mid)',
-          fontWeight: unreadMark !== 'none' ? unreadTitleWeight(geom) : 400,
+          fontWeight: unreadMark !== 'none' ? UNREAD_TITLE_WEIGHT : 400,
           fontSize: 'var(--sb-fs, var(--fs-xl))',
           fontFamily: 'var(--ui-font)',
         }}
@@ -331,13 +314,10 @@ export default function BranchRow({
             }}
           />
         )}
-        {/* In the gutter just left of where the row's content starts: the
-            star before the title in card modes (unread is the rail's there),
-            the dot before the chevron in classic. Kept mid-row so the entrance
-            wash stays the first child and the rail the last. */}
-        {geom.isCard
-          ? !geom.flush && !!pinnedAt && <PinMark gutterLeft={`calc(${cardPaddingLeft} - ${PIN_MARK_LEAD}px)`} />
-          : <UnreadDot mark={unreadMark} left={`calc(${1 + depth * 10}px + var(--sb-inset, 0px))`} />}
+        {/* Classic: the dot in the gutter before the chevron. In card modes the
+            rail says unread. */}
+        {!geom.isCard && <UnreadDot mark={unreadMark} left={`calc(${1 + depth * 10}px + var(--sb-inset, 0px))`} />}
+        {agentRun && <AgentFace seed={agentRun} size={18} />}
         {renaming ? (
           <InlineRenameInput
             ref={renameRef}
@@ -380,8 +360,8 @@ export default function BranchRow({
             <LabelSwap k={durable ? 'durable' : 'provisional'} layerStyle={provisional ? PROVISIONAL_LABEL_STYLE : undefined}>{title}</LabelSwap>
           </span>
         )}
-        {/* The desktop's star follows the title, as a thread row's does (PinMark). */}
-        {geom.isCard && geom.flush && !!pinnedAt && <PinMark yields={!hasChildren && !paddingClearsKebab} />}
+        {/* The star follows the title, as a thread row's does (PinMark). */}
+        {geom.isCard && !!pinnedAt && <PinMark yields={!hasChildren && !paddingClearsKebab} />}
         <RowAttentionChip attention={attention} yields={!(geom.isCard && hasChildren) && !paddingClearsKebab} />
         {/* After the title, so it can't push the title off its indent; see PinMark. */}
         {!geom.isCard && !!pinnedAt && <PinMark />}
@@ -432,8 +412,6 @@ export default function BranchRow({
             renamingNodeId={renamingNodeId}
             onRenameNode={onRenameNode}
             onRenameEnd={onRenameEnd}
-            baseIndent={baseIndent}
-            phoneDrawer={phoneDrawer}
           />
         ))}
     </>

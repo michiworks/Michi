@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { installMockApi } from '../fixtures/mockApi';
 import { createSpacesHomeMock } from '../fixtures/spacesHomeFixtures';
-import { openArea } from '../fixtures/shell';
+import { companionHead, openArea } from '../fixtures/shell';
 import { controlledStreamState, installControlledChatStream, pushChatStream } from '../fixtures/controlledChatStream';
 
 const evidence = resolve('.artifacts/spaces-sidebar-composer');
@@ -81,7 +81,7 @@ for (const palette of ['bone', 'monokai']) test(`the Pages column, the panel's H
   await expect(panel).toBeVisible();
   const history = panel.getByRole('dialog', { name: 'History' }).getByRole('navigation', { name: 'Assistant conversations' });
   const openHistory = async () => {
-    await panel.getByRole('button', { name: 'Michi menu', exact: true }).click();
+    await companionHead(page).getByRole('button', { name: 'Michi menu', exact: true }).click();
     await page.getByRole('menuitem', { name: 'History…', exact: true }).click();
     await expect(history).toBeVisible();
   };

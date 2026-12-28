@@ -2,10 +2,10 @@ import React from 'react';
 import type { BackendConnectionSummary } from '../../../config/backendConnections';
 import { workspaceMachineLabel } from '../../WorkspaceLocation';
 import { Button } from '../../ui/controls';
-import { formatMichiAge, formatMichiAgo } from '../content/michiFormat';
+import { formatMichiAge } from '../content/michiFormat';
 
 // What the Workspaces page knows about each workspace, and the helpers both of
-// its layouts (the desktop table and the phone list) read it through.
+// its layouts read it through.
 
 export interface ThreadPreview { title: string; age: string; branches: number; activeAt: number }
 export interface NodeMeta { title: string; lastActiveAt: number; kind: 'chat' | 'digest' }
@@ -36,11 +36,6 @@ export function formatRelative(ts: number): string {
   if (!ts) return '—';
   const age = formatMichiAge(ts);
   return age === 'now' ? 'just now' : age;
-}
-
-/** formatRelative as a time in the past: "5m ago", but never "just now ago". */
-export function formatAgo(ts: number): string {
-  return ts ? formatMichiAgo(ts) : '—';
 }
 
 /** `/Users/<name>/…`, `/home/<name>/…` and `/local/home/<name>/…` (a dev
@@ -115,44 +110,12 @@ export function Highlight({ text, q }: { text: string; q: string }) {
   return <>{parts}</>;
 }
 
+/** No workspace yet: one line and the button that makes the first. */
 export function EmptyState({ onNew }: { onNew: () => void }) {
   return (
-    <div
-      style={{
-        margin: '40px auto',
-        maxWidth: 520,
-        padding: '40px 32px',
-        border: '1px solid var(--term-line)',
-        background: 'var(--term-surface)',
-        textAlign: 'center',
-      }}
-    >
-      <div
-        style={{
-          fontFamily: 'var(--ui-font)',
-          fontSize: 'var(--fs-3xl)',
-          lineHeight: 1.3,
-          fontWeight: 600,
-          color: 'var(--term-fg)',
-          marginBottom: 8,
-        }}
-      >
-        Nothing here yet.
-      </div>
-      <p
-        style={{
-          margin: '0 0 20px',
-          fontSize: 'var(--fs-lg)',
-          color: 'var(--term-muted)',
-          lineHeight: 1.6,
-        }}
-      >
-        Workspaces hold all the threads, branches, and digests for one corner of your
-        thinking. Make one for a project, a question, or whatever you keep coming back to.
-      </p>
-      <Button variant="primary" onClick={onNew} style={{ padding: '10px 18px' }}>
-        + New workspace
-      </Button>
+    <div className="ws-list__empty">
+      <span>Nothing here yet.</span>
+      <Button className="ws-fill-btn" onClick={onNew}>New workspace</Button>
     </div>
   );
 }

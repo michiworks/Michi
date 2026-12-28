@@ -6,8 +6,7 @@ import { providerOptionSuffix, providerRequiresUserKey, shouldPromptForProviderK
 import { useWidthSettle } from '../motion/useWidthSettle';
 import { LabelSwap } from './terminal/agentBlockMotion';
 import { ModalShell } from './ui/ModalShell';
-import { CompanionGlyph } from './terminal/companion/CompanionGlyph';
-import { CheckIcon, ICON_PX } from './terminal/icons';
+import { CheckIcon } from './terminal/icons';
 import { Button } from './ui/controls';
 import { ErrorDetails } from './ui/ErrorDetails';
 import { isLocalConnectionId } from '../config/backendIdentity';
@@ -115,8 +114,8 @@ export default function ApiKeyGate() {
   const localBackend = isLocalConnectionId(agentStatusConnectionId);
   if ((agentStatusUnreachable || retrying) && localBackend) {
     return (
-      <ModalShell anchor="top" open onClose={() => {}} title="Michi" titleGlyph={<CompanionGlyph size={ICON_PX.sm} />} width={420} dismissible={false}>
-        <GateBody kind="unreachable"><div style={{ padding: '18px 18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <ModalShell anchor="top" open onClose={() => {}} title="Michi" width={420} dismissible={false}>
+        <GateBody kind="unreachable"><div style={{ padding: '8px 20px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
             <div style={{ fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-2xl)', fontWeight: 700, color: 'var(--term-fg)' }}>
               Backend not reachable
@@ -216,13 +215,12 @@ export default function ApiKeyGate() {
       open
       onClose={() => setDismissed(true)}
       title={`Set up ${status.label}`}
-      titleGlyph={<CompanionGlyph size={ICON_PX.sm} />}
       width={480}
     >
       <GateBody kind="key"><form onSubmit={handleSubmit}>
         <div
           className="term-scrollbar"
-          style={{ padding: '18px 18px 20px', display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto' }}
+          style={{ padding: '8px 20px 20px', display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto' }}
         >
           <div>
             <div style={{ fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-3xl)', fontWeight: 700, color: 'var(--term-fg)' }}>
@@ -316,7 +314,7 @@ export default function ApiKeyGate() {
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 12,
-            padding: '12px 18px',
+            padding: '12px 20px',
             borderTop: '1px solid var(--term-line)',
             flexShrink: 0,
           }}
@@ -345,7 +343,7 @@ export default function ApiKeyGate() {
   );
 }
 
-/** A field's label is a small heading (index.css .t-small-heading) in the mono face; the phone sets it in caps (mobile.css .gate-field-label). */
+/** A field's label is a small heading (index.css .t-small-heading) in the mono face. */
 const FIELD_LABEL: React.CSSProperties = {
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--fs-xs)',

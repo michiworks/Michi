@@ -41,6 +41,7 @@ import * as sessionRegistry from "../sessionRegistry";
 import { buildPreamble, buildFormatReminder, botSystemPrompt } from "../preamble";
 import { userInstructionsFor } from "../userInstructions";
 import { artifactToolsForProfile } from "../artifactToolNames";
+import { stepsOffered } from "../stepsTool";
 import { isAssistantProfile, isCompanionProfile } from "../../assistant/policy";
 import { isMaintenanceProfile } from '../maintenancePolicy';
 import { renderBranchContext } from "../../services/branchBoundary";
@@ -239,6 +240,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             ...(isMaintenanceProfile(opts.toolProfile) ? { toolCapabilities: "maintenance" as const } : {}),
             // Pi gives the artifact tools beyond save/update to chat threads only (piTools.ts).
             artifactTools: isRunOwner(owner) ? [] : artifactToolsForProfile(opts.toolProfile),
+            steps: !isRunOwner(owner) && stepsOffered(opts.toolProfile),
             cwd: opts.cwd,
             contextManifest: opts.contextManifest,
             artifactCount: opts.artifactCount,
@@ -399,6 +401,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             ...(isAssistantProfile(opts.toolProfile) ? { toolCapabilities: assistantHead(opts.toolProfile) } : {}),
             ...(isMaintenanceProfile(opts.toolProfile) ? { toolCapabilities: "maintenance" as const } : {}),
             artifactTools: isRunOwner(owner) ? [] : artifactToolsForProfile(opts.toolProfile),
+            steps: !isRunOwner(owner) && stepsOffered(opts.toolProfile),
             cwd: opts.cwd,
             ancestors,
             ...(forkParent ? forkParentNote(forkParent) : {}),

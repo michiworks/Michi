@@ -2,21 +2,22 @@ import { useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import {
   AppWindowIcon, CalendarIcon, ChatIcon, CheckIcon, ChevronRightIcon, CircleChevronDownIcon, ClockIcon, EyeOffIcon, FilterIcon, FolderIcon,
-  GaugeIcon, HashIcon, ImageIcon, LinkIcon, PlusIcon, SortIcon, SquareCheckIcon, TagsIcon, TrashIcon, TypeIcon, type IconComponent,
+  GaugeIcon, HashIcon, ImageIcon, LinkIcon, PlusIcon, SortIcon, SquareCheckIcon, TagsIcon, TrashIcon, TypeIcon, WrapTextIcon, type IconComponent,
 } from '../../icons';
-import { isTaskCoreColumn, type MichiDatabase, type MichiDbColumn, type MichiDbColumnType, type MichiDbView } from 'michi-shared';
+import { isTaskCoreColumn, MICHI_DB_COLUMN_LINES, type MichiDatabase, type MichiDbColumn, type MichiDbColumnType, type MichiDbView } from 'michi-shared';
 import { DbMenuItem, DbPopover } from './DbPopover';
 import { titleColumn } from './dbModel';
 import { COLUMN_TYPE_LABEL, COLUMN_TYPE_ORDER, columnName, sortLabel } from './dbLabels';
 import {
   addColumnOps,
+  columnLinesOp,
   columnTypeOp,
   deleteColumnOp,
-  filterByColumnOp,
   hideColumnOp,
   renameColumnOp,
   sortByColumnOp,
 } from './dbOps';
+import { columnLines } from './tableLayout';
 import type { DbEdit } from './views/viewTypes';
 import { isImeComposing } from '../../../../lib/ime';
 import { Button } from '../../../ui/controls';
@@ -46,7 +47,8 @@ const icon = (Icon: IconComponent) => <Icon />;
 
 /**
  * A column's menu (header click): rename at the top, then Type ▸, sort both
- * ways, filter by it, hide it in this view, delete it. Built-in thread columns
+ * ways, filter by it, how many lines of its text to show, hide it in this
+ * view, delete it. Built-in thread columns
  * can only be sorted, filtered and hidden; a task database's core columns can
  * be renamed too, but keep their type and stay; the title is never hidden.
  */
@@ -65,8 +67,8 @@ export function ColumnMenu({
   anchor: HTMLElement;
   edit: DbEdit;
   onClose: () => void;
-  /** After "Filter by": open the filter panel on the new condition. */
-  onFilter?: () => void;
+  /** "Filter by": starts a condition on the column. */
+  onFilter: (column: MichiDbColumn) => void;
 }) {
   const own = !column.builtin;
   // A task database keeps its core columns and their types; their names can change.
@@ -125,8 +127,27 @@ export function ColumnMenu({
       <DbMenuItem
         icon={icon(FilterIcon)}
         label={`Filter by ${name}`}
-        onSelect={() => run(() => { void edit([filterByColumnOp(view, column)], 'Added a filter'); onFilter?.(); })}
+        onSelect={() => run(() => onFilter(column))}
       />
+      {column.type === 'text' && !db.merged && (
+        <div className="michi-db-mi michi-db-mi--choice" role="group" aria-label="Lines">
+          <span className="michi-db-mi__icon" aria-hidden="true"><WrapTextIcon /></span>
+          <span className="michi-db-mi__label">Lines</span>
+          <span className="michi-db-seg">
+            {MICHI_DB_COLUMN_LINES.map((lines) => (
+              <button
+                key={lines}
+                type="button"
+                role="menuitemradio"
+                aria-checked={columnLines(column) === lines}
+                onClick={() => { const ops = columnLinesOp(column, lines); if (ops.length) void edit(ops, `Changed the lines of ${name}`); }}
+              >
+                {lines === 'all' ? 'All' : lines}
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
       {!isTitle && (
         <DbMenuItem icon={icon(EyeOffIcon)} label="Hide in this view" onSelect={() => run(() => { void edit(hideColumnOp(db, view, column), `Hid ${name}`); })} />
       )}

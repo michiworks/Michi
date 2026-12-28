@@ -18,7 +18,7 @@ import type { MenuSection } from '../../ContextMenu';
 import type { ChatNodeState, Project, ProjectEdge, Tree } from '../../../state/chatTypes';
 import { exportPanelEvent, revealWorkspaceEvent } from '../../../state/appEvents';
 import { orderSidebarChildren, type BranchFacts } from '../../../state/sidebarBranches';
-import { usePhoneDrawerClose, usePhoneDrawerOpens } from './phoneDrawer';
+import { usePhoneDrawerClose } from './phoneDrawer';
 import { afterNextPaint } from '../../../lib/afterNextPaint';
 
 type Expanded = Prefs['sidebarExpanded'];
@@ -30,20 +30,19 @@ interface BranchMenu {
   project: Project;
 }
 
-/** Flat DFS for ⇧+click range selection (thread roots excluded). Desktop
- *  uses the same state/recency order as its rows; the phone retains its
- *  pinned order. Collapsed branches are still included. */
+/** Flat DFS for ⇧+click range selection (thread roots excluded), in the
+ *  state/recency order of the rows. Collapsed branches are still included. */
 export function flattenBranchIds(
   trees: readonly Tree[],
   edges: readonly ProjectEdge[],
   isAlive: (id: string) => boolean,
   pinnedAt: NodePinnedAt,
-  facts?: BranchFacts,
+  facts: BranchFacts,
 ): string[] {
   const ids: string[] = [];
   const visit = (node: TreeNode, isRoot: boolean) => {
     if (!isRoot) ids.push(node.nodeId);
-    for (const child of isRoot && facts ? orderSidebarChildren(node.children, facts) : node.children) visit(child, false);
+    for (const child of isRoot ? orderSidebarChildren(node.children, facts) : node.children) visit(child, false);
   };
   for (const tree of trees) {
     if (tree.archivedAt || !isAlive(tree.rootNodeId)) continue;
@@ -121,8 +120,8 @@ function pinBeforeSwitch(
  * `branchIdsForProject` returns a project's branch ids in the view's on-screen
  * order (see `flattenBranchIds`) for ⇧+click range selection.
  *
- * `phoneDrawer`: the view is the phone drawer's, whose conversations fold by
- * ST-36 (see `isThreadOpen`).
+ * `phoneDrawer`: the view is the phone drawer's, which lists no branches
+ * (ST-36, see `isThreadOpen`).
  *
  * `listsWorkspaces`: the view has a header per workspace, so it shows a
  * workspace the user jumped to from its header (see the reveal below).
@@ -143,7 +142,7 @@ export function useSidebarTreeController({
   listsWorkspaces?: boolean;
   chatViewActive?: boolean;
 }) {
-  const { projects, activeProjectId, activeProject, selection, treeSelection, focusedNodeId } = useChatProjects();
+  const { projects, activeProjectId, activeProject, selection, treeSelection } = useChatProjects();
   const { focusedPane, openPanes, tabPanes, paneItems } = useChatPanes();
   const {
     selectProject,
@@ -192,28 +191,13 @@ export function useSidebarTreeController({
     [setPref],
   );
 
-  // The phone drawer opens the current conversation by itself, when the
-  // drawer opens and whenever the current node changes, until the user
-  // folds or unfolds it with its caret. Every other conversation shows what
-  // the user set, collapsed by default (ST-36). The drawer stays mounted
-  // between opens, so an open is a new count (phoneDrawerOpens), not a mount.
-  const currentTreeId = activeProject?.activeTreeId ?? null;
-  const drawerOpens = usePhoneDrawerOpens();
-  const [caretOnCurrent, setCaretOnCurrent] = useState<{ treeId: string; nodeId: string | null; opens: number } | null>(null);
-  if (caretOnCurrent && (caretOnCurrent.nodeId !== focusedNodeId || caretOnCurrent.opens !== drawerOpens)) setCaretOnCurrent(null);
-  const currentOpensItself = caretOnCurrent?.treeId !== currentTreeId;
-  const drawerThreadOpen = useCallback(
-    (expanded: Expanded, treeId: string) =>
-      (currentOpensItself && treeId === currentTreeId) || expanded.threads[treeId] === true,
-    [currentOpensItself, currentTreeId],
-  );
-
+  // The phone drawer gives every conversation one line and lists no branches:
+  // the title menu at the top of the conversation has them (ST-36). So there
+  // no thread is ever open, whatever the shared preference says.
   const isThreadOpen = useCallback(
     (treeId: string, ownerActiveTreeId: string | null) =>
-      phoneDrawer
-        ? drawerThreadOpen(sidebarExpanded, treeId)
-        : isThreadExpanded(sidebarExpanded, treeId, ownerActiveTreeId),
-    [phoneDrawer, drawerThreadOpen, sidebarExpanded],
+      !phoneDrawer && isThreadExpanded(sidebarExpanded, treeId, ownerActiveTreeId),
+    [phoneDrawer, sidebarExpanded],
   );
   const isBranchOpen = useCallback(
     (nodeId: string) => isBranchExpanded(sidebarExpanded, nodeId),
@@ -222,14 +206,6 @@ export function useSidebarTreeController({
 
   const toggleThread = useCallback(
     (treeId: string) => {
-      if (phoneDrawer) {
-        updateExpanded((cur) => ({
-          ...cur,
-          threads: { ...cur.threads, [treeId]: !drawerThreadOpen(cur, treeId) },
-        }));
-        if (treeId === currentTreeId) setCaretOnCurrent({ treeId, nodeId: focusedNodeId, opens: drawerOpens });
-        return;
-      }
       const ownerActiveTreeId =
         projects.find((p) => p.trees.some((t) => t.id === treeId))?.activeTreeId ?? null;
       updateExpanded((cur) => ({
@@ -237,7 +213,7 @@ export function useSidebarTreeController({
         threads: { ...cur.threads, [treeId]: !isThreadExpanded(cur, treeId, ownerActiveTreeId) },
       }));
     },
-    [phoneDrawer, drawerThreadOpen, currentTreeId, focusedNodeId, drawerOpens, projects, updateExpanded],
+    [projects, updateExpanded],
   );
 
   const setThreadExpanded = useCallback(
@@ -257,8 +233,7 @@ export function useSidebarTreeController({
 
   /** Pin the visible expand state before a thread/workspace switch (see
    *  pinBeforeSwitch). `adjust` edits the pinned value in the same write.
-   *  The phone drawer's threads have no open-by-default to pin: the switch
-   *  only moves which one opens itself. */
+   *  The phone drawer opens no thread, so it has none to pin. */
   const snapshotBeforeSwitch = useCallback(
     (nextTreeId: string | null, nextProjectId: string | null, adjust?: (next: Expanded) => Expanded) =>
       updateExpanded((cur) => {
@@ -346,10 +321,10 @@ export function useSidebarTreeController({
   /** Click on a thread row. ⌘/⇧ only select (see selectThread). A plain
    *  click always opens and focuses the root, even on the active thread (a
    *  branch may hold the focus), then: a collapsed thread expands, the open
-   *  active one collapses, an open inactive one stays open. In the phone
-   *  drawer it only opens: there only the caret folds (ST-36). The second
-   *  click of a double-click opens again but doesn't fold back what the
-   *  first one unfolded: the double-click zooms (zoomRow). */
+   *  active one collapses, an open inactive one stays open. The phone
+   *  drawer's rows fold nothing (ST-36). The second click of a double-click
+   *  opens again but doesn't fold back what the first one unfolded: the
+   *  double-click zooms (zoomRow). */
   const clickThreadRow = useCallback(
     (tree: Tree, project: Project, event: React.MouseEvent | undefined, row: ThreadRowClick) => {
       if (event && (event.metaKey || event.ctrlKey || event.shiftKey)) {
@@ -435,8 +410,7 @@ export function useSidebarTreeController({
   // becomes visible, then scroll it into view on desktop. Runs only when focusedPane
   // changes; the ref holds the latest projects so a manual collapse/expand by
   // the user isn't undone by unrelated updates (e.g. background streams).
-  // The phone drawer needs the workspace alone: its current thread opens
-  // itself (isThreadOpen) and shows every branch at one level.
+  // The phone drawer needs the workspace alone: it lists no branches.
   //
   // ⌘K's workspace rows land on Home, which has no row to show, so the list
   // brings that workspace's header to its top instead of nudging the pane the

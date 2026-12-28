@@ -1,6 +1,7 @@
-import { BusyLabel } from '../../ui/controls';
+import { BusyLabel, Button } from '../../ui/controls';
 import { plural, type WorkflowChangesDto } from 'michi-shared';
 import { confirmDialog } from '../../ui/ConfirmDialog';
+import '../backgroundWork/workControls.css';
 import './workflowScript.css';
 
 /**
@@ -8,9 +9,11 @@ import './workflowScript.css';
  * ended (U12): the files with their added and removed lines, and one Apply
  * that puts every worktree into this checkout together. A step whose
  * changes conflict is listed with its files and left out; the rest still go
- * in. Review diff opens the changes; Discard drops the worktrees. The chat
- * card says it in one line (`compact`); the drawer card and the pane show
- * the box. Without a command the box still shows what changed.
+ * in. Review diff opens the changes; Discard drops the worktrees. A finished
+ * run's row in the chat says it in a few words (`worktreeChangesLine`) and
+ * opens to the same files and commands (`inChat`: no box, and no heading, as
+ * the row says it); the drawer card and the pane show the box. Without a
+ * command the files still show.
  */
 
 export interface WorktreeChangeCommands {
@@ -28,14 +31,14 @@ function filesIn(changes: WorkflowChangesDto): string {
   return `${plural(fileCount(changes), 'file')} in ${plural(changes.worktrees, 'worktree')}`;
 }
 
-/** The chat card's line: what changed and whether it is in this checkout. */
+/** The chat row's words after the run's name: what changed and whether it is in this checkout. */
 export function worktreeChangesLine(changes: WorkflowChangesDto): string {
-  const conflicts = changes.conflicts?.length ?? 0;
+  const files = plural(fileCount(changes), 'file');
   switch (changes.status) {
-    case 'pending': return `${plural(fileCount(changes), 'file')} changed in ${plural(changes.worktrees, 'worktree')} · not applied yet`;
-    case 'applied': return `Applied ${plural(fileCount(changes), 'file')} to this checkout`;
-    case 'discarded': return `Discarded the changes in ${plural(changes.worktrees, 'worktree')}`;
-    case 'conflict': return `Applied to this checkout · ${plural(conflicts, 'step')} left out with conflicts`;
+    case 'pending': return `${files}, not applied yet`;
+    case 'applied': return `${files}, applied`;
+    case 'discarded': return `${files}, discarded`;
+    case 'conflict': return `applied, ${plural(changes.conflicts?.length ?? 0, 'step')} left out with conflicts`;
   }
 }
 
@@ -48,13 +51,39 @@ function heading(changes: WorkflowChangesDto): string {
   }
 }
 
-export function WorktreeChanges({ changes, commands, pending, stepName }: {
+/** One command: the drawer's card button, or the conversation's own. */
+function Action({ inChat, look, busy = false, busyLabel, disabled, onClick, children }: {
+  inChat: boolean;
+  look?: 'go' | 'reject';
+  busy?: boolean;
+  busyLabel?: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: string;
+}) {
+  if (inChat) {
+    return (
+      <Button size="decision" variant={look === 'go' ? 'primary' : look === 'reject' ? 'ghost' : 'secondary'} busy={busy} busyLabel={busyLabel} disabled={disabled && !busy} onClick={onClick}>
+        {children}
+      </Button>
+    );
+  }
+  return (
+    <button type="button" className="workflow-card-btn" data-variant={look} disabled={disabled} aria-busy={busy || undefined} onClick={onClick}>
+      {busyLabel ? <BusyLabel busy={busy} label={busyLabel}>{children}</BusyLabel> : children}
+    </button>
+  );
+}
+
+export function WorktreeChanges({ changes, commands, pending, stepName, inChat = false }: {
   changes: WorkflowChangesDto;
   commands?: WorktreeChangeCommands;
   /** apply or discard in flight. */
   pending?: 'apply' | 'discard';
   /** A conflict's step by its node id, for "migrate invoice.ts: src/billing/invoice.ts". */
   stepName?: (nodeId: string) => string | undefined;
+  /** In an opened row of the conversation: its look, and no words the row already says. */
+  inChat?: boolean;
 }) {
   const busy = !!pending;
   const open = changes.status === 'pending';
@@ -62,13 +91,13 @@ export function WorktreeChanges({ changes, commands, pending, stepName }: {
   const discard = async () => {
     if (await confirmDialog({
       title: 'Discard the changes?',
-      message: `Deletes the ${changes.worktrees} worktrees and their changes. This can’t be undone.`,
-      confirmLabel: `Discard ${fileCount(changes)} files`,
+      message: `Deletes the ${plural(changes.worktrees, 'worktree')} and ${changes.worktrees === 1 ? 'its' : 'their'} changes. This can’t be undone.`,
+      confirmLabel: `Discard ${plural(fileCount(changes), 'file')}`,
     })) commands?.discard?.();
   };
   return (
-    <section className="wf-changes" data-testid="workflow-changes" data-status={changes.status} aria-label="Changes from this workflow">
-      <div className="wf-changes-head">{heading(changes)}</div>
+    <section className={inChat ? 'wf-changes wf-changes--chat' : 'wf-changes'} data-testid="workflow-changes" data-status={changes.status} aria-label="Changes from this workflow">
+      {!inChat && <div className="wf-changes-head">{heading(changes)}</div>}
       {changes.files.length > 0 && (
         <ul className="wf-changes-files" aria-label="Changed files">
           {changes.files.map((file) => (
@@ -99,7 +128,8 @@ export function WorktreeChanges({ changes, commands, pending, stepName }: {
       )}
       {open && (
         <p className="wf-changes-note">
-          Apply puts all {plural(changes.worktrees, 'worktree')} into this checkout together. A step that conflicts is listed and left out; the rest still go in.
+          {inChat ? 'A step that conflicts is left out and listed here.'
+            : `Apply puts all ${plural(changes.worktrees, 'worktree')} into this checkout together. A step that conflicts is listed and left out; the rest still go in.`}
         </p>
       )}
       {changes.status === 'conflict' && (
@@ -108,15 +138,11 @@ export function WorktreeChanges({ changes, commands, pending, stepName }: {
       {hasActions && commands && (
         <div className="wf-changes-actions">
           {open && commands.apply && (
-            <button type="button" className="workflow-card-btn" data-variant="go" disabled={busy} aria-busy={pending === 'apply' || undefined} onClick={commands.apply}>
-              <BusyLabel busy={pending === 'apply'} label="Applying…">Apply to this checkout</BusyLabel>
-            </button>
+            <Action inChat={inChat} look="go" busy={pending === 'apply'} busyLabel="Applying…" disabled={busy} onClick={commands.apply}>Apply to this checkout</Action>
           )}
-          {commands.reviewDiff && <button type="button" className="workflow-card-btn" disabled={busy} onClick={commands.reviewDiff}>Review diff</button>}
+          {commands.reviewDiff && <Action inChat={inChat} disabled={busy} onClick={commands.reviewDiff}>Review diff</Action>}
           {open && commands.discard && (
-            <button type="button" className="workflow-card-btn" data-variant="reject" disabled={busy} aria-busy={pending === 'discard' || undefined} onClick={() => { void discard(); }}>
-              <BusyLabel busy={pending === 'discard'} label="Discarding…">Discard…</BusyLabel>
-            </button>
+            <Action inChat={inChat} look="reject" busy={pending === 'discard'} busyLabel="Discarding…" disabled={busy} onClick={() => { void discard(); }}>Discard…</Action>
           )}
         </div>
       )}

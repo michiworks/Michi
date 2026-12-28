@@ -152,7 +152,7 @@ test('a proposed delegation policy is confirmed from its card and shows in Setti
   const target = settings.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Extra high · Ultrafast' });
   await target.click();
   const picker = page.getByRole('dialog', { name: 'Model settings' });
-  await expect(picker.getByRole('menuitemradio', { name: 'Extra high', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(picker.getByRole('slider', { name: 'Thinking effort' })).toHaveAttribute('aria-valuetext', 'Extra high');
   await expect(picker.getByRole('switch', { name: 'Ultrafast' })).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Escape');
   await expect(picker).toHaveCount(0);

@@ -19,6 +19,9 @@ vi.mock('../../state/chatStore', () => ({
   useChatNodesSnapshot: () => ({}),
   selectAllChats: () => [],
 }));
+// The two sets a conversation row's state reads, as the sidebar's rows do: none here.
+vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set<string>() }));
+vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: {}, setPref: vi.fn() }) }));
 vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
@@ -34,7 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, onRequest));
 
-const input = () => screen.getByPlaceholderText('Search chats, commands, messages…');
+const input = () => screen.getByPlaceholderText('Find or do anything');
 const settingRows = () => [...(screen.queryByRole('list', { name: 'Settings' })?.querySelectorAll('.ui-menu-item') ?? [])];
 const rowText = (row: Element) => [row.querySelector('.michi-menu-label')!.textContent, row.querySelector('.michi-menu-where')?.textContent];
 

@@ -316,7 +316,7 @@ const SCANS = [
   {
     key: 'TK-10 font-size literal',
     id: 'TK-10',
-    rule: 'Chrome text sizes go through the type scale, `--fs-md` (13px; 12px on a phone) to `--fs-3xl` (18px), never a px literal and never a size between two steps.',
+    rule: 'Chrome text sizes go through the type scale, `--fs-md` (13px) to `--fs-3xl` (18px), never a px literal and never a size between two steps.',
     fix: 'write a token, e.g. `font-size: var(--fs-md)` 13px, `var(--fs-xl)` 14px, `var(--fs-2xl)` 16px (index.css :root).',
     find: (file) => declarationHits(file, ({ prop, value }) => prop === 'font-size' && PX_LITERAL.test(value)),
     bad: ['.label { font-size: 13px; }'],
@@ -326,7 +326,7 @@ const SCANS = [
     key: 'TK-10 font size under 12px',
     id: 'TK-10',
     rule: 'No interface text is set below 12px: not by `font-size`, by a `font` shorthand, by a `--fs-*` step or by a custom property a font size reads; a size that shrinks from another (`0.88em`, `* 0.9`) has a floor, `max(12px, …)`.',
-    fix: 'write `var(--fs-md)`, the smallest step of the type scale (13px; 12px on a phone), or `max(12px, 0.88em)` for a relative size, and give the element the room its text needs instead of shrinking the text.',
+    fix: 'write `var(--fs-md)`, the smallest step of the type scale (13px, on the desktop and the phone), or `max(12px, 0.88em)` for a relative size, and give the element the room its text needs instead of shrinking the text.',
     // A sheet's own size properties count too, so a property and its only reader can sit in one file.
     find: (file, { sizeProps }) => {
       const sizes = new Set([...sizeProps, ...fontSizeProperties([file])]);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { clampText, ellipsize, joinAnd, oneLine, plural } from '../src/index';
+import { clampText, ellipsize, firstSentence, joinAnd, oneLine, plural } from '../src/index';
 
 test('ellipsize keeps text within the budget, ellipsis included', () => {
   assert.equal(ellipsize('abcde', 5), 'abcde');
@@ -44,4 +44,12 @@ describe('joinAnd', () => {
     assert.equal(joinAnd(['A', 'B']), 'A and B');
     assert.equal(joinAnd(['A', 'B', 'C']), 'A, B and C');
   });
+});
+
+test('firstSentence shares Home punctuation and whitespace rules', () => {
+  assert.equal(firstSentence('Fixed index.css in v1.2. Then ran tests.'), 'Fixed index.css in v1.2.');
+  assert.equal(firstSentence('  Looked at\nthe logs  '), 'Looked at the logs');
+  assert.equal(firstSentence('修好了！还剩一个。'), '修好了！');
+  assert.equal(firstSentence('   '), null);
+  assert.equal(firstSentence(null), null);
 });

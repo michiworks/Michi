@@ -781,6 +781,28 @@ test('a backend on an announced startup task shows that page and gets more deadl
   await waitFor(() => win.loads.at(-1)?.toString().startsWith(`http://127.0.0.1:${port}/`), 'the backend UI');
 });
 
+test('a window closed while the backend starts stops looking for a startup task', BOUNDED, async (t) => {
+  const { setInterval: realSetInterval, clearInterval: realClearInterval } = globalThis;
+  const running = new Set();
+  globalThis.setInterval = (run, delayMs, ...args) => {
+    const timer = realSetInterval(run, delayMs, ...args);
+    if (delayMs === 500) running.add(timer);
+    return timer;
+  };
+  globalThis.clearInterval = (timer) => { running.delete(timer); realClearInterval(timer); };
+  t.after(() => {
+    for (const timer of running) realClearInterval(timer);
+    Object.assign(globalThis, { setInterval: realSetInterval, clearInterval: realClearInterval });
+  });
+  const main = await startMain(t, { mode: 'packaged', ready: false });
+  main.backend.setHealthy(false);
+  main.ready();
+  await waitFor(() => running.size > 0, 'the startup-task timer');
+  main.windows[0].close();
+  // A timer left running would keep the process alive: electron-tray.test.mjs hung on it.
+  await waitFor(() => running.size === 0, 'the startup-task timer to stop');
+});
+
 test('a window asked for before the backend has a port waits for it instead of loading the offline UI', BOUNDED, async (t) => {
   const main = await startMain(t, { mode: 'packaged', ready: false });
   main.backend.setHealthy(false);

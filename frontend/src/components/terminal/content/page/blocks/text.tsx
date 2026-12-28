@@ -109,19 +109,29 @@ export function DividerBlock() {
   return <hr className="michi-doc-divider" data-michi-block="divider" />;
 }
 
-export function KeyValueBlock({ block }: BlockProps) {
+/** Past this many characters a value needs a wider column than a third of the block. */
+const LONG_VALUE = 24;
+
+/** Names and their values: two columns on a page; in a conversation each name stands over its value, up to three across. */
+export function KeyValueBlock({ block, ctx }: BlockProps) {
   const items = objects(block.items).filter((it) => str(it.key).trim() || str(it.value).trim());
   return (
     <div data-michi-block="keyvalue">
       <BlockTitle text={str(block.title)} />
-      <dl className="michi-doc-kv">
-        {items.map((it, i) => (
-          <React.Fragment key={i}>
-            <dt>{str(it.key)}</dt>
-            <dd>{str(it.value)}</dd>
-          </React.Fragment>
-        ))}
-      </dl>
+      {ctx.conversation ? (
+        <dl className="t-db-kv" data-long={items.some((it) => str(it.value).length > LONG_VALUE) || undefined}>
+          {items.map((it, i) => <div key={i}><dt>{str(it.key)}</dt><dd>{str(it.value)}</dd></div>)}
+        </dl>
+      ) : (
+        <dl className="michi-doc-kv">
+          {items.map((it, i) => (
+            <React.Fragment key={i}>
+              <dt>{str(it.key)}</dt>
+              <dd>{str(it.value)}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      )}
     </div>
   );
 }

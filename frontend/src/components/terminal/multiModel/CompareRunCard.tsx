@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { isWorkflowRunTerminal, type WorkflowRunDtoV1 } from 'michi-shared';
 import type { AgentResourceIdentity } from '../../../state/agentIdentity';
-import { useRefetchPartialWorkflowRun, useWorkflowRun, type LocatedWorkflowRun, type WorkflowPendingKind } from '../../../state/workflowDomain';
+import { useWorkflowRun, type WorkflowPendingKind } from '../../../state/workflowDomain';
 import { compareRunModel } from './compareRun';
 import { MultiModelRunCard, type DrawerFocus } from './MultiModelRunCard';
 import { useCompareCommands } from './useCompareCommands';
@@ -44,22 +44,15 @@ export function CompareRunCard({ run, identity, pending, error, readOnly, onOpen
   );
 }
 
-/** A trimmed snapshot of the run is read whole, as the in-chat receipts do. */
-function WholeRun({ identity, resource }: { identity: AgentResourceIdentity; resource: LocatedWorkflowRun }) {
-  useRefetchPartialWorkflowRun(identity, resource);
-  return null;
-}
-
-/** The Background work drawer's item for such a run: the compare skin in the drawer's row. */
-export function CompareWorkCard({ runKey, rowKey }: { runKey: string; rowKey: string }) {
+/** Such a run inside the Background work drawer: the compare skin without its frame and heading, which the page has. */
+export function CompareWorkCard({ runKey }: { runKey: string }) {
   const { resource, pending, error } = useWorkflowRun(runKey);
   const connection = resource?.backendConnectionId;
   const id = resource?.value.id;
   const identity = useMemo(() => (connection !== undefined && id ? { backendConnectionId: connection, id } : null), [connection, id]);
   if (!resource || !identity) return null;
   return (
-    <div data-testid="background-workflow-row" data-background-work-key={rowKey} data-run-key={runKey} data-active={isWorkflowRunTerminal(resource.value.status) ? undefined : 'true'}>
-      <WholeRun identity={identity} resource={resource} />
+    <div data-testid="background-workflow-row" data-run-key={runKey} data-active={isWorkflowRunTerminal(resource.value.status) ? undefined : 'true'}>
       <CompareRunCard run={resource.value} identity={identity} pending={pending} error={error} inDrawer />
     </div>
   );

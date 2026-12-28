@@ -47,7 +47,7 @@ function panePaint(paneId: string): Paint {
   return stripPaint(pane, strip);
 }
 
-/** Where Bot mode puts a conversation (BotMode.tsx): a pane of its strip, the right panel, or a phone page. */
+/** Where Bot mode puts a conversation (BotMode.tsx): the main column, a page on its right, or a phone page. */
 const BOT_MODE_FRAMES = '[data-bot-pane], [data-bot-panel], [data-bot-page]';
 
 /** Bot mode's strip of panes (the main chat and the tasks beside it), when it is up on a desktop. */

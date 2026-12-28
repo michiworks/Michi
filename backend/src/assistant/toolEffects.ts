@@ -52,8 +52,8 @@ const ENTRIES: readonly Entry[] = [
     'read_settings', 'michi_docs', 'michi_skills', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
     'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane', 'read_conversation_updates', 'michi_list_tools',
   ]),
-  // Showing the user a workspace image or rich blocks in the reply.
-  ...of('read', 'shows', ['show_image', 'show_blocks']),
+  // Showing the user a workspace image, rich blocks or the reply's steps.
+  ...of('read', 'shows', ['show_image', 'show_blocks', 'steps']),
   // Pages, databases, tasks, Home and components; preview_page hands out a read-only loopback link.
   ...of('read', 'work', [
     'list_pages', 'read_page', 'preview_page', 'read_database', 'read_home', 'list_page_components', 'read_page_component', 'list_tasks',
@@ -61,11 +61,14 @@ const ENTRIES: readonly Entry[] = [
   ...of('michi_write', 'work', [
     'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'save_workflow', 'manage_threads', 'edit_page', 'create_page', 'create_database', 'configure_database', 'edit_database', 'edit_home',
     'save_page_component', 'configure_database_view', 'open_task_database', 'layout_rules',
-    'judge_approval',
+    // A Bot's tasks (agents/botTools.ts). What a turn read goes with what it starts or says (work/wakes.ts).
+    'open_task', 'say_to_task', 'ask_bot',
   ]),
+  // Where a task stands: the page shows it, the reply does not.
+  ...of('michi_write', 'records', ['task_steps', 'task_step', 'task_change', 'task_wait', 'task_finish', 'suggest_task']),
   // Scheduled jobs: each runs a prompt later on the user's runtime.
   ...of('read', 'work', ['list_scheduled_jobs']),
-  ...of('indirect', 'work', ['create_scheduled_job', 'update_scheduled_job', 'run_scheduled_job', 'delete_scheduled_job']),
+  ...of('indirect', 'work', ['create_scheduled_job', 'update_scheduled_job', 'run_scheduled_job', 'delete_scheduled_job', 'create_routine']),
   // New and continued conversations, branches.
   ...of('indirect', 'work', ['start_conversation', 'send_to_thread', 'spawn_branches', 'companion_session_send']),
   // Multi-model plans: the ready models are a read; a plan runs only from its card, which the user applies.
@@ -81,6 +84,8 @@ const ENTRIES: readonly Entry[] = [
     'companion_set_name', 'companion_set_notifications',
   ]),
   ...of('channel', 'shows', ['companion_propose', 'companion_headline', 'nothing_to_do', 'ask_user', 'submit_agent_result', 'submit_result']),
+  // A Bot's question; it does not wait (agents/botTools.ts).
+  ...of('channel', 'shows', ['task_ask']),
   // A message to the user from a turn their view folds (agents/showToUser.ts).
   ...of('channel', 'shows', ['show_to_user']),
   // Michi Memory: the user's own memories.
@@ -96,7 +101,7 @@ const ENTRIES: readonly Entry[] = [
   // Artifacts are files; open_url opens a page in the user's browser. Removing an artifact keeps its file.
   ...of('read', 'work', ['list_artifacts', 'search_artifacts']),
   ...of('michi_write', 'work', ['delete_artifact']),
-  ...of('local_write', 'work', ['save_artifact', 'update_artifact']),
+  ...of('local_write', 'work', ['save_artifact', 'update_artifact', 'edit_place']),
   ...of('egress', 'work', ['open_url']),
   // Pi's native tools.
   ...of('read', 'work', ['read', 'ls', 'grep', 'find']),

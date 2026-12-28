@@ -1,0 +1,19 @@
+/* A Bot's face (BotFace.tsx): one shape in the Bot's hue, its eyes cut out by
+   a mask, in which black is the hole. The built-in Michi is in the ink. */
+.bot-face { display: block; flex: none; overflow: visible; color: var(--term-fg); }
+.bot-face[data-hue='0'] { color: var(--term-bot-1); }
+.bot-face[data-hue='1'] { color: var(--term-bot-2); }
+.bot-face[data-hue='2'] { color: var(--term-bot-3); }
+.bot-face[data-hue='3'] { color: var(--term-bot-4); }
+.bot-face[data-hue='4'] { color: var(--term-bot-5); }
+.bot-face[data-mood='asleep'] { opacity: 0.5; }
+
+.bot-face__eye { fill: black; transform-box: fill-box; transform-origin: center; }
+.bot-face__lid { fill: none; stroke: black; stroke-linecap: round; }
+.bot-face__eyes { transition: transform var(--t-move) var(--t-ease); }
+.bot-face[data-act='left'] .bot-face__eyes { transform: translate(-6px, 1px); }
+.bot-face[data-act='right'] .bot-face__eyes { transform: translate(6px, 1px); }
+.bot-face[data-act='blink'] .bot-face__eye { animation: bot-face-blink var(--t-enter) var(--t-ease); }
+@keyframes bot-face-blink {
+  50% { transform: scaleY(0.08); }
+}

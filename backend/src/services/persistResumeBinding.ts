@@ -1,4 +1,5 @@
 import type { AgentSession } from "../agents/types";
+import { AgentRunChatSession } from "../agents/runs/agentRunChatSession";
 import type { ResumeSignature } from "./resumeStrategy";
 import { getNode, updateNodeResumeBinding } from "./dbRepository";
 import { normalizeResumeBinding } from "./nodeResumeBinding";
@@ -12,6 +13,8 @@ export async function persistResumeBinding(
     fingerprint: string | null,
     skipUnchanged = false,
 ): Promise<void> {
+    // A view of a running Agent Run: resuming it by this id later would find no conversation.
+    if (session instanceof AgentRunChatSession) return;
     const fields = {
         nodeId,
         acp_session_id: session.nativeSessionId ?? session.id,

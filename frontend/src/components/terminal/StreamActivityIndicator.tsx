@@ -2,11 +2,13 @@ import React, { useRef } from 'react';
 import { MotionConfig } from 'motion/react';
 import { LabelSwap } from './agentBlockMotion';
 import { LABEL_DWELL_MS, useDwell } from './useDwell';
-import type { AssistantBlock, ChatNodeState, ToolCallState } from '../../state/chatTypes';
+import type { AssistantBlock, ChatNodeState, SubagentInfo, ToolCallState } from '../../state/chatTypes';
 import type { PlanEntry } from '../../services/api';
 import { answerBlockShowsText, blocksShowNothing, splitAssistantRuns, tailRunsFormAgentCluster } from '../../state/streamingProjection';
 import { hasAssistantBlocks } from '../../state/assistantBlocks';
 import { isRunningStatus, isHiddenInternalTool } from './toolCallGrouping';
+import { hasSteps } from './stepParts';
+import { linkRunsToSpawnCalls } from './agentRuns/agentRunSubagent';
 import { useNow } from '../../hooks/useNow';
 import { useFresh } from '../../motion/useFresh';
 import { isAwaitingUserInput } from '../../state/askUserSelectors';
@@ -27,8 +29,9 @@ import { formatElapsedMs } from './toolCallGrouping';
  * already shows that), while the turn is brand-new and empty (MessageBlock's
  * ThinkingIndicator owns that; when this row does show a label for that turn,
  * PaneMessageList hides those dots instead), while the tail thought block's header already
- * shows a live Thinking…/Working… status, and while subagents are working
- * (their delegation cards and roster rows render richer per-agent detail).
+ * shows a live Thinking…/Working… status, and while subagents the turn waits
+ * for are working (their delegation lines spin). Agents in the conversation's
+ * card (AtWorkCard) have still marks there and no line, so they do not count.
  */
 
 export interface StreamActivity {
@@ -80,6 +83,10 @@ function planStepActivity(plan: PlanEntry[] | undefined): StreamActivity | null 
 export interface StreamActivityRenderContext {
   /** prefs.showThoughts — thought blocks render at all. */
   showThoughts: boolean;
+  /** Where the reply's last stretch starts (after a steered message), while steps draw as a card (prefs.enableSteps). */
+  stepsFrom?: number;
+  /** The agents the conversation's card shows (AtWorkCard): neither they nor the calls that started them have a line. */
+  cardAgents?: readonly SubagentInfo[];
 }
 
 /**
@@ -149,12 +156,14 @@ export function deriveStreamActivity(
   if (node.runtimeActivity) return { label: node.runtimeActivity, mode: 'runtime' };
   if (node.compacting) return { mode: 'compacting', label: 'Compacting' };
 
-  // Working subagents have their own live rows (delegation cards and the
-  // message roster). Don't double up while any of them are working.
-  if (node.subagents?.some((s) => s.status === 'working')) return null;
-
   const last = node.messages[node.messages.length - 1];
+  const inCard = ctx?.cardAgents?.length ? linkRunsToSpawnCalls(ctx.cardAgents, last?.toolCalls ?? []) : undefined;
+  // Working subagents have their own live lines. Don't double up while any of them are working.
+  if (node.subagents?.some((s) => s.status === 'working' && !inCard?.some((agent) => agent.sessionId === s.sessionId))) return null;
+
   if (!last || last.role !== 'assistant') return { mode: 'working', label: 'Working' };
+  // The calls with a line in the transcript.
+  const toolCalls = inCard ? last.toolCalls.filter((tool) => !inCard.some((agent) => agent.parentToolCallId === tool.id)) : last.toolCalls;
 
   // Nothing on screen yet → MessageBlock's in-bubble dots own this, on the
   // same test it shows them by.
@@ -167,7 +176,7 @@ export function deriveStreamActivity(
   // ToolCallGroup already shows visible running tools in both collapsed and
   // expanded states. Suppress this standalone row instead of repeating the
   // same status below the chips.
-  const hasRunningTool = last.toolCalls.some(
+  const hasRunningTool = toolCalls.some(
     (t) => isRunningStatus(t.status) && !isHiddenInternalTool(t.title),
   );
   if (hasRunningTool) return null;
@@ -180,6 +189,9 @@ export function deriveStreamActivity(
     (t) => isRunningStatus(t.status) && isHiddenInternalTool(t.title),
   );
   if (hasHiddenRunningTool) return null;
+
+  // The steps card's line is the live row, from its first list to the end of the reply.
+  if (last.streaming && ctx?.stepsFrom !== undefined && hasSteps(blocks, last.toolCalls, ctx.stepsFrom)) return null;
 
   // While visible answer text streams, the text itself conveys liveness —
   // stay quiet regardless of plan state. An answer that shows nothing yet
@@ -198,7 +210,7 @@ export function deriveStreamActivity(
   // block above marks the step in progress).
   if (thoughtHeaderIsLive(blocks, !!last.streaming, ctx)) return null;
   // Likewise the live tool row.
-  if (last.streaming && toolRowIsLive(blocks, last.toolCalls)) return null;
+  if (last.streaming && toolRowIsLive(blocks, toolCalls)) return null;
 
   // Plan progress: richer than the bare Thinking/Working fallbacks, so it
   // takes over in a gap no other row shows as live. A runtime that emits no
@@ -254,6 +266,7 @@ function StreamActivityIndicatorInner({
   streamingStartedAt,
   live,
   waiting: nextWaiting = false,
+  quiet = false,
 }: {
   /** deriveStreamActivity's label; none renders nothing. */
   label?: string;
@@ -263,6 +276,8 @@ function StreamActivityIndicatorInner({
   /** The turn is streaming and its visible response is not complete. */
   live: boolean;
   waiting?: boolean;
+  /** The dots alone, named only for the screen reader. */
+  quiet?: boolean;
 }) {
   // Elapsed ticker. Seeded from the store's streamingStartedAt so the timer
   // survives unmount/remount cycles (e.g. switching threads and back). Falls
@@ -286,7 +301,7 @@ function StreamActivityIndicatorInner({
   // within a turn) when there's no standalone activity to show.
   if (!label) return null;
 
-  const showElapsed = ticking && elapsedMs >= ELAPSED_GRACE_MS;
+  const showElapsed = !quiet && ticking && elapsedMs >= ELAPSED_GRACE_MS;
 
   // The live region announces the activity when it changes, never the
   // ticking seconds (ST-27): they stay out of the label and aria-hidden.
@@ -301,14 +316,14 @@ function StreamActivityIndicatorInner({
             <span className="typing-dot" style={{ animationDelay: '.15s' }} />
             <span className="typing-dot" style={{ animationDelay: '.3s' }} />
           </span>}
-          {detail && (
+          {!quiet && detail && (
             <span style={{ color: 'var(--term-run)', fontVariantNumeric: 'tabular-nums' }}>
               {detail}
             </span>
           )}
-          <span style={{ minWidth: 0, flex: '1 1 auto', overflowWrap: 'anywhere', color: waiting ? 'var(--term-waiting-text)' : undefined }}>
+          {!quiet && <span style={{ minWidth: 0, flex: '1 1 auto', overflowWrap: 'anywhere', color: waiting ? 'var(--term-waiting-text)' : undefined }}>
             {label}
-          </span>
+          </span>}
         </LabelSwap>
       </MotionConfig>
       {showElapsed && (

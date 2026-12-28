@@ -8,7 +8,8 @@ import { installMockApi } from '../fixtures/mockApi';
  * further per level. A row's fill starts 4px in and ends 10px before the
  * sidebar's right side. With no folder glyph a folded workspace keeps its ›,
  * and with no gutter a pin star stands at the title line's end and gives way
- * to the hover ⋯ (owner 2026-12-23). The phone drawer keeps its own geometry.
+ * to the hover ⋯ (owner 2026-12-23). The phone drawer's rows are the same, but
+ * for a finger's height, and it lists no branches.
  */
 async function boot(page: Page) {
   await installMockApi(page);
@@ -131,8 +132,9 @@ test('every label of the desktop list starts on one spine, a branch 14px further
   });
 });
 
-test('the phone drawer keeps its own geometry: a folder glyph, threads past it, the pin star in the gutter', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+test('the phone drawer\'s rows start and fill where the desktop\'s do, with the pin star after the title', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
   await boot(page);
   await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
   const side = page.locator('aside.terminal-sidebar:not([data-parked])');
@@ -141,16 +143,19 @@ test('the phone drawer keeps its own geometry: a folder glyph, threads past it, 
   await page.evaluate(() => document.fonts.ready);
 
   // Where each label starts, and where its row's fill does.
-  const at = await spine(page, ['Open workspace', 'Plain thread', 'Pinned thread']);
-  expect(Object.fromEntries(Object.entries(at).map(([label, where]) => [label, [where?.text, where?.row?.[0]]]))).toEqual({
-    'Open workspace': [31, 10],
-    'Plain thread': [31, 10],
-    'Pinned thread': [31, 10],
+  const starts = async (labels: string[]) => Object.fromEntries(Object.entries(await spine(page, labels))
+    .map(([label, where]) => [label, [where?.text, where?.row?.[0]]]));
+  expect(await starts(['Workspaces', 'Open workspace', 'Plain thread', 'Pinned thread'])).toEqual({
+    Workspaces: [12, undefined],
+    'Open workspace': [12, 4],
+    'Plain thread': [12, 4],
+    'Pinned thread': [12, 4],
   });
-  await expect(side.getByTestId('workspace-folder-icon')).toHaveCount(2);
-  const gutter = await side.locator('[data-sidebar-row="pinned"]').evaluate((el) => {
+  const pinned = side.locator('[data-sidebar-row="pinned"]');
+  expect(await pinned.evaluate((el) => {
     const mark = el.querySelector('svg[aria-label="Pinned"]')!.getBoundingClientRect();
-    return mark.right <= el.querySelector('.sb-row-title')!.getBoundingClientRect().left;
-  });
-  expect(gutter).toBe(true);
+    return mark.left >= el.querySelector('.sb-row-title')!.getBoundingClientRect().right;
+  })).toBe(true);
+  expect((await pinned.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await context.close();
 });

@@ -1,12 +1,13 @@
 import React, { useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import {
-  CalendarIcon, CodeIcon, CopyIcon, EditIcon, GanttIcon, GridIcon, KanbanIcon, ListIcon, MoreIcon, PlusIcon, TableIcon, TrashIcon,
+  CalendarIcon, CalendarRangeIcon, CodeIcon, CopyIcon, EditIcon, GanttIcon, GridIcon, KanbanIcon, ListIcon, PlusIcon, TableIcon, TrashIcon,
   type IconComponent,
 } from '../../icons';
 import type { MichiDatabase, MichiDbView, MichiDbViewType } from 'michi-shared';
 import ContextMenu, { menuOpenKey, type MenuItem } from '../../../ContextMenu';
 import { usePhoneLayout } from '../../../../hooks/usePhoneLayout';
+import { HoverTip } from '../../../ui/Popover';
 import { DbMenuItem, DbPopover } from './DbPopover';
 import { VIEW_TYPE_LABEL, viewName } from './dbLabels';
 import { addViewOp, duplicateViewOp, renameViewOp } from './dbOps';
@@ -21,19 +22,21 @@ export const VIEW_ICON: Record<MichiDbViewType, IconComponent> = {
   calendar: CalendarIcon,
   gallery: GridIcon,
   timeline: GanttIcon,
+  plan: CalendarRangeIcon,
   custom: CodeIcon,
 };
 
 /** What `+` offers. A custom view needs widgets, which are off. */
-const NEW_VIEW_TYPES: MichiDbViewType[] = ['table', 'board', 'list', 'timeline', 'calendar', 'gallery'];
+const NEW_VIEW_TYPES: MichiDbViewType[] = ['table', 'board', 'list', 'timeline', 'calendar', 'plan', 'gallery'];
 
 type MenuState = { kind: 'view'; view: MichiDbView; anchor: HTMLElement | { x: number; y: number } } | { kind: 'add'; anchor: HTMLElement } | null;
 
 /**
  * The database's saved views as tabs, each with its type's icon. ←/→ move
- * between them and Home/End go to the ends; right-click or ⋯ renames,
- * duplicates or deletes one; `+` makes a new one of the chosen type and
- * opens it, or (where someone can build one) asks for a custom view.
+ * between them and Home/End go to the ends; a click on the open one, or a
+ * right-click on any, renames, duplicates or deletes it; `+` makes a new one
+ * of the chosen type and opens it, or (where someone can build one) asks for
+ * a custom view.
  */
 export function ViewTabs({
   db,
@@ -81,10 +84,16 @@ export function ViewTabs({
   const tabOf = (v: MichiDbView) =>
     Array.from(list.current?.querySelectorAll<HTMLElement>('[data-view-id]') ?? []).find((el) => el.dataset.viewId === v.id) ?? null;
 
-  const onKey = (event: React.KeyboardEvent, current: MichiDbView) => {
+  const viewMenuOpen = (v: MichiDbView) => (menu?.kind === 'view' && menu.view.id === v.id) || renaming?.view.id === v.id;
+  const press = (v: MichiDbView, tab: HTMLElement) => {
+    if (v.id !== view.id) onSelect(v.id);
+    else setMenu(viewMenuOpen(v) ? null : { kind: 'view', view: v, anchor: tab });
+  };
+
+  const onKey = (event: React.KeyboardEvent<HTMLElement>, current: MichiDbView) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      onSelect(current.id);
+      press(current, event.currentTarget);
       return;
     }
     const at = tabStripKeyTarget(event, views.findIndex((v) => v.id === current.id), views.length);
@@ -100,52 +109,50 @@ export function ViewTabs({
       <div ref={list} role="tablist" aria-label="Views" className="michi-db-tabs__list">
         {views.map((v) => {
           const active = v.id === view.id;
-          const Icon = VIEW_ICON[v.type];
+          // A view a newer Michi added has a type this one does not know.
+          const Icon = VIEW_ICON[v.type] ?? TableIcon;
           return (
-            <button
-              key={v.id}
-              type="button"
-              id={tabId(v.id)}
-              role="tab"
-              data-view-id={v.id}
-              aria-selected={active}
-              aria-controls={panelId}
-              tabIndex={active ? 0 : -1}
-              className="michi-db-tab"
-              data-active={active ? 'true' : undefined}
-              data-context-target=""
-              onClick={() => onSelect(v.id)}
-              onKeyDown={(event) => onKey(event, v)}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                setMenu({ kind: 'view', view: v, anchor: { x: event.clientX, y: event.clientY } });
-              }}
-            >
-              <Icon aria-hidden="true" />
-              <span>{viewName(db, v)}</span>
-            </button>
+            <HoverTip key={v.id} label="View options" disabled={!active || menu !== null || renaming !== null}>
+              <button
+                type="button"
+                id={tabId(v.id)}
+                role="tab"
+                data-view-id={v.id}
+                aria-selected={active}
+                aria-controls={panelId}
+                tabIndex={active ? 0 : -1}
+                className="michi-db-tab"
+                data-active={active ? 'true' : undefined}
+                data-context-target=""
+                aria-haspopup={active ? 'menu' : undefined}
+                aria-expanded={active || viewMenuOpen(v) ? viewMenuOpen(v) : undefined}
+                onClick={(event) => press(v, event.currentTarget)}
+                onKeyDown={(event) => onKey(event, v)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setMenu({ kind: 'view', view: v, anchor: { x: event.clientX, y: event.clientY } });
+                }}
+              >
+                <Icon aria-hidden="true" />
+                <span>{viewName(db, v)}</span>
+              </button>
+            </HoverTip>
           );
         })}
       </div>
-      <button
-        type="button"
-        className="michi-db-icon-btn"
-        aria-label={`More for ${viewName(db, view)}`}
-        aria-haspopup="menu"
-        onClick={(event) => { const anchor = event.currentTarget; setMenu({ kind: 'view', view, anchor }); }}
-      >
-        <MoreIcon aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="michi-db-icon-btn"
-        aria-label="Add view"
-        aria-haspopup="menu"
-        onClick={(event) => { const anchor = event.currentTarget; setMenu({ kind: 'add', anchor }); }}
-      >
-        <PlusIcon aria-hidden="true" />
-      </button>
+      <HoverTip label="Add view" disabled={menu !== null}>
+        <button
+          type="button"
+          className="michi-db-icon-btn"
+          aria-label="Add view"
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === 'add'}
+          onClick={(event) => { const anchor = event.currentTarget; setMenu((open) => (open?.kind === 'add' ? null : { kind: 'add', anchor })); }}
+        >
+          <PlusIcon aria-hidden="true" />
+        </button>
+      </HoverTip>
 
       <AnimatePresence>{menu?.kind === 'add' && (
         <DbPopover key={menuOpenKey(menu)} anchor={menu.anchor} label="Add view" role="menu" width={180} onClose={() => setMenu(null)}>

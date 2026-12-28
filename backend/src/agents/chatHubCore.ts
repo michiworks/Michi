@@ -16,7 +16,6 @@ import type {
 import type { TurnLog } from './chatTurnLog';
 
 export interface ChatHubCore {
-  readonly botServices?: import('../services/bots').BotServices;
   prepareModelTurn?: PrepareModelTurn;
   readonly turns: Map<string, TurnLog>;
   readonly retainedTurns: Map<string, TurnLog[]>;

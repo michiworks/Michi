@@ -1,14 +1,14 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import type { WorkflowApprovalDto, WorkflowRunDtoV1 } from '../../shared/src';
 import {
-  CALLER, LAYOUTS, RUN_ID, RUN_WORKFLOW, WS, openScriptChat, proposal, reviewRun, scriptRun, toolOutput, useLayout,
+  CALLER, LAYOUTS, RUN_ID, WS, openScriptChat, proposal, scriptRun, toolOutput, useLayout,
 } from '../fixtures/workflowScriptFixtures';
 import { comparePlan, compareRoles, compareRun, startedCompareRun } from '../../frontend/src/components/terminal/multiModel/compareRunTestData';
 
 /**
- * The chat's run cards (a workflow's plan and run, a Compare's plan and run)
+ * The chat's run cards (a workflow's plan, a Compare's plan and run)
  * size their buttons as one: 32px with a mouse and 40 on touch for a
- * decision, 28 and 32 for a small one or a model button. No label runs past
+ * decision, 28 and 32 for a small one. No label runs past
  * its button and no button past its card, even an ask's long answer on a
  * phone: the label wraps inside its button instead. A press anywhere in a
  * button's box lands on it: no neighbor covers it and no clipping ancestor
@@ -28,7 +28,7 @@ const BASE = { id: RUN_ID, workspaceId: WS, nodeId: CALLER } as const;
 const compareProposed = (): WorkflowRunDtoV1 => compareRun({ ...BASE, scriptPlan: comparePlan({ roles: compareRoles({ t1: 'fork', t2: 'fresh', t3: 'fresh' }) }) });
 const compareAsking = (): WorkflowRunDtoV1 => startedCompareRun({ ...BASE, approvals: [longAsk()] });
 
-type Fit = { label: string; height: number; textPast: boolean; cardPast: boolean; small: boolean; model: boolean };
+type Fit = { label: string; height: number; textPast: boolean; cardPast: boolean; small: boolean };
 
 /** Every button in the card: its box, whether its text overflows it, whether it passes the card's edges. */
 async function fits(card: Locator): Promise<Fit[]> {
@@ -51,7 +51,6 @@ async function fits(card: Locator): Promise<Fit[]> {
         })(),
         cardPast: box.left < edge.left - 0.5 || box.right > edge.right + 0.5,
         small: el.classList.contains('ui-btn--sm'),
-        model: el.classList.contains('wf-plan-chip'),
       };
     });
   });
@@ -117,10 +116,7 @@ for (const layout of LAYOUTS) {
     const touch = layout === 'phone';
 
     const cards: Array<[string, (page: Page) => Promise<Locator>, string[]]> = [
-      ['workflow-plan', async (page) => (await openScriptChat(page, scriptRun())).message.getByTestId('workflow-plan-card'), ['View script', 'Cancel', 'Start']],
-      ['workflow-ask', async (page) => (await openScriptChat(page, reviewRun({ approvals: [longAsk()] }), {
-        tool: RUN_WORKFLOW, output: toolOutput({ status: 'workflow_started', runId: RUN_ID, revision: 1 }), ask: 'round 7', reply: 'Started.',
-      })).message.getByTestId('workflow-run-card'), [LONG, 'Stop']],
+      ['workflow-plan', async (page) => (await openScriptChat(page, scriptRun())).message.getByTestId('workflow-plan-card'), ['Cancel', 'Start']],
       ['compare-plan', async (page) => (await openScriptChat(page, compareProposed(), {
         tool: 'mcp____michi_internal____propose_multi_model_plan', output: toolOutput(proposal(1)), ask: 'Compare three models.', reply: 'Here is a plan.',
       })).message.getByTestId('multi-model-card'), ['Cancel', 'Start 3 branches']],
@@ -147,7 +143,6 @@ for (const layout of LAYOUTS) {
         const decided = all.filter((fit) => decisions.includes(fit.label));
         expect(decided.map((fit) => fit.label).sort()).toEqual([...decisions].sort());
         for (const fit of decided) expect(fit.height, fit.label).toBeGreaterThanOrEqual(touch ? 40 : 32);
-        for (const fit of all.filter((item) => item.model)) expect(fit.height, fit.label).toBeGreaterThanOrEqual(touch ? 32 : 28);
         // A Compare plan's model names are whole on a phone too: nothing cut with an ellipsis.
         const cut = await card.locator('[data-testid="mm-plan-row"] .who').evaluateAll((names) => names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
         expect(cut).toEqual([]);

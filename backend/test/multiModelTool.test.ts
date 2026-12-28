@@ -27,6 +27,7 @@ import {
 } from '../src/agents/multiModelTool';
 import { BUILTIN_TOOLS, CHAT_ONLY_BUILTIN_TOOLS, listEnabledBuiltinTools } from '../src/agents/builtinTools';
 import { customAgentsFeature } from '../src/services/customAgentsFeatureGate';
+import { stepsFeature } from '../src/agents/stepsTool';
 import { resolveChatPolicy } from '../src/agents/permissionPolicy';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { buildPiTools } from '../src/agents/pi/piTools';
@@ -155,6 +156,7 @@ describe('catalog entries', () => {
     }
     saved.clear();
     customAgentsFeature.apply(null);
+    stepsFeature.apply(null);
   });
 
   test('defined once, chat-only, trusted Michi tools', () => {
@@ -181,10 +183,11 @@ describe('catalog entries', () => {
   });
 
   test('the kill switch removes both tools, with every other gate on too', () => {
-    // Web search (Railway), scheduling, skills and Agent Runs all on: every built-in but the Workflows toggle's list_workflows and save_workflow.
+    // Web search (Railway), scheduling, skills, Agent Runs and Steps all on: every built-in but the Workflows toggle's list_workflows and save_workflow.
     for (const key of ['MICHI_CLOUD', 'MICHI_SCHEDULED_JOBS', 'MICHI_WEB_SEARCH_ENABLED', 'MICHI_DISABLE_MULTI_MODEL']) setEnv(key, undefined);
     setEnv('RAILWAY_PROJECT_ID', 'test-project');
     customAgentsFeature.apply({ enableAgentRuns: true });
+    stepsFeature.apply({ enableSteps: true });
     assert.deepEqual(listEnabledBuiltinTools(), BUILTIN_TOOLS.filter((tool) => tool.name !== 'list_workflows' && tool.name !== 'save_workflow'));
     setEnv('MICHI_DISABLE_MULTI_MODEL', '1');
     const fast = listEnabledBuiltinTools().map((tool) => tool.name as string);

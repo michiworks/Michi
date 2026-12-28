@@ -4,7 +4,6 @@ import { LineToolGroup } from './AgentLineBlocks';
 import { handsToAnotherMachine } from './toolCallGrouping';
 import { visibleGroupTools, withConversationTone } from './subagents/subagentPresentation';
 import { useDelegationTone } from './subagents/useDelegationTone';
-import { parseBotTaskReceipt, useBotReceiptHost } from './bots/botReceipt';
 
 interface Props {
   tools: ToolCallState[];
@@ -15,12 +14,7 @@ interface Props {
 }
 
 function ToolCallGroupInner({ tools, subagents, live = false }: Props) {
-  // In a Bot's main chat a finished task call shows as its task receipt under the reply (TurnReceipts), not as a row too.
-  const botHost = useBotReceiptHost();
-  const ownTools = useMemo(() => {
-    const shown = visibleGroupTools(tools, subagents);
-    return botHost ? shown.filter((tool) => !parseBotTaskReceipt(tool)) : shown;
-  }, [botHost, tools, subagents]);
+  const ownTools = useMemo(() => visibleGroupTools(tools, subagents), [tools, subagents]);
   // A lone delegation's status as its conversation presents the agent: the
   // line's status and failure agree with it.
   const tone = useDelegationTone(ownTools, subagents);

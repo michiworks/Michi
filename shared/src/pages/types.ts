@@ -7,7 +7,7 @@ import { isRecord } from '../guards';
 import { MICHI_DB_COLUMN_TYPES, MICHI_DB_VIEW_TYPES } from '../databaseModel';
 import { parsePageBlock, type BlockSource, type PageBlock, type PageBlockWithSources } from './blocks';
 import {
-  isPageDatabaseCellValues, isPageDatabaseFilter, isPageDatabaseOptionList, isPageDatabaseSort,
+  isPageDatabaseCellValues, isPageDatabaseColumnLines, isPageDatabaseFilter, isPageDatabaseOptionList, isPageDatabaseSort,
   type PageDatabase, type PageDatabaseColumn, type PageDatabaseRow, type PageDatabaseView,
 } from './database';
 import { parsePageComponentHostConfig } from './components';
@@ -395,10 +395,11 @@ function validEdited(value: unknown): value is Record<string, number> {
   return isRecord(value) && Object.keys(value).length <= 100 && Object.entries(value).every(([key, at]) => id(key) && safeInt(at));
 }
 function validDatabaseColumn(value: unknown): value is PageDatabaseColumn {
-  return isRecord(value) && exact(value, ['id', 'name', 'type', 'options', 'editable', 'width']) && id(value.id) && typeof value.name === 'string' && value.name.length <= 100 &&
+  return isRecord(value) && exact(value, ['id', 'name', 'type', 'options', 'editable', 'width', 'lines']) && id(value.id) && typeof value.name === 'string' && value.name.length <= 100 &&
     (MICHI_DB_COLUMN_TYPES as readonly string[]).includes(String(value.type)) &&
     (value.options === undefined || isPageDatabaseOptionList(value.options, 'stored')) &&
-    (value.editable === undefined || typeof value.editable === 'boolean') && (value.width === undefined || (typeof value.width === 'number' && Number.isFinite(value.width) && value.width >= 40 && value.width <= 1000));
+    (value.editable === undefined || typeof value.editable === 'boolean') && (value.width === undefined || (typeof value.width === 'number' && Number.isFinite(value.width) && value.width >= 40 && value.width <= 1000)) &&
+    (value.lines === undefined || isPageDatabaseColumnLines(value.lines));
 }
 function validDatabaseView(value: unknown): value is PageDatabaseView {
   if (!isRecord(value) || !exact(value, ['id', 'name', 'type', 'config', 'position', 'edit']) || !id(value.id) || typeof value.name !== 'string' || value.name.length > 100 ||

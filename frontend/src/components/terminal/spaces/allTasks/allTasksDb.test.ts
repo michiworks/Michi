@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AllTasksDto, PageDatabase, ThreadCardItem } from 'michi-shared';
-import { BOT_TASK_COLUMN_ID, taskDatabaseColumns, taskDatabaseViews } from 'michi-shared';
-import { BOT_STATUS_REFUSAL } from '../../content/db/dbModel';
-import { cellEditOps } from '../../content/db/dbOps';
+import { taskDatabaseColumns, taskDatabaseViews } from 'michi-shared';
 import { allTasksBoard, allTasksRowId, conversationsInTaskWorkspaces, planAllTasksEdit, replaceSource, splitAllTasksRowId } from './allTasksDb';
 
 const statuses = taskDatabaseColumns().find((column) => column.id === 'status')!.options!;
@@ -33,16 +31,6 @@ describe('All tasks as one database', () => {
     ]);
     expect(db.columns.find((column) => column.id === 'status')!.options!.map((option) => option.value)).toEqual(['todo', 'doing', 'waiting', 'done', 'blocked']);
     expect(db.views.map((view) => view.id)).toEqual(['tasks-board', 'tasks-table', 'tasks-needs-you']);
-  });
-
-  it('keeps a Bot task’s Status out of reach, as on its own board', () => {
-    const bots: AllTasksDto = { ...dto, rows: [...dto.rows, { databaseId: 'db-a', row: row('r2', { task: 'Fix phone keyboard', status: 'doing', [BOT_TASK_COLUMN_ID]: 'bot-builder' }, 30) }] };
-    const db = allTasksBoard(bots);
-    const status = db.columns.find((column) => column.id === 'status')!;
-    const at = (id: string) => db.rows.find((item) => item.id === id)!;
-    expect(at('db-a/r2').values[BOT_TASK_COLUMN_ID]).toBe('bot-builder');
-    expect(cellEditOps(db, at('db-a/r2'), status, 'done')).toEqual({ ok: false, reason: BOT_STATUS_REFUSAL });
-    expect(cellEditOps(db, at('db-a/r1'), status, 'done')).toMatchObject({ ok: true });
   });
 
   it('names a task by its database and its own id', () => {

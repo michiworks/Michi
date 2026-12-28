@@ -1,7 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
+import type { AgentResourceIdentity } from '../../../state/agentIdentity';
 import { OPEN_BACKGROUND_WORK_EVENT, readOpenBackgroundWorkDetail } from '../backgroundWork/backgroundWorkEvents';
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { WorkflowChangesDto, WorkflowNodeDto, WorkflowRunDtoV1, WorkflowScriptPlanViewV1 } from 'michi-shared';
 import { WorkflowRunCard } from './WorkflowRunCard';
 import { WorkflowRunPane } from './WorkflowRunPane';
@@ -12,7 +13,8 @@ import { WorkflowScriptReceipt } from './WorkflowScriptReceipt';
 import { useWorkflowPlanCommands } from './useWorkflowPlanCommands';
 import { WorkflowScriptCommandsContext, type WorkflowScriptRunCommands } from './workflowScriptCommands';
 import { coarseSpan, watchSummary, workflowChipOf, workflowNow, workflowTokensLabel } from './workflowPresentation';
-import { WorkflowWorkCard } from '../backgroundWork/WorkflowWorkCard';
+import { InsideContext } from '../backgroundWork/insideContext';
+import { newWorkflowMemory, WorkflowInside, WorkflowStepInside } from '../backgroundWork/WorkflowInside';
 import { COMPARE_RUN_ID, compareRun, startedCompareRun } from '../multiModel/compareRunTestData';
 import { WorkflowDomainProvider, useOptionalWorkflowDomain, workflowRunKey, type WorkflowDomainApi, type WorkflowScriptApi } from '../../../state/workflowDomain';
 import { resetWorkflowScriptsAvailability } from '../../../state/workflowScriptsAvailability';
@@ -95,51 +97,50 @@ const CHANGES: WorkflowChangesDto = {
 };
 
 describe('script runs on the chat card', () => {
-  it('names its runtimes, tokens against the limit and the recipe it started from (U1, U9, U10)', () => {
+  const rows = () => screen.getAllByTestId('workflow-stage-row');
+  const marks = () => rows().map((row) => row.getAttribute('data-mark'));
+
+  it('shows its stages and what the running step does; runtimes, tokens and the recipe are in Background work', () => {
     vi.useFakeTimers({ now: NOW });
     try {
       render(<WorkflowRunCard run={reviewRun()} />);
       const card = screen.getByTestId('workflow-run-card');
-      expect(within(card).getByTestId('workflow-runtimes').textContent).toBe('ClaudeCodexKiro');
-      expect(card.textContent).toContain('1.12M / 3M tokens');
-      expect(within(card).getByTestId('workflow-started-by').textContent).toBe('Started from /review-loop');
-      expect(card.textContent).toContain('Review · 2/4');
-      // The one running step, with its runtime's dot.
-      expect(within(card).getByTestId('workflow-now-step').querySelector('.wf-rt-dot')).toBeTruthy();
-      expect(within(card).getByTestId('workflow-now').textContent).toBe('❯GPT-6.1 solReading src/payments/retry.ts');
+      expect(marks()).toEqual(['done', 'running', 'pending', 'pending']);
+      expect(within(card).getByTestId('workflow-now').textContent).toBe('GPT-6.1 sol: Reading src/payments/retry.ts');
+      expect(card.textContent).not.toMatch(/tokens|Codex|Started from/);
+      // A finished stage opens to its agent and its result.
+      fireEvent.click(rows()[0]);
+      expect(within(card).getByTestId('workflow-stage-agent').textContent).toContain('Opus 5.5: done');
+      expect(within(card).getByText('Draft v1 · 4.1k chars')).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('keeps the stage total when the next round adds agents', () => {
+  it('keeps its rows when the next round adds agents', () => {
     const { rerender } = render(<WorkflowRunCard run={reviewRun()} />);
-    const count = () => screen.getByTestId('workflow-run-card').querySelector('.workflow-run-card__count')?.textContent;
-    expect(count()).toBe('Review · 2/4');
     rerender(<WorkflowRunCard run={reviewRun({ nodes: [
       ...reviewRun().nodes.map((item) => item.id === 'p2' || item.parentId === 'p2' ? { ...item, status: 'completed' as const } : item.id === 'p3' ? { ...item, status: 'running' as const } : item),
       node('revise', { parentId: 'p3', status: 'running', phaseIndex: 3 }),
     ] })} />);
-    expect(count()).toBe('Revise · 3/4');
+    expect(marks()).toEqual(['done', 'done', 'running', 'pending']);
   });
 
-  it('an agent starting your recipe, and what this run does differently (U10, U19)', () => {
-    render(<WorkflowRunCard run={reviewRun({ startedBy: { by: 'agent', recipe: 'compare-abc', model: 'Opus 5.5' }, overrides: ['This run allows up to 5 rounds instead of 3'] })} />);
-    expect(screen.getByTestId('workflow-started-by').textContent).toBe('Opus 5.5 started your /compare-abc');
+  it('says what this run does differently (U19)', () => {
+    render(<WorkflowRunCard run={reviewRun({ overrides: ['This run allows up to 5 rounds instead of 3'] })} />);
     expect(screen.getByTestId('workflow-override').textContent).toBe('This run allows up to 5 rounds instead of 3');
   });
 
-  it('waiting on a CR is a grey Waiting chip, no running light, and says what it waits for (U5)', () => {
+  it('waiting on a CR is a muted mark, not yellow, and says what it waits for (U5)', () => {
     vi.useFakeTimers({ now: NOW });
     try {
       render(<WorkflowRunCard run={watchRun()} />);
       const card = screen.getByTestId('workflow-run-card');
       expect(card.getAttribute('aria-label')).toBe('Workflow respond-to-review, waiting');
-      expect(card.textContent).toContain('Waiting');
-      expect(card.querySelector('.term-dot-i--run')).toBeNull();
+      expect(marks()).toEqual(['done', 'stopped', 'pending']);
       const now = within(card).getByTestId('workflow-now');
       expect(now.hasAttribute('data-wait')).toBe(true);
-      expect(now.textContent).toBe('◷Waitinga new reviewer comment on CR-100000001 · next check in 3m');
+      expect(now.textContent).toBe('Waiting: a new reviewer comment on CR-100000001 · next check in 3m');
     } finally {
       vi.useRealTimers();
     }
@@ -147,31 +148,21 @@ describe('script runs on the chat card', () => {
 
   it('Authentication expired pauses the wait: Paused, and why (U5)', () => {
     render(<WorkflowRunCard run={watchRun(true)} />);
-    const now = screen.getByTestId('workflow-now');
-    expect(now.textContent).toBe('◷PausedAuthentication expired · the 22h 48m left resumes after you sign in');
-    expect(screen.getByTestId('workflow-run-card').textContent).toContain('Paused');
+    const waits = screen.getByText('Paused: Authentication expired · the 22h 48m left resumes after you sign in');
+    expect(waits.getAttribute('data-tone')).toBe('waiting');
+    expect(waits.closest('[data-testid="workflow-stage-row"]')?.getAttribute('data-mark')).toBe('waiting');
   });
 
-  it('a gate, a spent budget and a replay that went another way ask like a tool approval (U3, U4)', () => {
-    const onAnswer = vi.fn();
-    render(<WorkflowRunCard onAnswer={onAnswer} run={reviewRun({
+  it('an ask of the script itself stands on the stage at work, and says how many more there are (U3, U4)', () => {
+    render(<WorkflowRunCard run={reviewRun({
       approvals: [
-        { id: 'g', kind: 'question', title: 'Both reviewers approved draft v3. Take it?', options: [{ optionId: 'take', name: 'Take it' }, { optionId: 'more', name: 'One more round' }], requestedAt: NOW },
-        { id: 'b', kind: 'budget', title: 'This run used its 3.0M tokens', detail: 'Paused before Revise · round 3.', options: [{ optionId: 'more', name: '+50% and continue' }, { optionId: 'stop', name: 'Stop', kind: 'reject_once' }], requestedAt: NOW },
+        { id: 'g', kind: 'question', title: 'Both reviewers approved draft v3. Take it?', options: [{ optionId: 'take', name: 'Take it' }], requestedAt: NOW },
+        { id: 'b', kind: 'budget', title: 'This run used its 3.0M tokens', options: [{ optionId: 'stop', name: 'Stop', kind: 'reject_once' }], requestedAt: NOW },
       ],
     })} />);
-    const gate = screen.getByRole('group', { name: 'Answer needed: Both reviewers approved draft v3. Take it?' });
-    expect(gate.textContent).toContain('the script asks');
-    const budget = screen.getByRole('group', { name: 'Decision needed: This run used its 3.0M tokens' });
-    expect(budget.textContent).toContain('budget');
-    fireEvent.click(within(gate).getByRole('button', { name: 'One more round' }));
-    expect(onAnswer).toHaveBeenCalledWith('g', 'more');
-    expect(screen.getByTestId('workflow-run-card').textContent).toContain('Needs you');
-  });
-
-  it('a finished run says what its worktrees changed (U12)', () => {
-    render(<WorkflowRunCard run={reviewRun({ status: 'completed', endedAt: NOW, actions: [], changes: CHANGES })} />);
-    expect(screen.getByTestId('workflow-changes-line').textContent).toBe('14 files changed in 14 worktrees · not applied yet');
+    expect(marks()).toEqual(['done', 'waiting', 'pending', 'pending']);
+    expect(within(rows()[1]).getByText('Waiting for you: Both reviewers approved draft v3. Take it?, and 1 more')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Take it' })).toBeNull();
   });
 });
 
@@ -272,61 +263,62 @@ function withDomain(run: WorkflowRunDtoV1, ui: React.ReactNode, commands?: Workf
 
 const RUN_KEY = (id: string) => workflowRunKey({ backendConnectionId: 'local', id });
 
-describe('script runs on the Background work card', () => {
-  it('numbers its stages as the plan, names runtimes and the recipe, and opens a step\'s own conversation (B, U1, U2, U10)', async () => {
-    chat.actions = { openPanesSideBySide: vi.fn() };
-    const opened = vi.fn();
-    const listener = (event: Event) => opened(readOpenBackgroundWorkDetail(event));
-    window.addEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
-    try {
-      withDomain(reviewRun(), <WorkflowWorkCard runKey={RUN_KEY('wfr_review')} rowKey="row" expanded onToggle={() => {}} />);
-      const card = await screen.findByTestId('background-workflow-row');
-      expect(within(card).getAllByTestId('workflow-stage').map((stage) => stage.getAttribute('aria-label'))).toEqual([
-        '1. Draft, done', '2. Review, running, 1/2', '3. Revise, queued', '4. Decide, queued',
-      ]);
-      expect(within(card).getByTestId('workflow-runtimes').textContent).toBe('ClaudeCodexKiro');
-      expect(card.textContent).toContain('1.12M / 3M tokens');
-      expect(within(card).getByTestId('workflow-started-by').textContent).toBe('Started from /review-loop · Settings › Workflows');
-      // The stage of two reviewers keeps their rows behind Show outputs.
-      fireEvent.click(within(card).getByTestId('workflow-outputs-toggle'));
-      fireEvent.click(within(card).getByRole('button', { name: /^GPT-6\.1 sol, running/ }));
-      const detail = within(card).getByTestId('workflow-node-detail');
-      expect(detail.textContent).toContain('Codex · gpt-6.1-sol · Agent Run');
-      fireEvent.click(within(detail).getByRole('button', { name: 'Open run ›' }));
-      // A step's Run opens as the subagent of the chat that started the workflow.
-      expect(opened).toHaveBeenCalledWith({ nodeId: 'caller', focus: { kind: 'subagent', sessionId: 'agent-run:local:ar_codex' } });
-      fireEvent.click(within(card).getByRole('button', { name: /^1\. Draft/ }));
-      fireEvent.click(within(card).getByRole('button', { name: /^Opus 5\.5, done/ }));
-      fireEvent.click(within(card).getByRole('button', { name: 'Open branch ›' }));
-      expect(chat.actions.openPanesSideBySide).toHaveBeenCalledWith('caller', ['n-branch'], { focusNodeId: 'n-branch' });
-    } finally {
-      window.removeEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
-      chat.actions = null;
-    }
+/** The run's page in the Background work drawer, whose header holds its actions. */
+function Inside({ id, enter = vi.fn() }: { id: string; enter?: (entry: unknown, from: string) => void }) {
+  const [slot, setSlot] = React.useState<HTMLElement | null>(null);
+  const memory = useMemo(newWorkflowMemory, []);
+  return (
+    <InsideContext.Provider value={{ slot, enter, close: vi.fn(), onMenuOpenChange: vi.fn() }}>
+      <div ref={setSlot} />
+      <WorkflowInside nodeId="caller" runKey={RUN_KEY(id)} memory={memory} />
+    </InsideContext.Provider>
+  );
+}
+const stages = (page: HTMLElement) => Array.from(page.querySelectorAll('.bgw-stage')).map((stage) => [stage.getAttribute('data-stage-name'), stage.getAttribute('data-stage-state')]);
+
+describe('a script run in the Background work drawer', () => {
+  it('has the plan\'s stages and what ran it, and goes into a step\'s own Run (B, U1, U2, U10)', async () => {
+    const enter = vi.fn();
+    withDomain(reviewRun(), <Inside id="wfr_review" enter={enter} />);
+    await screen.findByTestId('background-work-head');
+    const page = screen.getByTestId('background-work-workflow');
+    expect(stages(page)).toEqual([['Draft', 'done'], ['Review', 'running'], ['Revise', 'queued'], ['Decide', 'queued']]);
+    expect(within(page).getByTestId('background-work-head').textContent).toContain('Stage 2 of 4');
+    const meta = within(page).getByTestId('background-work-meta').textContent;
+    expect(meta).toContain('Started from /review-loop');
+    expect(meta).toContain('Claude, Codex, Kiro');
+    expect(meta).toContain('1.12M / 3M tokens');
+    fireEvent.click(within(page).getByRole('button', { name: /GPT-6\.1 sol/ }));
+    expect(enter).toHaveBeenLastCalledWith({
+      at: 'item', ref: { nodeId: 'caller', focus: { kind: 'subagent', sessionId: 'agent-run:local:ar_codex' } }, step: { runKey: RUN_KEY('wfr_review'), stepId: 'r2c' },
+    }, 'Review loop');
+    // A step that is a chat has a page here, which opens the chat.
+    fireEvent.click(within(page).getByRole('button', { name: /Draft/ }));
+    fireEvent.click(within(page).getByRole('button', { name: /Opus 5\.5/ }));
+    expect(enter).toHaveBeenLastCalledWith({ at: 'step', nodeId: 'caller', runKey: RUN_KEY('wfr_review'), stepId: 'd1' }, 'Review loop');
   });
 
-  it('a gate\'s question is "Needs your answer"; a budget or replay is "Needs you" (U3, U4)', async () => {
+  it('asks a gate\'s question at the foot of the page (U3, U4)', async () => {
     const question = { id: 'g', kind: 'question' as const, title: 'Take it?', options: [{ optionId: 'y', name: 'Take it' }], requestedAt: NOW };
-    const { unmount } = withDomain(reviewRun({ approvals: [question] }), <WorkflowWorkCard runKey={RUN_KEY('wfr_review')} rowKey="row" expanded={false} onToggle={() => {}} />);
-    const box = await screen.findByTestId('workflow-approvals');
-    expect(box.textContent).toMatch(/^Needs your answerTake it\?the script asks/);
-    unmount();
-    withDomain(reviewRun({ approvals: [{ ...question, kind: 'diverged', title: 'This run took a different path after Michi updated' }] }),
-      <WorkflowWorkCard runKey={RUN_KEY('wfr_review')} rowKey="row" expanded={false} onToggle={() => {}} />);
-    expect((await screen.findByTestId('workflow-approvals')).textContent).toMatch(/^Needs youThis run took a different path after Michi updatedreplay/);
+    withDomain(reviewRun({ approvals: [question] }), <Inside id="wfr_review" />);
+    const ask = await screen.findByTestId('background-work-ask');
+    expect(ask.textContent).toContain('Take it?');
+    expect(within(ask).getByRole('button', { name: 'Take it' })).toBeTruthy();
+    expect(screen.getByTestId('background-work-head').textContent).toContain('Waiting for you');
   });
 
-  it('a wait\'s row says when it checks; its detail checks now or stops waiting, or refreshes Authentication (U5)', async () => {
+  it('a wait says when it checks, checks now or stops waiting, and refreshes Authentication (U5)', async () => {
     const commands = { checkWait: vi.fn(), stopWait: vi.fn(), refreshAuthentication: vi.fn() };
     vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
     try {
-      const { unmount } = withDomain(watchRun(), <WorkflowWorkCard runKey={RUN_KEY('wfr_review')} rowKey="row" expanded onToggle={() => {}} />, commands);
-      const card = await screen.findByTestId('background-workflow-row');
-      expect(within(card).getByTestId('background-workflow-status').getAttribute('data-chip')).toBe('waiting');
-      expect(within(card).getAllByTestId('workflow-stage')[1].getAttribute('data-stage-state')).toBe('watch');
-      const row = within(card).getByRole('button', { name: /^CR-100000001, running: Checked 2m ago · next in 3m/ });
-      fireEvent.click(row);
-      const detail = within(card).getByTestId('workflow-node-detail');
+      const { unmount } = withDomain(watchRun(), <Inside id="wfr_review" />, commands);
+      await screen.findByTestId('background-work-head');
+      const page = screen.getByTestId('background-work-workflow');
+      expect(stages(page)[1][1]).toBe('watch');
+      const wait = within(page).getAllByTestId('workflow-node').find((row) => row.dataset.nodeId === 'w2')!;
+      fireEvent.click(within(wait).getByRole('button'));
+      const detail = within(page).getByTestId('workflow-node-detail');
+      expect(detail.textContent).toContain('Checked 2m ago · next in 3m');
       expect(within(detail).getByRole('link', { name: 'a new reviewer comment on CR-100000001 ↗' }).getAttribute('href')).toBe('https://reviews.example.org/reviews/CR-100000001');
       expect(detail.textContent).toContain('14 checks · gives up in 22h 48m');
       fireEvent.click(within(detail).getByRole('button', { name: 'Check now' }));
@@ -334,9 +326,12 @@ describe('script runs on the Background work card', () => {
       expect(commands.checkWait).toHaveBeenCalledWith('w2');
       expect(commands.stopWait).toHaveBeenCalledWith('w2');
       unmount();
-      withDomain(watchRun(true), <WorkflowWorkCard runKey={RUN_KEY('wfr_review')} rowKey="row" expanded onToggle={() => {}} />, commands);
-      const paused = await screen.findByTestId('background-workflow-row');
-      fireEvent.click(within(paused).getByRole('button', { name: /^CR-100000001, paused: Authentication expired/ }));
+      withDomain(watchRun(true), <Inside id="wfr_review" />, commands);
+      await screen.findByTestId('background-work-head');
+      const paused = screen.getByTestId('background-work-workflow');
+      const held = within(paused).getAllByTestId('workflow-node').find((row) => row.dataset.nodeId === 'w2')!;
+      fireEvent.click(within(held).getByRole('button'));
+      expect(within(paused).getByTestId('workflow-node-detail').textContent).toContain('Authentication expired');
       fireEvent.click(within(paused).getByRole('button', { name: 'Refresh Authentication' }));
       expect(commands.refreshAuthentication).toHaveBeenCalledTimes(1);
       expect(within(paused).queryByRole('button', { name: 'Check now' })).toBeNull();
@@ -345,24 +340,29 @@ describe('script runs on the Background work card', () => {
     }
   });
 
-  it('a finished run offers Apply for its worktrees and Save as /name; a failed step offers Retry (U12, U13, U16)', async () => {
-    const commands = { apply: vi.fn(), discard: vi.fn(), reviewDiff: vi.fn(), save: vi.fn(), retryStep: vi.fn() };
+  it('a finished run offers Apply for its worktrees and Save as /name (U12, U16)', async () => {
+    const commands = { apply: vi.fn(), discard: vi.fn(), reviewDiff: vi.fn(), save: vi.fn() };
     const finished = reviewRun({
       status: 'completed', endedAt: NOW, actions: [], changes: CHANGES, save: { name: 'review-loop' }, startedBy: undefined,
-      nodes: reviewRun().nodes.map((item) => (item.id === 'r2c' ? { ...item, status: 'failed' as const, error: 'Stream ended before it answered' }
-        : item.status === 'running' || item.status === 'queued' ? { ...item, status: 'completed' as const } : item)),
+      nodes: reviewRun().nodes.map((item) => (item.status === 'running' || item.status === 'queued' ? { ...item, status: 'completed' as const } : item)),
     });
-    withDomain(finished, <WorkflowWorkCard runKey={RUN_KEY('wfr_review')} rowKey="row" expanded onToggle={() => {}} />, commands);
-    const card = await screen.findByTestId('background-workflow-row');
-    fireEvent.click(within(card).getByRole('button', { name: 'Apply to this checkout' }));
+    withDomain(finished, <Inside id="wfr_review" />, commands);
+    await screen.findByTestId('background-work-head');
+    const page = screen.getByTestId('background-work-workflow');
+    fireEvent.click(within(page).getByRole('button', { name: 'Apply to this checkout' }));
     expect(commands.apply).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(within(card).getByTestId('workflow-save')).getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(within(page).getByTestId('workflow-save')).getByRole('button', { name: 'Save' }));
     expect(commands.save).toHaveBeenCalledWith('repo');
-    fireEvent.click(within(card).getByRole('button', { name: /^2\. Review/ }));
-    fireEvent.click(within(card).getByTestId('workflow-outputs-toggle'));
-    const failed = within(card).getByRole('button', { name: /^GPT-6\.1 sol, failed/ });
-    if (failed.getAttribute('aria-expanded') !== 'true') fireEvent.click(failed);
-    fireEvent.click(within(card).getByRole('button', { name: 'Retry' }));
+  });
+
+  it('runs a failed step again from its page (U13)', async () => {
+    const commands = { retryStep: vi.fn() };
+    const failed = reviewRun({ nodes: reviewRun().nodes.map((item) => (item.id === 'r2c' ? { ...item, status: 'failed' as const, error: 'Stream ended before it answered' } : item)) });
+    withDomain(failed, <WorkflowStepInside runKey={RUN_KEY('wfr_review')} stepId="r2c" />, commands);
+    await screen.findByTestId('background-work-head');
+    const page = screen.getByTestId('background-work-step');
+    expect(page.textContent).toContain('Stream ended before it answered');
+    fireEvent.click(within(page).getByRole('button', { name: 'Try again' }));
     expect(commands.retryStep).toHaveBeenCalledWith('r2c');
   });
 });
@@ -413,18 +413,18 @@ describe('Claude and Kiro runs with the Workflows toggle off', () => {
       const { unmount } = render(<WorkflowRunCard run={kiroWatchRun()} />);
       const card = screen.getByTestId('workflow-run-card');
       expect(card.getAttribute('aria-label')).toBe('Workflow deploy-watch, running');
-      expect(card.querySelector('.term-dot-i--run')).toBeTruthy();
-      expect(card.textContent).not.toContain('◷');
+      expect(within(card).getByTestId('workflow-stage-row').getAttribute('data-mark')).toBe('running');
       expect(within(card).getByTestId('workflow-now').hasAttribute('data-wait')).toBe(false);
-      expect(within(card).getByTestId('workflow-now').textContent).toBe('❯Watching the pipeline');
+      expect(within(card).getByTestId('workflow-now').textContent).toBe('Watching the pipeline');
       unmount();
 
-      const view = withDomain(kiroWatchRun(), <WorkflowWorkCard runKey={RUN_KEY('wfr_kiro')} rowKey="row" expanded onToggle={() => {}} />);
-      const work = await screen.findByTestId('background-workflow-row');
-      expect(within(work).getByTestId('background-workflow-status').getAttribute('data-chip')).toBe('running');
-      expect(within(work).getAllByTestId('workflow-stage').map((stage) => stage.getAttribute('data-stage-state'))).toEqual(['running']);
+      const view = withDomain(kiroWatchRun(), <Inside id="wfr_kiro" />);
+      await screen.findByTestId('background-work-head');
+      const work = screen.getByTestId('background-work-workflow');
+      expect(within(work).getByTestId('background-work-head').textContent).toContain('Running');
+      expect(stages(work)).toEqual([['Deploy', 'running']]);
       expect(work.textContent).not.toMatch(/◷|Checked|Not checked yet/);
-      fireEvent.click(within(work).getByRole('button', { name: /^pipeline, running/ }));
+      fireEvent.click(within(work).getByRole('button', { name: /pipeline/ }));
       expect(within(work).getByTestId('workflow-node-detail').textContent).not.toMatch(/checks|Waits for/);
       view.unmount();
 
@@ -451,17 +451,17 @@ describe('WorkflowScriptReceipt', () => {
     expect((await screen.findByTestId('workflow-plan-card')).getAttribute('data-revision')).toBe('2');
     unmount();
     const earlier = withDomain(proposed, <WorkflowScriptReceipt tools={[tool('t1', { status: 'workflow_proposed', runId: 'wfr_review', revision: 1 })]} />);
-    expect((await screen.findByTestId('workflow-plan-revised')).textContent).toContain('Plan revised below (version 2)');
+    expect((await screen.findByTestId('workflow-plan-revised')).textContent).toContain('revised below, version 2');
     earlier.unmount();
     withDomain(reviewRun(), <WorkflowScriptReceipt tools={[tool('t2', { status: 'workflow_started', runId: 'wfr_review', revision: 1 }, 'mcp____michi_internal____run_workflow')]} />);
-    expect((await screen.findByTestId('workflow-run-card')).textContent).toContain('Started from /review-loop');
+    expect(await screen.findByTestId('workflow-run-card')).toBeTruthy();
   });
 
   it('an earlier reply keeps its one line once the revised plan starts or is cancelled: one card per run', async () => {
     for (const phase of ['started', 'cancelled'] as const) {
       const revised = reviewRun({ scriptPlan: plan({ phase, planRevision: 2 }), ...(phase === 'cancelled' ? { status: 'cancelled' as const, endedAt: NOW } : {}) });
       const { unmount } = withDomain(revised, <WorkflowScriptReceipt tools={[tool('t1', { status: 'workflow_proposed', runId: 'wfr_review', revision: 1 })]} />);
-      expect((await screen.findByTestId('workflow-plan-revised')).textContent).toContain('Plan revised below (version 2)');
+      expect((await screen.findByTestId('workflow-plan-revised')).textContent).toContain('revised below, version 2');
       expect(screen.queryByTestId('workflow-run-card')).toBeNull();
       expect(screen.queryByTestId('workflow-plan-card')).toBeNull();
       unmount();
@@ -521,7 +521,7 @@ describe('WorkflowScriptReceipt', () => {
   const started = () => [tool('t2', { status: 'workflow_started', runId: 'wfr_review', revision: 1 }, 'mcp____michi_internal____run_workflow')];
   const finishedRun = () => reviewRun({ status: 'completed', endedAt: NOW, actions: [], changes: CHANGES });
 
-  it('a finished run is one line that keeps its changes count and opens the run', async () => {
+  it('a finished run is one line that keeps its changes count, and opens in place to them and to the run', async () => {
     const opened = vi.fn();
     const listener = (event: Event) => opened(readOpenBackgroundWorkDetail(event));
     window.addEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
@@ -530,10 +530,12 @@ describe('WorkflowScriptReceipt', () => {
       const line = await screen.findByTestId('workflow-run-line');
       expect(line.getAttribute('data-status')).toBe('completed');
       expect(line.closest('.wf-receipt-card')?.getAttribute('data-run-id')).toBe('wfr_review');
-      expect(within(line).getByTestId('workflow-changes-line').textContent).toBe('14 files changed in 14 worktrees · not applied yet');
-      expect(line.textContent).toBe('Review loopDone10m14 files changed in 14 worktrees · not applied yet');
+      expect(within(line).getByTestId('workflow-changes-line').textContent).toBe('14 files, not applied yet');
       expect(container.querySelector('[data-testid="workflow-run-card"]')).toBeNull();
-      fireEvent.click(within(line).getByRole('button', { name: 'Open workflow review-loop, completed' }));
+      fireEvent.click(within(line).getByRole('button', { name: /^Done: Review loop 14 files, not applied yet/ }));
+      expect(opened).not.toHaveBeenCalled();
+      expect(within(line).getByRole('list', { name: 'Changed files' }).textContent).toContain('src/payments/capture.ts+14−11');
+      fireEvent.click(within(line).getByRole('button', { name: 'Open in Background work' }));
       expect(opened).toHaveBeenCalledWith({ nodeId: 'caller', focus: { kind: 'workflow', runKey: RUN_KEY('wfr_review') } });
     } finally {
       window.removeEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
@@ -546,28 +548,30 @@ describe('WorkflowScriptReceipt', () => {
     expect(screen.queryByTestId('workflow-run-line')).toBeNull();
   });
 
-  it('a finished run whose command failed keeps its card, which shows the error', async () => {
+  it('applies from the finished line, which stays open and says why it failed', async () => {
     const run = finishedRun();
     const api: WorkflowDomainApi = {
       get: vi.fn(async () => run), act: vi.fn(async () => { throw new Error('Michi couldn’t reach the backend'); }),
-      answer: vi.fn(async () => run), subscribe: vi.fn(() => () => {}),
+      answer: vi.fn(), subscribe: vi.fn(() => () => {}),
     };
-    let domain: ReturnType<typeof useOptionalWorkflowDomain> = null;
-    function Domain() {
-      domain = useOptionalWorkflowDomain();
-      return null;
+    // Apply as a command of the domain that fails.
+    function Commands({ children }: { children: React.ReactNode }) {
+      const domain = useOptionalWorkflowDomain();
+      const source = useMemo(() => ({ commandsFor: (identity: AgentResourceIdentity) => ({ apply: () => { void domain?.act(identity, 'stop'); } }) }), [domain]);
+      return <WorkflowScriptCommandsContext.Provider value={source}>{children}</WorkflowScriptCommandsContext.Provider>;
     }
     render(
       <WorkflowDomainProvider api={api}>
-        <Loaded run={run}><WorkflowScriptReceipt tools={started()} /><Domain /></Loaded>
+        <Commands><Loaded run={run}><WorkflowScriptReceipt tools={started()} /></Loaded></Commands>
       </WorkflowDomainProvider>,
     );
-    expect(await screen.findByTestId('workflow-run-line')).toBeTruthy();
-    await act(async () => { await domain!.act({ backendConnectionId: 'local', id: 'wfr_review' }, 'stop'); });
-    const card = await screen.findByTestId('workflow-run-card');
-    expect(within(card).getByRole('alert').textContent).toBe('Michi couldn’t reach the backend');
-    expect(within(card).getByTestId('workflow-changes-line').textContent).toBe('14 files changed in 14 worktrees · not applied yet');
-    expect(screen.queryByTestId('workflow-run-line')).toBeNull();
+    const line = await screen.findByTestId('workflow-run-line');
+    fireEvent.click(within(line).getByRole('button', { name: /^Done: Review loop/ }));
+    fireEvent.click(within(line).getByRole('button', { name: 'Apply to this checkout' }));
+    expect((await within(line).findByRole('alert')).textContent).toBe('Michi couldn’t reach the backend');
+    expect(api.act).toHaveBeenCalledTimes(1);
+    expect(within(line).getByRole('button', { name: 'Apply to this checkout' })).toBeTruthy();
+    expect(screen.queryByTestId('workflow-run-card')).toBeNull();
   });
 
   it('ignores a multi-model proposal and other tools', async () => {
@@ -592,10 +596,10 @@ describe('a Compare on the workflow engine', () => {
     expect(screen.queryByTestId('workflow-run-card')).toBeNull();
   });
 
-  it('the Background work card is the compare skin', async () => {
-    withDomain(startedCompareRun(), <WorkflowWorkCard runKey={RUN_KEY(COMPARE_RUN_ID)} rowKey="row" expanded onToggle={() => {}} />);
+  it('its page in the Background work drawer is the compare skin', async () => {
+    withDomain(startedCompareRun(), <Inside id={COMPARE_RUN_ID} />);
     const card = await screen.findByTestId('multi-model-card');
-    expect(card.closest('[data-testid="background-workflow-row"]')?.getAttribute('data-background-work-key')).toBe('row');
+    expect(card.closest('[data-testid="background-work-multi"]')).toBeTruthy();
     expect(screen.queryByTestId('workflow-stage')).toBeNull();
   });
 });

@@ -36,11 +36,11 @@ describe('ComposerModelTrigger — pending selection', () => {
   beforeEach(() => { vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })); });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('shows the next model with a neutral clock and distinguishes the running reply in two lines', async () => {
+  it('shows the next model without a clock and distinguishes the running reply in two lines', async () => {
     trigger({ isStreaming: true, runningBinding, providerModels: [{ id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }] });
     const chip = screen.getByRole('button', { name: /Model settings/ });
     expect(chip.querySelector('.t-chip-label')?.textContent).toBe('Opus');
-    expect(chip.querySelector('svg.composer-model-trigger-pending')).not.toBeNull();
+    expect(chip.querySelector('svg.composer-model-trigger-pending')).toBeNull();
     expect(chip.querySelector('.composer-model-badge')).toBeNull();
     expect(chip.getAttribute('title')).toBe('Next message: claude · Opus · High\nThis reply: claude · Sonnet');
     fireEvent.mouseEnter(chip);
@@ -51,7 +51,7 @@ describe('ComposerModelTrigger — pending selection', () => {
 
   it('marks an effort-only change and returns to normal when the bound selection matches', () => {
     const view = trigger({ runningBinding: { ...runningBinding, model: 'opus', reasoning: 'low' as const } });
-    expect(view.container.querySelector('.composer-model-trigger-pending')).not.toBeNull();
+    expect(screen.getByRole('button').getAttribute('title')).toBe('Next message: claude · Opus · High\nThis reply: claude · Opus');
     view.rerender(<ComposerModelTrigger toolbarTier={0} agentStatus={null}
       resolvedBinding={{ ...runningBinding, model: 'opus' }} runningBinding={{ ...runningBinding, model: 'opus' }}
       catalogCapabilities={capabilities} providerModels={[{ id: 'opus', label: 'Opus' }]}
@@ -64,7 +64,6 @@ describe('ComposerModelTrigger — pending selection', () => {
     vi.stubGlobal('innerWidth', 390);
     trigger({ isStreaming: true, runningBinding });
     const chip = screen.getByRole('button', { name: /Next message: claude · Opus · High/ });
-    expect(chip.querySelector('.composer-model-trigger-pending')).not.toBeNull();
     expect(chip.querySelector('.t-chip-label')).toBeNull();
   });
 

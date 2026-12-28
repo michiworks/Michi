@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { bootWithWorkspace, installMockApi, sseBody } from '../fixtures/mockApi';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
-import { installComposerModels } from '../fixtures/composerModels';
+import { installComposerModels, pickEffort } from '../fixtures/composerModels';
 
 // The model button when its model or effort changes (mocks/effort-motion, A + A,
 // 2026-11-29): the dial's needle springs to the new level, and another model's
@@ -87,9 +87,8 @@ async function record(page: Page) {
 
 test('the dial\'s needle sweeps to the new level without passing it, and lands at once under reduced motion', async ({ page }) => {
   const { trigger, picker } = await boot(page);
-  const effort = picker.getByRole('menuitemradio', { name: 'High', exact: true });
   const read = await record(page);
-  await effort.click();
+  await pickEffort(picker, 'High');
   await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveAttribute('data-effort', '1');
   // The needle runs on motion's frame loop, which getAnimations() does not list.
   await expect.poll(() => needleAngle(trigger)).toBeCloseTo(390, 0);
@@ -104,8 +103,7 @@ test('the dial\'s needle sweeps to the new level without passing it, and lands a
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const readReduced = await record(page);
-  await trigger.click();
-  await picker.getByRole('menuitemradio', { name: 'Low', exact: true }).click();
+  await pickEffort(picker, 'Low');
   await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveAttribute('data-effort', '0');
   await page.waitForTimeout(150);
   const reduced = [...new Set((await readReduced()).map((f) => Math.round(f.angle!)))];

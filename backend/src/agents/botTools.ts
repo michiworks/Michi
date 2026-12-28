@@ -1,222 +1,319 @@
 import { createHash } from 'node:crypto';
 import {
-  BOT_LEDGER_GLYPH, BOT_LIMITS, BOT_MAIN_TOOLS, BOT_TASK_TOOLS, BOT_TOOL, selectCurrentStep,
-  type BotReceiptOutput, type BotTaskDto, type BotToolName,
+  WORK_TOOL, taskMap, topTask,
+  type CreateRoutine, type DecisionOption, type DecisionStakes, type WorkCardOutput, type WorkOutcome, type WorkTaskDto, type WorkToolName,
 } from 'michi-shared';
-import { botServices, BotError, type BotCaller, type BotServices } from '../services/bots';
-import { LOCAL_AGENT_OWNER_ID } from '../services/agentOwner';
+import { BotError } from '../services/bots/contract';
 import { isBotNode } from '../services/bots/nodeRows';
-import { typedTextOfTurn } from '../services/memory/typedText';
+import { liveBots, liveWorkspaces, mainNodeOf, workCaller, type WorkCaller } from '../services/bots/work/caller';
+import { workDecisions } from '../services/bots/work/decisions';
+import { workEdits } from '../services/bots/work/edits';
+import { createRoutine } from '../services/bots/work/routines';
+import { sayToWork } from '../services/bots/work/speech';
+import { workSuggestions } from '../services/bots/work/suggestions';
+import { workTasks } from '../services/bots/work/tasks';
+import { mayStart, oweWork } from '../services/bots/work/wakes';
 import { activeTurnTrust } from '../services/turnTrust';
-import type { BuiltinTool, ParamField } from './builtinTools';
+import { JOB_SCHEDULE_FIELD, type BuiltinTool, type ParamField, type ParamSpec } from './builtinTools';
 import { isScheduledJobToolName } from './scheduledJobToolNames';
-import type { ThreadMessagingDeps } from './threadMessageTool';
+import { sendToThreadTool, threadMessagingDeps, type ThreadMessagingDeps } from './threadMessageTool';
 import type { McpTextResult } from './tools/types';
-import { deliverBotTask } from './botTaskDelivery';
-import { runBotHandoffTool } from './botHandoffTools';
-import { botReadExclusions } from '../services/bots/readScope';
-import { judgeBotApproval } from './botApprovalTools';
 
-type BotTool = BuiltinTool & { name: BotToolName };
-const str = (optional = false): ParamField => ({ type: 'string', ...(optional ? { optional } : {}) });
-const definition = (name: BotToolName, description: string, object: Record<string, ParamField>): BotTool =>
-  ({ name, description, parameters: { object } });
+type BotTool = BuiltinTool & { name: WorkToolName };
+const f = (type: ParamSpec, description: string, opts: Omit<ParamField, 'type' | 'description'> = {}): ParamField => ({ type, description, ...opts });
+const opt = (type: ParamSpec, description: string): ParamField => f(type, description, { optional: true });
+const definition = (name: WorkToolName, description: string, object: Record<string, ParamField>): BotTool => ({ name, description, parameters: { object } });
 
+/** The descriptions, all but suggest_task's, were measured with real tasks (docs/features/bots.md, Tools): change one only with a new measurement. */
 export const BOT_TOOLS: readonly BotTool[] = [
-  definition(BOT_TOOL.openTask, 'Open a task for one piece of work. Do the work inside its session.', {
-    title: str(), goal: str(), new_work: { type: 'boolean', optional: true },
+  definition(WORK_TOOL.open, 'Start one piece of work with a conversation of its own. In a task, it becomes a part of that task; name another Bot to hand it over.', {
+    title: f('string', 'A few words, in the user’s language.'),
+    detail: f('string', 'The whole task in one or two sentences: what the user will have, and what they said that matters for it.'),
+    bot: opt('string', 'The name of the Bot that does it; yourself when left out.'),
+    after: opt('string', 'The id of a task or step of this task that has to end first.'),
+    workspace: opt('string', 'The name or id of the project it is about, when it is not this one.'),
   }),
-  definition(BOT_TOOL.say, 'Send a message to one of your task sessions.', { task_id: str(), text: str() }),
-  definition(BOT_TOOL.stepStart, `Start the next milestone. text: what you are doing, at most ${BOT_LIMITS.stepText} characters.`, { text: str() }),
-  definition(BOT_TOOL.stepFinish, `Finish the current milestone with its conclusion, at most ${BOT_LIMITS.stepResult} characters.`, { result: str() }),
-  definition(BOT_TOOL.markDone, 'Finish the task with a short result.', { result: str() }),
-  definition(BOT_TOOL.readLedger, 'Read a Bot ledger. Cite its lines using their L12 ids.', {
-    bot: str(true), before: { type: 'integer', optional: true, minimum: 1 },
-    limit: { type: 'integer', optional: true, minimum: 1 },
+  definition(WORK_TOOL.say, 'Say something to a task that is going on.', {
+    task: f('string', 'Its id.'), text: f('string', 'What to say, in the words of whoever said it.'),
   }),
-  definition(BOT_TOOL.askBot, 'Ask another Bot one question. The answer comes back here.', { bot: str(), question: str() }),
-  definition(BOT_TOOL.handoff, 'Hand work to another Bot. The result comes back to reply_to.', {
-    bot: str(), title: str(), goal: str(), reply_to: str(),
+  definition(WORK_TOOL.steps, 'Write down the steps of this task, before you start. 3 to 6, each a few words, in the user’s language. The user sees them. Call it again to add steps at the end.', {
+    steps: { type: { array: { object: { title: f('string', 'A few words.') } } } },
   }),
-  definition(BOT_TOOL.createRoutine, 'Create a scheduled routine you run.', { name: str(), schedule: str(), prompt: str() }),
-  definition(BOT_TOOL.answerWorker, 'Answer a worker question without involving the user.', { task_id: str(), answer: str() }),
-  definition(BOT_TOOL.escalateToUser, 'Pass a worker question to the user as a choice card.', {
-    task_id: str(), question: str(), options: { type: { array: 'string' }, minItems: 2 },
-    recommended: { type: 'integer', minimum: 0 },
+  definition(WORK_TOOL.step, 'Say where a step stands: working when you begin it, done with a one-line result when it is finished, failed, or dropped when it is not needed any more. `did`: up to five short lines of what you did for it.', {
+    id: f('string', 'The step’s id.'), state: f('string', 'Where it stands.', { enum: ['working', 'done', 'failed', 'dropped'] }),
+    result: opt('string', 'What came of it, in one line.'), did: opt({ array: 'string' }, 'What you did for it, a short line each.'),
   }),
-  definition(BOT_TOOL.judgeApproval, 'Judge an approval request in your task.', {
-    request_id: str(), verdict: { type: 'string', enum: ['block', 'recommend_allow', 'recommend_deny', 'approve'] }, reason: str(),
+  definition(WORK_TOOL.change, 'Call this first, before any other tool, whenever the user says something while the task is going on. It puts what they said into the task where they can see that it arrived. `detail` is the whole task as it stands now, in one or two sentences, with what they just said worked in and what no longer holds taken out. Go through every step: a step you do not name still holds; `redo` has to be done again or differently because of this; `drop` is not needed any more; `add` is new. `withdraw` names questions you asked that no longer matter. `answers`: only when what they said answers an open question. If they only asked how it is going, or asked a question, leave the task and the steps alone and answer in `reply`.', {
+    detail: opt('string', 'The whole task as it stands now.'),
+    redo: opt({ array: { object: { id: f('string', 'The step’s id.'), title: opt('string', 'Its new words, when they change.'), because: f('string', 'Why, in a few words.') } } }, 'Steps to do again.'),
+    drop: opt({ array: { object: { id: f('string', 'The step’s id.'), because: f('string', 'Why, in a few words.') } } }, 'Steps not needed any more.'),
+    add: opt({ array: { object: { title: f('string', 'A few words.'), after: opt('string', 'The id of the step it comes after; at the end when left out.') } } }, 'New steps.'),
+    withdraw: opt({ array: 'string' }, 'Ids of your questions that no longer matter.'),
+    answers: opt({ object: { question: f('string', 'The id of the open question.'), answer: f('string', 'The answer, in their words or the option’s.') } }, 'The open question this answers.'),
+    reply: opt('string', 'What you say back, in one or two sentences.'),
+  }),
+  definition(WORK_TOOL.edit, 'Change one place in the file of a page comment. old must be an exact passage that occurs once. If several ways are right, or a value comes from your guess rather than the user or the file, always give options: up to two other complete replacements, each with a name. Leave options out when only one way is right. The file comes from the comment, never from a path you choose.', {
+    comment: f('string', 'The id of the comment in the task’s words.'),
+    old: f('string', 'The exact passage in the file, including whitespace.'),
+    new: f('string', 'The complete replacement you take first.'),
+    options: opt({ array: 'string' }, 'Up to two other complete replacements.'),
+    names: opt({ array: 'string' }, 'Always with options: what the user picks each one by, new first. For a change of words, the words as they will read, or what sets a long one apart. For a change of look, two or three words: "Warm grey".'),
+  }),
+  definition(WORK_TOOL.ask, 'Ask the user something only they can decide. It does not wait: go on with the steps that do not depend on the answer. The answer comes as a message. Anything that costs money, goes to other people, deletes or publishes something is always theirs. `decide: "me"` records a choice you make yourself, only when it can be undone and lies within your duty; the user sees it and can change it.', {
+    step: opt('string', 'The id of the step it is about.'), question: f('string', 'One short question.'), why: opt('string', 'What they need to know to answer, in one line.'),
+    options: opt({ array: { object: { label: f('string', 'A few words.'), facts: opt({ array: 'string' }, 'Up to four short facts to compare by, in the same order in every option: "Direct", "2 h 45", "¥52,400".') } } }, 'Two to four answers to choose from.'),
+    pick: opt('string', 'The label of the option you would take.'), act: opt('string', 'The button’s words when the answer sets something going: "Book it".'),
+    stakes: f('string', 'What a yes does that cannot be taken back.', { enum: ['none', 'pays', 'sends', 'deletes', 'publishes'] }),
+    decide: f('string', 'Who decides.', { enum: ['user', 'me'] }), due: opt('string', 'When it is too late to answer: an ISO date-time.'),
+  }),
+  definition(WORK_TOOL.wait, 'You wait for someone or something outside: say who, and when to look again.', {
+    step: opt('string', 'The id of the step that waits; the whole task when left out.'), who: f('string', 'Who or what, in a few words.'), check_at: opt('string', 'When to look again: an ISO date-time.'),
+  }),
+  definition(WORK_TOOL.finish, 'The whole task is done. `result` and `answer` are all the user gets: they do not read this conversation.', {
+    result: f('string', 'What the user has now, in one line; empty when there is nothing new to tell.'),
+    answer: f('string', 'What the user reads when they open the task, in Markdown: the whole answer to what they asked, then what they have to do and by when, with links to sources. When you made a page or file, the main findings in it, not a list of what it covers. Empty only when one line is the whole answer, or when the one you gave before still stands.'),
+    outcome: opt('string', 'done when left out.'),
+  }),
+  definition(WORK_TOOL.askBot, 'Ask another Bot one question. The answer comes back here.', { bot: f('string', 'Its name.'), question: f('string', 'One question it can answer without this conversation.') }),
+  definition(WORK_TOOL.routine, 'Create a scheduled routine you run.', {
+    name: f('string', 'A few words.'), schedule: JOB_SCHEDULE_FIELD, prompt: f('string', 'What to do on every run. The run cannot see this conversation.'),
+  }),
+  definition(WORK_TOOL.suggest, 'Leave the user one suggestion: a task you could do next, that nobody asked for and that this work showed is worth doing. It starts only if they say so. Only something concrete that you can do and that lies within your duty; never a question, a reminder or a part of this task. Most work leaves none.', {
+    title: f('string', 'The task in a few words, in the user’s language.'),
+    why: f('string', 'What you found that makes it worth doing, in one short line.'),
+    detail: f('string', 'The whole task in one or two sentences, as it starts if they say yes.'),
+    until: opt('string', 'When it is no longer worth doing: an ISO date-time.'),
   }),
 ];
+export const BOT_TOOLS_READY: ReadonlySet<string> = new Set(BOT_TOOLS.map(tool => tool.name));
+export const isBotTool = (name: string): boolean => BOT_TOOLS_READY.has(name);
 
-export const BOT_TOOLS_READY: ReadonlySet<string> = new Set([
-  BOT_TOOL.openTask, BOT_TOOL.say, BOT_TOOL.stepStart, BOT_TOOL.stepFinish, BOT_TOOL.markDone, BOT_TOOL.readLedger, BOT_TOOL.askBot, BOT_TOOL.handoff,
-  BOT_TOOL.judgeApproval,
-]);
-export const isBotTool = (name: string): boolean => BOT_TOOLS.some(tool => tool.name === name);
-
-const MAIN_EXTRAS = new Set(['memory_search', 'memory_save', 'michi_docs']);
-const ORCHESTRATION = new Set([
+const MAIN_TOOLS: ReadonlySet<string> = new Set([WORK_TOOL.open, WORK_TOOL.say, WORK_TOOL.askBot, WORK_TOOL.routine]);
+/** What a Bot's own conversation keeps of an ordinary one's tools: it hands work out and does none. */
+export const MAIN_ORDINARY_TOOLS: readonly string[] = ['list_tasks', 'memory_search', 'memory_save', 'michi_docs'];
+export const BOT_MAIN_TOOL_NAMES: readonly string[] = [...MAIN_TOOLS, ...MAIN_ORDINARY_TOOLS];
+const ROUTINE_TOOLS: ReadonlySet<string> = new Set([WORK_TOOL.open, WORK_TOOL.askBot, WORK_TOOL.suggest]);
+/** Other ways to start work, to show steps or to ask: a task has one of each, and its page shows only that one. */
+const NOT_IN_WORK: ReadonlySet<string> = new Set([
   'send_to_thread', 'spawn_branches', 'manage_threads', 'propose_multi_model_plan',
   'list_workflows', 'propose_workflow', 'run_workflow', 'save_workflow', 'propose_delegation_policy',
+  'steps', 'ask_user', 'show_blocks',
 ]);
 
-/** One policy for listing and executing, regardless of runtime or permission tier. */
-export function botToolAllowed(name: string, caller: BotCaller | null): boolean {
+/** One policy for listing and executing, whatever the runtime or the permission tier. */
+export function botToolAllowed(name: string, caller: WorkCaller | null): boolean {
   if (isBotTool(name)) {
-    if (!caller || caller.role === 'branch' || !BOT_TOOLS_READY.has(name)) return false;
-    if ((name === BOT_TOOL.askBot || name === BOT_TOOL.handoff) && caller.role !== 'main') return false;
-    return (caller.role === 'main' ? BOT_MAIN_TOOLS : BOT_TASK_TOOLS).includes(name);
+    if (!caller || caller.role === 'branch') return false;
+    return caller.role === 'main' ? MAIN_TOOLS.has(name) : caller.role === 'routine' ? ROUTINE_TOOLS.has(name) : name !== WORK_TOOL.routine;
   }
   if (!caller || caller.role === 'branch') return true;
-  if (caller.role === 'main') return name === 'list_tasks' || MAIN_EXTRAS.has(name);
-  return !isScheduledJobToolName(name) && !ORCHESTRATION.has(name);
+  if (caller.role === 'main') return MAIN_ORDINARY_TOOLS.includes(name);
+  return !isScheduledJobToolName(name) && !NOT_IN_WORK.has(name);
+}
+export function assertBotToolAllowed(name: string, caller: WorkCaller | null): void {
+  if (!botToolAllowed(name, caller)) throw new BotError('layer', `${name} is not available in this ${caller?.role ?? 'non-Bot'} session.`);
 }
 
-export function assertBotToolAllowed(name: string, caller: BotCaller | null): void {
-  if (!botToolAllowed(name, caller)) {
-    throw new BotError('layer', `${name} is not available in this ${caller?.role ?? 'non-Bot'} session.`);
-  }
-}
-
-/** The source is always a runtime binding, never tool input. */
-export function resolveBotCaller(
-  binding: { nodeId?: string | null; ownerUserId?: string | null; turnId?: string | null },
-  services: BotServices = botServices,
-): BotCaller | null {
+/** Who calls is always the runtime's binding, never tool input. */
+export function botCallerForSession(binding: { nodeId?: string | null; ownerUserId?: string | null; turnId?: string | null }): WorkCaller | null {
   if (!binding.nodeId) return null;
-  const owner = binding.ownerUserId ?? (process.env.MICHI_CLOUD === '1' ? '' : LOCAL_AGENT_OWNER_ID);
-  if (!owner) return null;
-  let caller: BotCaller | null;
-  try {
-    caller = services.nodes.bindingForNode(binding.nodeId, owner);
-  } catch (error) {
-    // An ordinary chat runs on when the Bot registry is unavailable;
-    // a persisted Bot node fails closed.
-    if (!(error instanceof BotError) || error.code !== 'unavailable') throw error;
-    if (isBotNode(binding.nodeId)) throw error;
-    return null;
-  }
-  return caller && { ...caller, turnId: binding.turnId ?? caller.turnId };
+  const caller = workCaller(binding.nodeId, binding.ownerUserId);
+  // An ordinary conversation goes on as one; a Bot's that cannot be read (archived, another owner's) gets no tools of either kind.
+  if (!caller) { if (isBotNode(binding.nodeId)) throw new BotError('unavailable', 'This Bot is not available.'); return null; }
+  return { ...caller, turnId: binding.turnId ?? caller.turnId ?? activeTurnTrust(caller.nodeId)?.turnId ?? null };
 }
 
 export function botToolFailure(error: unknown): McpTextResult {
   if (!(error instanceof BotError)) throw error;
   return { content: [{ type: 'text', text: error.message }], isError: true };
 }
-
 export interface BotToolContext {
   toolCallId?: string | null;
-  /** Tests can supply the same requested-turn port configured at server boot. */
+  /** Tests pass the port server.ts configures at boot. */
   messaging?: ThreadMessagingDeps | null;
 }
 
-function requiredText(args: Record<string, unknown>, key: string): string {
+// ---------------------------------------------------------------- running one
+
+type Args = Record<string, unknown>;
+const said = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+function required(args: Args, key: string): string {
   const value = args[key];
-  if (typeof value !== 'string' || !value.trim()) throw new BotError('invalid', `${key} is required`);
+  if (!said(value)) throw new BotError('invalid', `${key} is required`);
   return value.trim();
 }
+const optional = (args: Args, key: string): string | undefined => said(args[key]) ? (args[key] as string).trim() : undefined;
+const list = <T>(args: Args, key: string): T[] => {
+  const value = args[key];
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new BotError('invalid', `${key} must be a list`);
+  return value as T[];
+};
+function moment(args: Args, key: string): number | null {
+  const value = optional(args, key);
+  if (value === undefined) return null;
+  const at = Date.parse(value);
+  if (Number.isNaN(at)) throw new BotError('invalid', `${key} must be an ISO date-time`);
+  return at;
+}
+const answer = (value: string | object): McpTextResult => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
+const card = (task: WorkTaskDto, more: object = {}): McpTextResult => answer({ taskId: task.id, title: task.title, ...more } satisfies WorkCardOutput);
+const stepList = (steps: readonly WorkTaskDto[]) => steps.map(step => ({ id: step.id, title: step.title, state: step.outcome ?? (step.state === 'working' ? 'working' : 'open') }));
 
-function operationId(caller: BotCaller, ctx: BotToolContext, name: string): string {
-  if (!caller.turnId || !ctx.toolCallId) throw new BotError('unavailable', `${name} requires an owning turn and tool call id.`);
+function operationId(caller: WorkCaller, ctx: BotToolContext, name: string): string {
+  if (!caller.turnId || !ctx.toolCallId) throw new BotError('unavailable', `${name} needs a running turn.`);
   return `bot:${createHash('sha256').update(JSON.stringify([caller.nodeId, caller.turnId, ctx.toolCallId, name])).digest('hex')}`;
 }
-
-
-function receipt(task: BotTaskDto): McpTextResult {
-  const output: BotReceiptOutput = { task: task.ref, botId: task.botId, sessionNodeId: task.sessionNodeId, title: task.title };
-  return { content: [{ type: 'text', text: JSON.stringify(output) }] };
+function botNamed(owner: string, label: string): { id: string; name: string } {
+  const bots = liveBots(owner), key = label.toLocaleLowerCase();
+  const found = bots.find(bot => bot.id === label) ?? bots.find(bot => bot.name.toLocaleLowerCase() === key);
+  if (!found) throw new BotError('not_found', `There is no Bot “${label}”. There are: ${bots.map(bot => bot.name).join(', ')}.`);
+  return found;
+}
+function workspaceNamed(owner: string, label: string): string {
+  const all = liveWorkspaces(owner), key = label.toLocaleLowerCase(), named = all.filter(one => one.name.toLocaleLowerCase() === key);
+  const found = all.find(one => one.id === label) ?? (named.length === 1 ? named[0] : undefined);
+  if (!found) throw new BotError('not_found', named.length ? `Several projects are called “${label}”: name one by its id (${named.map(one => one.id).join(', ')}).` : `There is no project “${label}”.`);
+  return found.id;
+}
+function thisTask(caller: WorkCaller): string {
+  if (caller.role !== 'task' || !caller.taskId) throw new BotError('layer', 'This conversation is not a task.');
+  return caller.taskId;
 }
 
-export function listBotTasks(caller: BotCaller, services: BotServices = botServices): object[] {
-  return services.tasks.listForBot(caller.ownerUserId, caller.botId).tasks.map(task => ({
-    task_id: task.ref.rowId, task: task.ref, title: task.title, botId: task.botId,
-    sessionNodeId: task.sessionNodeId, state: task.state, currentStep: selectCurrentStep(task.steps), request: task.request,
-  }));
+async function openTask(caller: WorkCaller, args: Args, ctx: BotToolContext): Promise<McpTextResult> {
+  const { ownerUserId: owner } = caller, bot = optional(args, 'bot'), workspace = optional(args, 'workspace');
+  const task = await workTasks.open(owner, {
+    botId: bot ? botNamed(owner, bot).id : caller.botId, title: required(args, 'title'), detail: required(args, 'detail'),
+    parentId: caller.role === 'task' ? caller.taskId : null, afterId: optional(args, 'after') ?? null,
+    ...(workspace ? { workspaceId: workspaceNamed(owner, workspace) } : {}),
+    routineId: caller.routineId, from: { nodeId: caller.nodeId, turnId: caller.turnId! }, operationId: operationId(caller, ctx, WORK_TOOL.open),
+  });
+  if (task.state !== 'stopped' && mayStart(task, workTasks.tree(owner, task.id))) oweWork(owner, task.id, { from: { nodeId: caller.nodeId, turnId: caller.turnId! } });
+  return card(task);
 }
 
-export async function runBotTool(
-  name: string, caller: BotCaller | null, args: Record<string, unknown>, ctx: BotToolContext,
-  services: BotServices = botServices,
-): Promise<McpTextResult> {
+async function sayToTask(caller: WorkCaller, args: Args): Promise<McpTextResult> {
+  const { ownerUserId: owner } = caller, task = workTasks.get(owner, required(args, 'task'));
+  const mine = task && (caller.role === 'main' ? task.botId === caller.botId || topTask(taskMap(workTasks.tree(owner, task.id)), task.id)?.botId === caller.botId
+    : task.parentId === caller.taskId);
+  if (!task || !mine) throw new BotError('not_found', `There is no task ${String(args.task)} of yours.`);
+  const { how } = await sayToWork(owner, task.id, { text: required(args, 'text'), by: 'bot' }, { nodeId: caller.nodeId, turnId: caller.turnId! });
+  return card(task, how === 'kept_stopped' ? { note: 'The user stopped this task. It takes this in and stays stopped until they say go on.' } : {});
+}
+
+function changeTask(caller: WorkCaller, args: Args): McpTextResult {
+  const { ownerUserId: owner } = caller, taskId = thisTask(caller);
+  const answers = args.answers as { question?: string; answer?: string } | undefined;
+  let answered: { decisionId: string; answer: string; option?: number } | undefined;
+  if (answers && said(answers.question) && said(answers.answer)) {
+    const option = workDecisions.get(owner, answers.question)?.options.findIndex(one => one.label === answers.answer!.trim()) ?? -1;
+    answered = { decisionId: answers.question, answer: answers.answer.trim(), ...(option >= 0 ? { option } : {}) };
+  }
+  const detail = optional(args, 'detail'), reply = optional(args, 'reply');
+  const tree = workTasks.change(owner, taskId, {
+    ...(detail ? { detail } : {}), redo: list(args, 'redo'), drop: list(args, 'drop'),
+    add: list<{ title: string; after?: string }>(args, 'add').map(step => ({ title: step.title, ...(said(step.after) ? { afterStep: step.after } : {}) })),
+    withdraw: list(args, 'withdraw'), ...(answered ? { answers: answered } : {}), ...(reply ? { reply } : {}),
+  }, caller.turnId);
+  const steps = tree.filter(task => task.parentId === taskId && task.place === 'inline').sort((a, b) => a.position - b.position);
+  return answer({ steps: stepList(steps), ...(tree.find(task => task.id === taskId)!.state === 'stopped' ? { note: 'The task is stopped: end the turn here.' } : {}) });
+}
+
+function askUser(caller: WorkCaller, args: Args): McpTextResult {
+  const { ownerUserId: owner } = caller, own = thisTask(caller), step = optional(args, 'step'), question = required(args, 'question');
+  if (step && workTasks.get(owner, step)?.parentId !== own) throw new BotError('invalid', `Step ${step} is not in this task`);
+  const options = list<DecisionOption>(args, 'options'), pick = optional(args, 'pick'), picked = pick === undefined ? -1 : options.findIndex(one => one.label === pick);
+  if (pick !== undefined && picked < 0) throw new BotError('invalid', 'pick must be the label of one of the options');
+  const taskId = step ?? own, why = optional(args, 'why'), act = optional(args, 'act');
+  const input = {
+    botId: caller.botId, nodeId: caller.nodeId, taskId, source: 'question' as const, question, options,
+    // The same question while it is open is the same question.
+    ref: `ask:${own}:${createHash('sha256').update(question).digest('hex').slice(0, 16)}`,
+    why: why ?? null, act: act ?? null, stakes: args.stakes as DecisionStakes, dueAt: moment(args, 'due'),
+  };
+  if (args.decide !== 'me') return answer({ question: workDecisions.ask(owner, { ...input, pick: picked < 0 ? null : picked }).id, next: 'Go on with what does not depend on it. The answer comes as a message.' });
+  if (picked < 0) throw new BotError('invalid', 'To decide yourself, give the options and pick one.');
+  return answer({ question: workDecisions.take(owner, { ...input, pick: picked }).id, next: `You decided “${pick}”. The user sees it and can change it.` });
+}
+
+async function askBot(caller: WorkCaller, args: Args, ctx: BotToolContext): Promise<McpTextResult> {
+  const { ownerUserId: owner } = caller, target = botNamed(owner, required(args, 'bot')), question = required(args, 'question');
+  if (target.id === caller.botId) throw new BotError('invalid', 'That is you.');
+  const nodeId = mainNodeOf(owner, target.id);
+  if (!nodeId) throw new BotError('unavailable', `${target.name} has no conversation yet.`);
+  const result = await sendToThreadTool({ ownerUserId: owner, workspaceId: caller.workspaceId, nodeId: caller.nodeId, isAgentRun: false }, { nodeId, text: question, wake: true },
+    async () => ({ approved: true }), ctx.messaging === undefined ? threadMessagingDeps() : ctx.messaging,
+    { bot: { targetBotId: target.id, turnId: operationId(caller, ctx, WORK_TOOL.askBot) } });
+  if (!result.isError && caller.role === 'task') workTasks.waitFor(owner, thisTask(caller), { who: target.name, checkAt: null });
+  return result;
+}
+
+export async function runBotTool(name: string, caller: WorkCaller | null, args: Args, ctx: BotToolContext): Promise<McpTextResult> {
   try {
     assertBotToolAllowed(name, caller);
     if (!caller || !isBotTool(name)) throw new BotError('layer', `${name} requires a Bot session.`);
+    if (!caller.turnId) throw new BotError('unavailable', `${name} needs a running turn.`);
     const owner = caller.ownerUserId;
-    switch (name) {
-      case BOT_TOOL.askBot:
-      case BOT_TOOL.handoff:
-        return await runBotHandoffTool(name, caller, args, ctx, services);
-      case BOT_TOOL.judgeApproval: return judgeBotApproval(caller, args);
-      case BOT_TOOL.openTask: {
-        if (args.new_work !== undefined && typeof args.new_work !== 'boolean') throw new BotError('invalid', 'new_work must be a boolean');
-        const title = requiredText(args, 'title'), goal = requiredText(args, 'goal');
-        const id = operationId(caller, ctx, name);
-        const latest = typedTextOfTurn(caller.nodeId, caller.turnId!).at(-1)?.toLocaleLowerCase() ?? '';
-        const named = args.new_work !== true && services.tasks.listForBot(owner, caller.botId).tasks.find(task =>
-          task.state !== 'done' && task.title.trim() && latest.includes(task.title.toLocaleLowerCase()));
-        if (named) throw new BotError('conflict',
-          `The user's message names open task ${named.ref.rowId} “${named.title}”. Use say_to_task with task_id "${named.ref.rowId}", or new_work: true for separate work.`);
-        const task = await services.tasks.openTask(owner, {
-          botId: caller.botId, title, goal, origin: 'bot', operationId: id,
-          dispatchedFrom: { nodeId: caller.nodeId, turnId: caller.turnId! },
-        });
-        if (task.state === 'running') await deliverBotTask(caller, task, goal, id, ctx, services);
-        return receipt(task);
+    switch (name as WorkToolName) {
+      case WORK_TOOL.open: return await openTask(caller, args, ctx);
+      case WORK_TOOL.say: return await sayToTask(caller, args);
+      case WORK_TOOL.steps: {
+        const taskId = thisTask(caller), steps = workTasks.addSteps(owner, taskId, list<{ title: string }>(args, 'steps').map(step => step.title));
+        return card(workTasks.get(owner, taskId)!, { steps: stepList(steps) });
       }
-      case BOT_TOOL.say: {
-        const taskId = requiredText(args, 'task_id'), text = requiredText(args, 'text');
-        const task = services.tasks.listForBot(owner, caller.botId).tasks.find(task => task.ref.rowId === taskId && task.botId === caller.botId);
-        if (!task) throw new BotError('not_found', `No task ${taskId} belongs to this Bot.`);
-        await deliverBotTask(caller, task, text, operationId(caller, ctx, name), ctx, services);
-        return receipt(task);
+      case WORK_TOOL.step: {
+        const result = optional(args, 'result'), did = args.did === undefined ? undefined : list<string>(args, 'did');
+        workTasks.step(owner, thisTask(caller), required(args, 'id'), { state: args.state as 'working' | WorkOutcome, ...(result ? { result } : {}), ...(did ? { did } : {}) }, caller.turnId);
+        return answer('ok');
       }
-      case BOT_TOOL.stepStart:
-      case BOT_TOOL.stepFinish:
-      case BOT_TOOL.markDone: {
-        if (!caller.task) throw new BotError('layer', 'This session is not bound to a task.');
-        if (name === BOT_TOOL.stepStart) services.steps.start(owner, caller.task, {
-          text: requiredText(args, 'text'), sourceKey: operationId(caller, ctx, name),
+      case WORK_TOOL.change: return changeTask(caller, args);
+      case WORK_TOOL.edit: {
+        const { versions } = workEdits.change(owner, thisTask(caller), {
+          wordId: required(args, 'comment'), old: args.old as string,
+          versions: [args.new as string, ...list<string>(args, 'options')], names: list<string>(args, 'names'),
         });
-        else if (name === BOT_TOOL.stepFinish) services.steps.finish(owner, caller.task, {
-          result: requiredText(args, 'result'), sourceKey: operationId(caller, ctx, name),
-        });
-        else services.tasks.markDone(owner, caller.task, { result: requiredText(args, 'result'), by: 'bot' });
-        return { content: [{ type: 'text', text: name === BOT_TOOL.markDone ? 'done' : 'ok' }] };
+        return answer(versions.length > 1 ? `Changed. The user can pick between ${versions.length} versions.` : 'Changed.');
       }
-      case BOT_TOOL.readLedger: {
-        let sourceId = caller.botId;
-        if (args.bot !== undefined) {
-          const bot = requiredText(args, 'bot');
-          const source = services.registry.get(owner, bot) ?? services.registry.findByName(owner, bot);
-          if (!source) throw new BotError('not_found', `No Bot ${bot}.`);
-          sourceId = source.id;
-        }
-        for (const field of ['before', 'limit']) {
-          if (args[field] !== undefined && (!Number.isInteger(args[field]) || Number(args[field]) < 1)) {
-            throw new BotError('invalid', `${field} must be a positive integer`);
-          }
-        }
-        const carriedExclusions = services === botServices ? botReadExclusions(caller.nodeId, caller.turnId) : caller.carriedReadExclusions;
-        const page = services.ledger.page(owner, caller.botId, sourceId, {
-          before: args.before as number | undefined, limit: args.limit as number | undefined,
-          ...(carriedExclusions?.length ? { carriedExclusions } : {}),
-        });
-        // The inspector marks the user's lines "You"; to the Bot reading them, "You" would be itself.
-        return { content: [{ type: 'text', text: page.lines.map(line =>
-          `[${line.id}] ${new Date(line.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} ${line.kind === 'user_said' ? 'User' : BOT_LEDGER_GLYPH[line.kind]} ${line.text}`,
-        ).join('\n') }] };
+      case WORK_TOOL.ask: return askUser(caller, args);
+      case WORK_TOOL.wait: {
+        const own = thisTask(caller), step = optional(args, 'step');
+        if (step && workTasks.get(owner, step)?.parentId !== own) throw new BotError('invalid', `Step ${step} is not in this task`);
+        workTasks.waitFor(owner, step ?? own, { who: required(args, 'who'), checkAt: moment(args, 'check_at') });
+        return answer('ok');
       }
-      default: throw new BotError('unavailable', `${name} is not ready.`);
+      case WORK_TOOL.finish: {
+        const outcome = (optional(args, 'outcome') ?? 'done') as WorkOutcome;
+        const reply = optional(args, 'answer');
+        workTasks.close(owner, thisTask(caller), { outcome, result: optional(args, 'result') ?? '', ...(reply ? { answer: reply } : {}), by: 'bot' });
+        return answer(outcome);
+      }
+      case WORK_TOOL.askBot: return await askBot(caller, args, ctx);
+      case WORK_TOOL.routine: {
+        const routine = createRoutine(owner, caller.botId, { name: required(args, 'name'), prompt: required(args, 'prompt'), schedule: args.schedule as CreateRoutine['schedule'] },
+          { nodeId: caller.nodeId, turnId: caller.turnId });
+        return answer({ jobId: routine.jobId, name: routine.name, schedule: routine.schedule });
+      }
+      case WORK_TOOL.suggest: {
+        workSuggestions.add(owner, {
+          botId: caller.botId, workspaceId: caller.workspaceId, from: caller.role === 'routine' ? { routineId: caller.routineId! } : { taskId: thisTask(caller) },
+          title: required(args, 'title'), why: required(args, 'why'), detail: required(args, 'detail'), until: moment(args, 'until'),
+          turn: { nodeId: caller.nodeId, turnId: caller.turnId },
+        });
+        return answer('ok');
+      }
     }
   } catch (error) {
     return botToolFailure(error);
   }
 }
 
-/** Used when a runtime has not supplied its active-turn attribution callback. */
-export function botCallerForSession(binding: { nodeId?: string | null; ownerUserId?: string | null; turnId?: string | null },
-  services: BotServices = botServices): BotCaller | null {
-  const caller = resolveBotCaller(binding, services);
-  return caller && { ...caller, turnId: caller.turnId ?? activeTurnTrust(caller.nodeId)?.turnId ?? null };
+/** list_tasks in a Bot's conversation: its own tasks, open ones first. */
+export function listBotTasks(caller: WorkCaller): object[] {
+  const { ownerUserId: owner, botId } = caller, closed = workTasks.closedOf(owner, botId, 20);
+  return [...workTasks.openOf(owner, botId), ...closed].map(task => ({
+    id: task.id, title: task.title, detail: task.detail, state: task.state, ...(task.result ? { result: task.result } : {}),
+    ...(task.wait?.on === 'you' ? { question: workDecisions.get(owner, task.wait.decisionId)?.question } : {}),
+    steps: stepList(workTasks.tree(owner, task.id).filter(step => step.parentId === task.id)),
+  }));
 }

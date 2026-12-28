@@ -62,12 +62,14 @@ it('matches a compare.js branch by effect key even when two steps use the same c
 });
 
 it('groups children under their workflow agent and say steps, omitting steps without children', () => {
-  const node = compareNode('review', { title: 'Review answers' });
-  const run = startedCompareRun({ nodes: [node, compareNode('lint', { title: 'Check code', open: { run: 'ar_lint' } }), compareNode('empty')] });
+  const node = compareNode('review', { title: 'Review answers', status: 'running' });
+  const run = startedCompareRun({ nodes: [node, compareNode('lint', { title: 'Check code', status: 'running', open: { run: 'ar_lint' } }), compareNode('empty')] });
   withFeed(<WorkflowRunCard run={run} />, [
     summary('one', { parentRunId: `say:${run.id}:${node.effectKey}`, status: 'completed' }),
     summary('two', { parentRunId: 'ar_lint', title: 'Read the logs', status: 'failed' }),
   ]);
+  // They are in the opened stage.
+  screen.getAllByTestId('workflow-stage-row').filter((row) => row.hasAttribute('aria-expanded')).forEach((row) => fireEvent.click(row));
   const review = within(screen.getByRole('list', { name: 'Runs under Review answers' }));
   expect(review.getByRole('listitem').textContent).toBe('CodexDone');
   const lint = within(screen.getByRole('list', { name: 'Runs under Check code' }));

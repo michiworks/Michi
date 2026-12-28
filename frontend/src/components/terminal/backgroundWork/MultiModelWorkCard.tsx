@@ -1,4 +1,3 @@
-import { RunChip } from '../workflows/RunChip';
 import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   isWorkflowRunTerminal,
@@ -32,7 +31,6 @@ import {
   liveThreads,
   permissionText,
   runActions,
-  RUN_CHIP_COLOR,
   runChip,
   runtimeGlyph,
   stepIcon,
@@ -47,18 +45,16 @@ import {
   type StepTone,
   type ThreadActions,
 } from '../multiModel/multiModelPresentation';
-import { CheckIcon, CloseIcon, ColumnsIcon, ForkIcon, StopIcon } from '../icons';
+import { CheckIcon, CloseIcon, ColumnsIcon, StopIcon } from '../icons';
 import { DisclosureChevron } from '../primitives';
 import { MultiModelModelPicker, useReadyModels } from '../multiModel/MultiModelModelPicker';
 import { useMultiModelCommands } from '../multiModel/useMultiModelCommands';
-import { FullRun } from './WorkflowWorkCard';
-import { INNER_RADIUS, WORK_CARD, WORK_CARD_CLASS } from './workCardParts';
-import '../workflows/runChip.css';
+import { INNER_RADIUS } from './workCardParts';
 import './MultiModelWorkCard.css';
 
 /**
- * A multi-model run in the Background work drawer (mock `drawerCard`):
- * what was asked, the approvals it waits on, what failed, the synthesis
+ * A multi-model run inside the Background work drawer, under its page's head
+ * (MultiModelInside): what was asked, the approvals it waits on, what failed, the synthesis
  * once written, then every step with one row per branch. A row opens to
  * the start (or, while it runs, the live tail) of that branch's answer and
  * its controls. Only started runs reach the drawer (selectBackgroundWork),
@@ -96,14 +92,6 @@ function Glyph({ runtimeId, label, small = false }: { runtimeId: string; label: 
 
 function Who({ thread }: { thread: MultiModelThreadView }) {
   return <><b style={{ color: 'var(--term-fg)', fontWeight: 500 }}>{thread.runtimeLabel}</b> · {thread.modelLabel}</>;
-}
-
-function Chip({ run, view, now }: { run: WorkflowRunDtoV1; view: MultiModelRunView; now: number }) {
-  const chip = runChip(run, view, now);
-  const { color, fill } = RUN_CHIP_COLOR[chip.tone];
-  return (
-    <RunChip kind={view.phase} label={chip.label} color={color} fill={fill} time={chip.time} testId="background-workflow-status" />
-  );
 }
 
 const ICON_STYLE: React.CSSProperties = { verticalAlign: -1 };
@@ -254,7 +242,7 @@ function withSentence(text: string, sentence: string | undefined): string {
   return `${text}${/[.!?。！？]$/.test(text) ? ' ' : '. '}${sentence}`;
 }
 
-/** The excerpt box's height; a longer excerpt fades out at its clipped edge, as a run's result does (WorkflowWorkCard). */
+/** The excerpt box's height; a longer excerpt fades out at its clipped edge, as a run's result does (WorkflowResult). */
 const EXCERPT_MAX_HEIGHT = 168;
 
 /**
@@ -452,11 +440,8 @@ function isPickerShown(view: MultiModelRunView, replacing: { key: string; place:
   return listed && !!threads.find((thread) => thread.key === replacing.key)?.steps[step];
 }
 
-export const MultiModelWorkCard = React.memo(function MultiModelWorkCard({ runKey, rowKey, expanded, focus, onClose, onMenuOpenChange }: {
+export const MultiModelWorkCard = React.memo(function MultiModelWorkCard({ runKey, focus, onClose, onMenuOpenChange }: {
   runKey: string;
-  rowKey: string;
-  /** The drawer's expanded item: the run's full copy is kept loaded (row excerpts). */
-  expanded: boolean;
   /**
    * The row the drawer was opened on (a click on a card row): expanded and
    * scrolled into view. `seq` is the open request's requestSeq, so a new
@@ -514,7 +499,6 @@ export const MultiModelWorkCard = React.memo(function MultiModelWorkCard({ runKe
   const callerPlace = useCallerPlace(view?.callerNodeId);
   if (!resource || !run || !view) return null;
 
-  const identity = { backendConnectionId: resource.backendConnectionId, id: run.id };
   // Read-only, or no domain to send commands through: navigation and approvals only.
   const readOnly = !commands || isCallerReadOnly(view.callerNodeId, callerPlace, chatProjects?.projects);
   const options = { readOnly, busy: !!pending };
@@ -608,27 +592,10 @@ export const MultiModelWorkCard = React.memo(function MultiModelWorkCard({ runKe
         : <p style={sdStyle}>{callerGlyph} Written by this chat ({view.callerModelLabel}) after reading every answer</p>;
 
   return (
-    <article
-      data-testid="background-workflow-row"
-      data-background-work-key={rowKey}
-      data-run-key={runKey}
-      data-active={live ? 'true' : undefined}
-      aria-label={`Multi-model ${run.name}, ${approvals.length > 0 ? 'needs approval' : runChip(run, view, now).label.toLowerCase()}`}
-      className={WORK_CARD_CLASS}
-      style={WORK_CARD}
-    >
-      {/* An open row's excerpt may be trimmed in the bulk snapshot: the full copy loads while one is open. */}
-      {(expanded || openRows.size > 0) && <FullRun identity={identity} />}
-      <div style={{ padding: '14px 16px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-sm)', color: 'var(--term-muted)', whiteSpace: 'nowrap' }}>
-            <span style={{ color: 'var(--term-mauve)', display: 'inline-flex' }}><ForkIcon style={ICON_STYLE} /></span>
-            Multi-model · {branches(threads.length)}
-          </span>
-          <Chip run={run} view={view} now={now} />
-        </div>
-        <h3 data-testid="background-workflow-title" style={{ margin: '7px 0 0', fontSize: 'calc(var(--fs-xl) + 1px)', fontWeight: 600, lineHeight: 1.3, color: 'var(--term-fg)', overflowWrap: 'anywhere' }}>{run.name}</h3>
-        {view.askPreview && <p style={{ margin: '4px 0 0', fontSize: 'var(--fs-md)', lineHeight: 1.55, color: 'var(--term-mid)' }}>{view.askPreview}</p>}
+    <section data-testid="background-workflow-row" data-run-key={runKey} data-active={live ? 'true' : undefined}
+      aria-label={`Multi-model ${run.name}, ${approvals.length > 0 ? 'needs approval' : runChip(run, view, now).label.toLowerCase()}`} className="bgw-multi">
+      <div>
+        {view.askPreview && <p style={{ margin: 0, fontSize: 'var(--fs-md)', lineHeight: 1.55, color: 'var(--term-mid)' }}>{view.askPreview}</p>}
         {(detail || retryInStatus) && (
           <p data-testid="multi-model-status" style={{ margin: '8px 0 0', display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px', fontSize: 'var(--fs-sm)' }}>
             {detail && <span style={{ color: view.phase === 'failed' ? 'var(--term-danger-text)' : 'var(--term-muted)' }}>{detail}</span>}
@@ -719,9 +686,9 @@ export const MultiModelWorkCard = React.memo(function MultiModelWorkCard({ runKe
           </div>
         ) : null}
       </div>
-      <div style={{ padding: '9px 16px', borderTop: '1px solid var(--term-line)', fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
+      <p className="bgw-meta">
         {view.callerModelLabel} started · {branches(threads.length)} · Same permissions as this chat ({permissionText(view)})
-      </div>
-    </article>
+      </p>
+    </section>
   );
 });

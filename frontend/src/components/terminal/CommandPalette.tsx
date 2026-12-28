@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useChatStore, useChatNodesSnapshot, selectAllChats } from '../../state/chatStore';
-import { isVisibleConversationNode } from '../../state/conversationVisibility';
-import { buildCommands, commandScore, matchRanges, rankCommands, selectRecentThreads, Command, CommandGroup, PageId, type MatchRange } from '../../state/commands';
+import { isSidebarConversationNode, isVisibleConversationNode } from '../../state/conversationVisibility';
+import { buildCommands, commandScore, matchRanges, nameMatches, rankCommands, selectRecentThreads, Command, CommandGroup, PageId } from '../../state/commands';
 import { addToHomeDraft } from '../../state/homeDraft';
 import { workspacesByRecentUse } from '../../state/home/homeWorkspaceOrder';
 import { useNodeSearch } from '../../state/useNodeSearch';
@@ -11,16 +11,18 @@ import { relativeTime } from '../../lib/relativeTime';
 import { openBotConversation } from '../../state/bots/botDestination';
 import { ModalShell } from '../ui/ModalShell';
 import { MenuItem } from '../ui/Popover';
-import { KeyHints, type KeyHint } from '../ui/KeyHints';
+import { Marked, usePaletteList } from '../ui/paletteList';
 import { kbd } from '../../lib/platform';
 import { TreePrefetchContext, TREE_PREFETCH_INTENT_MS } from '../../state/treePrefetch';
-import { CommandIconGlyph } from './commandIcons';
-import { RetryIcon } from './icons';
 import { isSystemWorkspace, systemWorkspaceIds, withoutSystemWorkspaces } from '../../state/assistant/systemWorkspace';
 import { useCompanion, useCompanionAssistant } from '../../state/companion/companionStore';
 import { useCompanionName } from '../../state/companion/companionName';
 import { useBackendConnections } from '../../state/useBackendConnections';
-import { backendConnectionIdForWorkspace } from '../../config/backendConnections';
+import { backendConnectionIdForWorkspace, projectConnectionId, remoteConnectionIdsOf } from '../../config/backendConnections';
+import { pageMatchesQuery, usePageDirectory } from '../../state/pages/pageDirectory';
+import { useScheduledJobs } from './scheduled/useScheduledJobs';
+import { describeSchedule } from './scheduled/scheduleModel';
+import { requestScheduledJobDetail } from './scheduled/scheduledNav';
 import { workspaceRemoteNote } from '../WorkspaceLocation';
 import { revealWorkspaceEvent } from '../../state/appEvents';
 import { isImeComposing } from '../../lib/ime';
@@ -33,95 +35,25 @@ import { openCompanionPanel } from '../../state/companion/companionPanel';
 import { useKeymap } from '../../state/keymap';
 import { useWorkflowsSettingsShown } from '../../state/workflowScriptsAvailability';
 import { findTreeIdForNode } from '../../state/tree';
-
-/** A match is words on the accent: the accent button's fill and ink (TK-04), which read with any picked accent. */
-const MATCH_INK = { background: 'var(--term-accent-btn-bg)', color: 'var(--term-accent-btn-fg)' } as const;
-
-function renderSnippetWithMark(text: string, range: [number, number]) {
-  const [s, e] = range;
-  return (
-    <>
-      {text.slice(0, s)}
-      <mark style={{ ...MATCH_INK, padding: '0 2px' }}>
-        {text.slice(s, e)}
-      </mark>
-      {text.slice(e)}
-    </>
-  );
-}
-
-/** `text` with the ranges marked; overlapping ranges make one mark. */
-function Marked({ text, ranges }: { text: string; ranges: MatchRange[] }) {
-  if (ranges.length === 0) return <>{text}</>;
-  const marked = new Array<boolean>(text.length).fill(false);
-  for (const [start, end] of ranges) marked.fill(true, start, end);
-  const parts: React.ReactNode[] = [];
-  for (let i = 0; i < text.length;) {
-    let end = i;
-    while (end < text.length && marked[end] === marked[i]) end++;
-    parts.push(marked[i] ? <mark key={i} className="palette-match">{text.slice(i, end)}</mark> : text.slice(i, end));
-    i = end;
-  }
-  return <>{parts}</>;
-}
-
-function PaletteSearchGlyph() {
-  return (
-    <span
-      aria-hidden
-      style={{
-        fontFamily: 'var(--font-mono)',
-        fontSize: 'var(--fs-lg)',
-        color: 'var(--term-accent)',
-        flexShrink: 0,
-      }}
-    >
-      ›_
-    </span>
-  );
-}
-
-const PROMPT_ROW: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  padding: '10px 14px',
-  borderBottom: '1px solid var(--term-line)',
-  background: 'transparent',
-  flexShrink: 0,
-};
-
-const PROMPT_INPUT: React.CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  border: 'none',
-  outline: 'none',
-  background: 'transparent',
-  fontFamily: 'var(--ui-font)',
-  fontSize: 'var(--fs-xl)',
-  color: 'var(--term-fg)',
-  padding: 0,
-};
-
-// Its keys sit in a hint row under the list: the palette has no title bar.
-const PALETTE_HINTS: KeyHint[] = [
-  [['↑', '↓'], 'move'],
-  [['↵'], 'open'],
-  [['esc'], 'close'],
-];
+import { nodeAttention, nodeOpenState, subtreeAttention, subtreeOpenState } from '../../state/sidebarSelectors';
+import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
+import { useRunningWorkNodeIds } from '../../state/runningWork';
 
 // The palette's sections, in the order they show: render, highlight, ↑/↓,
 // ⌘1–9 and Enter all follow it. An empty query shows Recent, Navigate and
-// Actions; typing shows the rest and hides Recent. Words that match nothing
-// get the last section alone.
+// Actions; typing shows the rest and hides Recent, with Chats and then the
+// Messages first (owner 2026-12-24). Words that match nothing get the last
+// section alone.
 const SECTIONS: ReadonlyArray<readonly [CommandGroup, string]> = [
+  ['chat', 'Chats'],
   ['this-chat', 'This chat'],
   ['recent', 'Recent'],
   ['nav', 'Navigate'],
   ['action', 'Actions'],
   ['workspace', 'Workspaces'],
   ['setting', 'Settings'],
-  ['chat', 'Chats'],
+  ['page', 'Pages'],
+  ['scheduled', 'Scheduled'],
   ['fallback', 'Use it anyway'],
 ];
 
@@ -129,16 +61,20 @@ const SECTIONS: ReadonlyArray<readonly [CommandGroup, string]> = [
 // match shows on the line instead of past its ellipsis.
 const SNIPPET_LEAD = 28;
 
-/** A backend snippet as one line to read: markdown's marks and table rules
- *  dropped, and the words before the first match cut short. */
-function snippetLine(html: string): string {
-  const line = html
+/** A backend snippet as one line to read: markdown's marks and table rules dropped. */
+function snippetText(html: string): string {
+  return html
     .replace(/\*\*|__|`/g, '')
     .replace(/(?:\|\s*:?-{3,}:?\s*)+\|?/g, ' ')
     .replace(/\s*(?:\|\s*)+/g, ' · ')
     .replace(/(^|\s)(?:#{1,6}|[-*])\s+/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** That line with the words before its first match cut short. */
+function snippetLine(html: string): string {
+  const line = snippetText(html);
   const first = line.indexOf('<mark>');
   if (first <= SNIPPET_LEAD) return line;
   // A cut inside a word moves on to the word's end.
@@ -146,6 +82,22 @@ function snippetLine(html: string): string {
   const space = line.indexOf(' ', start);
   if (space >= 0 && space < first && space - start <= 12) start = space + 1;
   return `…${line.slice(start)}`;
+}
+
+/**
+ * The one sentence a conversation's row shows (owner 2026-12-23): of the
+ * snippets the backend sent, the one whose match stands nearest its start;
+ * the first of equals.
+ */
+function leadSnippet(result: NodeGroupedResult): NodeGroupedSnippet | undefined {
+  let lead: NodeGroupedSnippet | undefined;
+  let leadAt = Number.POSITIVE_INFINITY;
+  for (const snippet of result.snippets) {
+    const at = snippetText(snippet.snippet).indexOf('<mark>');
+    const rank = at < 0 ? Number.MAX_SAFE_INTEGER : at;
+    if (rank < leadAt) { lead = snippet; leadAt = rank; }
+  }
+  return lead;
 }
 
 /** Render a snippet containing `<mark>…</mark>` tags from the backend. */
@@ -177,8 +129,11 @@ function renderHtmlSnippet(html: string): React.ReactNode {
   return parts;
 }
 
-/** A row of the message results: a result itself, or one of its snippets. */
+/** A row of the message results: a conversation, and the sentence of it the row shows. */
 type MessageRow = { result: NodeGroupedResult; snippet?: NodeGroupedSnippet };
+
+/** What a conversation's row says at its end in place of a time. */
+type RowState = 'running' | 'needs-you' | null;
 
 export function openWorkspaceFromPalette(
   projectId: string,
@@ -200,6 +155,9 @@ const OPENING_ROWS = new Set(['companion.ask']);
 /** Settings rows the palette lists at most; the Settings window's search lists the rest. */
 const SETTING_ROWS = 5;
 const CHAT_ROWS = 5;
+/** Pages and scheduled jobs are capped as chats are; the Pages and Scheduled areas list the rest. */
+const PAGE_ROWS = 5;
+const JOB_ROWS = 5;
 
 export default function CommandPalette({
   onClose,
@@ -275,18 +233,11 @@ export default function CommandPalette({
     [nodeSearch.nodes, hiddenWorkspaceIds, nodesSnapshot],
   );
 
-  // ↑/↓ reach every match: a result's own row opens its node, and each of
-  // its snippets is a row of its own that opens that message.
-  const { messageRows, resultRowStart } = useMemo(() => {
-    const rows: MessageRow[] = [];
-    const starts: number[] = [];
-    for (const result of nodeResults) {
-      starts.push(rows.length);
-      rows.push({ result });
-      for (const snippet of result.snippets) rows.push({ result, snippet });
-    }
-    return { messageRows: rows, resultRowStart: starts };
-  }, [nodeResults]);
+  // One row per conversation: Enter and a click open the sentence it shows.
+  const messageRows = useMemo<MessageRow[]>(
+    () => nodeResults.map((result) => ({ result, snippet: leadSnippet(result) })),
+    [nodeResults],
+  );
 
   /** Navigate to a node-grouped search result: its node, or one message in it. */
   const navigateToNodeResult = useCallback((r: NodeGroupedResult, messageId?: string) => {
@@ -378,7 +329,6 @@ export default function CommandPalette({
         return {
           id: `setting.${result.page}.${result.group ?? ''}.${result.label}`,
           group: 'setting',
-          icon: 'settings',
           label: result.label,
           ...(where && where !== result.label ? { where } : {}),
           run: () => requestSettings(result.page, result.label),
@@ -391,6 +341,41 @@ export default function CommandPalette({
       .slice(0, SETTING_ROWS)
       .map(({ meta: _words, ...row }) => row);
   }, [query, customAgents, scriptWorkflows, name, agentStatus?.runtime]);
+  // Typing also finds the open workspace's pages (the page directory the page picker and @ read, matched
+  // as they match: pageMatchesQuery) and scheduled jobs by name (owner 2026-12-23). Neither is read or
+  // listed while the box is empty.
+  const typed = query.trim().length > 0;
+  const pageConnectionId = activeProject ? projectConnectionId(activeProject) : null;
+  const directory = usePageDirectory({ backendConnectionId: pageConnectionId, workspaceId: activeProject?.id ?? null, enabled: typed });
+  const pageRows = useMemo<Command[]>(() => {
+    if (!typed || !activeProject || !pageConnectionId) return [];
+    return (directory.entries ?? [])
+      .filter((entry) => pageMatchesQuery(entry, query))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, PAGE_ROWS)
+      .map((entry) => ({
+        id: `page.${entry.id}`, group: 'page' as const, label: entry.title || 'Untitled page', kind: 'Page',
+        run: () => { store.openPagePane({ pageId: entry.id, workspaceId: entry.workspaceId, backendConnectionId: pageConnectionId, title: entry.title }); },
+      }));
+  }, [typed, query, directory.entries, activeProject, pageConnectionId, store]);
+  const jobConnectionIds = useMemo(() => remoteConnectionIdsOf(projects.filter((project) => !project.deletedAt && !project.system)), [projects]);
+  const { jobs } = useScheduledJobs(jobConnectionIds);
+  const jobRows = useMemo<Command[]>(() => {
+    if (!typed) return [];
+    return jobs
+      .map((job) => ({
+        id: `scheduled.${job.id}`, group: 'scheduled' as const, label: job.name,
+        // How often it runs, as its row on the Scheduled page says it.
+        kind: describeSchedule(job.schedule),
+        // The job opens on the Scheduled page, as its sidebar row opens it.
+        run: () => { requestScheduledJobDetail(job.id); setPage('scheduled'); },
+      }))
+      // By its name alone: not its workspace, prompt or steps.
+      .flatMap((row) => { const score = commandScore(row, query); return score === null ? [] : [{ row, score }]; })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, JOB_ROWS)
+      .map(({ row }) => row);
+  }, [typed, query, jobs, setPage]);
   // In the order the rows show, section by section: the highlight, ↑/↓, the
   // ⌘1–9 numbers and Enter all index this list.
   const matched = useMemo(() => {
@@ -405,13 +390,13 @@ export default function CommandPalette({
       if (q && c.group === 'recent') return false;
       return true;
     });
-    // Settings' search has ranked its own rows.
-    shown.push(...settingRows);
+    // Settings' search has ranked its own rows; pages and jobs come matched and capped.
+    shown.push(...settingRows, ...pageRows, ...jobRows);
     return SECTIONS.flatMap(([group]) => {
       const rows = shown.filter((c) => c.group === group);
       return group === 'chat' ? rows.slice(0, CHAT_ROWS) : rows;
     });
-  }, [cmds, query, settingRows]);
+  }, [cmds, query, settingRows, pageRows, jobRows]);
   const showRecents = !query.trim();
   // Messages are searched once typing pauses; until they answer, nothing is known not to match.
   const searching = debouncedQuery !== query || nodeSearch.status === 'loading';
@@ -424,28 +409,85 @@ export default function CommandPalette({
   // Words that found nothing can still start something: a thread, or a
   // question to the agent, with the words left in the composer to review.
   const hasActiveProject = !!activeProject;
+  const words = query.trim();
+  // The words go to Home's composer, unsent, for the user to finish and send.
+  const startWith = useCallback((text: string) => { addToHomeDraft(text); setPage('home'); }, [setPage]);
   const fallbackRows = useMemo<Command[]>(() => {
-    const words = query.trim();
     if (!nothingFound || !words) return [];
     return [
       ...(hasActiveProject ? [{
-        id: 'fallback.thread', group: 'fallback', icon: 'plus', label: `New thread: “${words}”`,
-        run: () => { addToHomeDraft(words); setPage('home'); },
+        id: 'fallback.thread', group: 'fallback', label: `Start “${words}”`,
+        run: () => startWith(words),
       } satisfies Command] : []),
       ...(companion ? [{
-        id: 'fallback.ask', group: 'fallback', icon: 'chat', label: `Ask ${companion.name}: “${words}”`,
+        id: 'fallback.ask', group: 'fallback', label: `Ask ${companion.name}: “${words}”`,
         run: () => openCompanionPanel({ tab: 'chat', draft: words, focusComposer: true }),
       } satisfies Command] : []),
     ];
-  }, [nothingFound, query, hasActiveProject, companion, setPage]);
+  }, [nothingFound, words, hasActiveProject, companion, startWith]);
   const visible = fallbackRows.length > 0 ? fallbackRows : matched;
+  // Typed words can always start a thread (owner 2026-12-23): Start is the
+  // list's last row, held at its foot. With nothing found it is the first of
+  // the rows above instead.
+  const startRow = !!words && hasActiveProject && fallbackRows.length === 0;
 
-  const totalRows = visible.length + (showRecents ? 0 : messageRows.length);
+  // The Messages rows stand right after the Chats rows, which lead the list.
+  const shownMessages = showRecents ? 0 : messageRows.length;
+  const chatCount = visible.findIndex((c) => c.group !== 'chat') === -1 ? visible.length : visible.findIndex((c) => c.group !== 'chat');
+  const commandRow = (i: number) => (i < chatCount ? i : i + shownMessages);
+  /** The row at a list index: a command, or one of the Messages rows. */
+  const rowAt = (idx: number): { command?: Command; message?: MessageRow } => {
+    if (idx < chatCount) return { command: visible[idx] };
+    if (idx < chatCount + shownMessages) return { message: messageRows[idx - chatCount] };
+    return { command: visible[idx - shownMessages] };
+  };
+  const totalRows = visible.length + shownMessages;
   const prefetchTree = React.useContext(TreePrefetchContext);
-  const activeCommand = visible[active];
+  const activeRow = rowAt(active);
+  const activeCommand = activeRow.command;
   const prefetchNodeId = activeCommand
     ? activeCommand.prefetchNodeId ?? (activeCommand.group === 'chat' ? activeCommand.id.slice('chat.'.length) : undefined)
-    : !showRecents && active >= visible.length ? messageRows[active - visible.length]?.result.nodeId : undefined;
+    : activeRow.message?.result.nodeId;
+
+  // A conversation's row ends in its state, from what the sidebar's rows read
+  // (nodeAttention, nodeOpenState): Needs you before Running, and its time
+  // for anything else. A Recent row is a thread, so it speaks for its
+  // branches as a folded thread row does.
+  const questions = useWaitingOnYouNodeIds();
+  const workRunning = useRunningWorkNodeIds();
+  const nodeState = useCallback((nodeId: string, edges?: Parameters<typeof subtreeAttention>[1]): RowState => {
+    const now = Date.now();
+    const attention = (id: string) => nodeAttention(id, nodesSnapshot[id], null, now, questions);
+    const open = (id: string) => nodeOpenState(id, [], null, nodesSnapshot[id]?.status ?? 'idle', workRunning.has(id));
+    if (!edges) return attention(nodeId) === 'waiting' ? 'needs-you' : open(nodeId) === 'streaming' ? 'running' : null;
+    const alive = (id: string) => !nodesSnapshot[id]?.deletedAt && isSidebarConversationNode(nodesSnapshot[id]);
+    if (subtreeAttention(nodeId, edges, alive, attention) === 'waiting') return 'needs-you';
+    return subtreeOpenState(nodeId, edges, alive, open) === 'streaming' ? 'running' : null;
+  }, [nodesSnapshot, questions, workRunning]);
+  const recentById = useMemo(() => new Map(recentThreads.map((t) => [`recent.${t.projectId}.${t.treeId}`, t])), [recentThreads]);
+  const rowState = (c: Command): RowState => {
+    if (c.group === 'chat') return nodeState(c.id.slice('chat.'.length));
+    const thread = c.group === 'recent' ? recentById.get(c.id) : undefined;
+    return thread ? nodeState(thread.rootNodeId, projects.find((project) => project.id === thread.projectId)?.edges ?? []) : null;
+  };
+
+  // ⌘1–9 run the first nine rows. Their numbers show only while the modifier
+  // is held, in place of what those rows end with (owner 2026-12-23); a row's
+  // own shortcut shows at rest. Letting go, or the window losing focus, takes
+  // them away.
+  const [modHeld, setModHeld] = useState(false);
+  useEffect(() => {
+    const sync = (event: KeyboardEvent) => setModHeld(event.metaKey || event.ctrlKey);
+    const release = () => setModHeld(false);
+    window.addEventListener('keydown', sync, true);
+    window.addEventListener('keyup', sync, true);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('keydown', sync, true);
+      window.removeEventListener('keyup', sync, true);
+      window.removeEventListener('blur', release);
+    };
+  }, []);
   useEffect(() => {
     if (!prefetchNodeId) return;
     const timer = setTimeout(() => prefetchTree(prefetchNodeId), TREE_PREFETCH_INTENT_MS);
@@ -454,14 +496,22 @@ export default function CommandPalette({
 
   // Reset the active highlight whenever the query changes, onto the best
   // match, so the user can type a filter term and immediately press Enter to
-  // run it. Each section lists its rows best first, so the best is one of the
-  // sections' first rows. A workspace wins a tie, so Enter switches
-  // workspaces without extra arrow-key navigation.
+  // run it. A chat whose name holds the words comes first, then the first
+  // Messages row unless a command's name holds them (owner 2026-12-24). A
+  // workspace named as typed still wins, so Enter switches workspaces.
+  // Otherwise each section lists its rows best first, so the best is one of
+  // the sections' first rows, and a workspace wins a tie.
   // Keyed on the index, not on `visible`: a reply streaming in any pane gives
   // `visible` a new identity many times a second, and resetting on each one
   // put the highlight (and the list's scroll) back on the first row.
   const bestIdx = useMemo(() => {
     if (showRecents) return -1;
+    const exact = query.trim().toLowerCase();
+    const named = visible.findIndex((c) => c.group === 'workspace' && c.label.toLowerCase() === exact);
+    if (named !== -1) return commandRow(named);
+    const chat = visible.findIndex((c) => c.group === 'chat' && nameMatches(c, query));
+    if (chat !== -1) return chat;
+    if (shownMessages > 0 && !visible.some((c) => c.group !== 'chat' && c.group !== 'fallback' && nameMatches(c, query))) return chatCount;
     let best = 0;
     let bestScore = -1;
     visible.forEach((c, i) => {
@@ -472,8 +522,10 @@ export default function CommandPalette({
         bestScore = score;
       }
     });
-    return best;
-  }, [showRecents, visible, query]);
+    return commandRow(best);
+    // commandRow reads chatCount and shownMessages, both listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showRecents, visible, query, chatCount, shownMessages]);
   // The empty palette opens on the newest Recent thread; with none, on Ask
   // <name>, as it did when it came first in the list. Any other row starts
   // at the top.
@@ -486,69 +538,47 @@ export default function CommandPalette({
   }, [query, bestIdx, openingIdx]);
 
   const retryRow = searchFailed ? totalRows : -1;
-  const rowCount = totalRows + (searchFailed ? 1 : 0);
+  const startIdx = startRow ? totalRows + (searchFailed ? 1 : 0) : -1;
+  const rowCount = totalRows + (searchFailed ? 1 : 0) + (startRow ? 1 : 0);
+  // While the words are still being looked for, Start alone is not what Enter
+  // means: it shows without the highlight and Enter leaves it be. A click runs it.
+  const startWaits = startRow && stillLoading && totalRows === 0;
+  // Read the index as it is now: in the render a query changes, the stale one
+  // would undo the highlight the effect above just set.
   useEffect(() => {
-    if (active >= rowCount) setActive(0);
+    if (active >= rowCount) setActive((i) => (i >= rowCount ? 0 : i));
   }, [rowCount, active]);
 
-  const listRef = useRef<HTMLDivElement>(null);
-  // The highlight follows a pointer that moves. One lying still also gets
-  // mouse events, at the place it already was, when rows appear or scroll
-  // under it: the palette opening, or ↑/↓ bringing a row into view. Those
-  // must not take the highlight (Enter would run whatever row sat there).
-  const pointerAt = useRef<{ x: number; y: number } | null>(null);
-  const pointerSetActive = useCallback((i: number, e: React.MouseEvent) => {
-    const was = pointerAt.current;
-    pointerAt.current = { x: e.screenX, y: e.screenY };
-    if (!was || (was.x === e.screenX && was.y === e.screenY)) return;
-    setActive(i);
-  }, []);
-  // Rows cut off at the list's lower edge fade out there (Menu.css).
-  const syncClipped = useCallback(() => {
-    const list = listRef.current;
-    if (list) list.toggleAttribute('data-clipped', list.scrollHeight - list.clientHeight - list.scrollTop > 1);
-  }, []);
-  useEffect(() => {
-    syncClipped();
-    window.addEventListener('resize', syncClipped);
-    return () => window.removeEventListener('resize', syncClipped);
-  }, [syncClipped, totalRows, query]);
-  // Only the highlighted MenuItem carries data-active.
-  useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
-    el?.scrollIntoView({ block: 'nearest' });
-  }, [active]);
-
-  // Stabilize scroll when async search results arrive (totalRows changes)
-  // without the active index itself changing. Without this, the DOM reflows
-  // when the MESSAGES section appears and the previously-visible active row
-  // may scroll out of view.
-  useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
-    el?.scrollIntoView({ block: 'nearest' });
-  }, [totalRows]);
+  const { listRef, pointerSetActive, syncClipped } = usePaletteList({
+    active, count: totalRows, view: `${startRow ? 'start' : ''}:${query}`, onActive: setActive,
+  });
 
   const runRowAtIndex = useCallback(
     (idx: number) => {
       if (idx < 0 || idx >= totalRows) return;
-      if (idx < visible.length) {
-        const c = visible[idx];
-        if (c) {
-          c.run();
-          onClose();
-        }
-        return;
-      }
-      const row = messageRows[idx - visible.length];
-      if (row) navigateToNodeResult(row.result, row.snippet?.messageId);
+      const { command, message } = rowAt(idx);
+      if (command) {
+        command.run();
+        onClose();
+      } else if (message) navigateToNodeResult(message.result, message.snippet?.messageId);
     },
-    [visible, messageRows, totalRows, onClose, navigateToNodeResult],
+    // rowAt reads visible, messageRows, chatCount and shownMessages.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [visible, messageRows, chatCount, shownMessages, totalRows, onClose, navigateToNodeResult],
   );
 
+  const runStart = useCallback(() => { startWith(words); onClose(); }, [startWith, words, onClose]);
   const runActiveRow = useCallback(() => {
     if (active === retryRow) retrySearch();
+    else if (active === startIdx) { if (!startWaits) runStart(); }
     else runRowAtIndex(active);
-  }, [runRowAtIndex, active, retryRow, retrySearch]);
+  }, [runRowAtIndex, active, retryRow, retrySearch, startIdx, startWaits, runStart]);
+
+  /** A row's end: its ⌘ number while the modifier is held, else what it ends with at rest. */
+  const quickKey = (idx: number) => (modHeld && !showRecents && idx < 9 ? kbd('mod', String(idx + 1)) : null);
+  const stateEnd = (state: RowState, at: number | undefined) => (state
+    ? <span className="palette-state" data-state={state}>{state === 'running' ? 'Running' : 'Needs you'}</span>
+    : at !== undefined ? <span className="palette-state palette-time">{relativeTime(at)}</span> : null);
 
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (isImeComposing(e)) return;
@@ -577,6 +607,46 @@ export default function CommandPalette({
     }
   };
 
+  // One row per conversation, newest first, in two lines: where it hangs
+  // and its name, then one sentence that matched. The row opens that sentence.
+  const messageList = !showRecents && nodeResults.length > 0 && (
+    <ul className="michi-menu-list" aria-label="Messages">
+      <li aria-hidden="true" className="michi-menu-section">
+        Messages · {nodeResults.length} chat{nodeResults.length !== 1 ? 's' : ''}
+      </li>
+      {messageRows.map(({ result: nr, snippet }, ni) => {
+        const rowIdx = chatCount + ni;
+        const quick = quickKey(rowIdx);
+        const more = nr.totalMatches - 1;
+        const crumbs = nr.breadcrumb.length > 0 ? nr.breadcrumb : [nr.nodeTitle ?? 'Untitled'];
+        const title = crumbs[crumbs.length - 1];
+        return (
+          <MenuItem
+            key={nr.nodeId}
+            className="palette-hit"
+            active={rowIdx === active}
+            onMouseMove={(e) => pointerSetActive(rowIdx, e)}
+            onClick={() => navigateToNodeResult(nr, snippet?.messageId)}
+          >
+            {/* The parents give way before the name does (Menu.css). */}
+            <span className="palette-hit__title">
+              {crumbs.length > 1 ? <span className="palette-crumb">{crumbs.slice(0, -1).map((seg) => `${seg} / `).join('')}</span> : null}
+              <span className="palette-hit__name"><Marked text={title} ranges={matchRanges(title, query)} /></span>
+            </span>
+            <span className="palette-hit__end">
+              {quick ? <span className="michi-menu-keys">{quick}</span> : <>
+                <span className="michi-menu-caption michi-menu-where palette-ws">{nr.workspaceName}</span>
+                {stateEnd(nodeState(nr.nodeId), nr.lastMessageAt)}
+              </>}
+            </span>
+            {snippet ? <span className="palette-hit__line">{renderHtmlSnippet(snippetLine(snippet.snippet))}</span> : null}
+            {more > 0 ? <span className="palette-more">+{more} more</span> : null}
+          </MenuItem>
+        );
+      })}
+    </ul>
+  );
+
   return (
     // No title bar or close button: Esc and a click on the scrim close it.
     // The name stays for assistive tech (and the E2E specs that find it).
@@ -589,134 +659,94 @@ export default function CommandPalette({
       anchor="top"
       motion="enter"
     >
-        <div style={PROMPT_ROW}>
-          <PaletteSearchGlyph />
+        <div className="palette-prompt">
           <input
             ref={inputRef}
+            className="palette-input"
+            // The placeholder goes once words are typed: the field keeps a name.
+            aria-label="Search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKey}
-            placeholder="Search chats, commands, messages…"
-            style={PROMPT_INPUT}
+            placeholder="Find or do anything"
           />
         </div>
 
-        {/* Rows are the shared menu rows (MenuItem + .michi-menu-scope), so the
-            palette's list reads exactly like the right-click / dropdown menus. */}
+        {/* Rows are the shared menu rows (MenuItem + .michi-menu-scope). A row
+            has no glyph before it: its words start on the heading's edge. */}
         <div
           ref={listRef}
           style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}
           className="hide-sb michi-menu-scope"
           data-menu="palette"
+          data-start={startRow || undefined}
           onScroll={syncClipped}
         >
           {matched.length === 0 && nodeResults.length === 0 && !searchFailed && (
             <div className="palette-empty" role="status">
               {showRecents ? 'No commands available'
-                : stillLoading ? 'Searching…' : `No matches for “${query.trim()}”`}
+                : stillLoading ? 'Searching…' : `No matches for “${words}”`}
             </div>
           )}
           {SECTIONS.map(([g, label]) => {
             const rows = visible.filter((c) => c.group === g);
-            if (rows.length === 0) return null;
+            // The Messages rows follow the Chats rows, with or without them.
+            const after = g === 'chat' ? messageList : null;
+            if (rows.length === 0) return after ? <React.Fragment key={g}>{after}</React.Fragment> : null;
             return (
-              <ul key={g} className="michi-menu-list" aria-label={label}>
-                <li aria-hidden="true" className="michi-menu-section">{label}</li>
-                {rows.map((c) => {
-                  const idx = visible.indexOf(c);
-                  const quickKey = !showRecents && idx < 9 ? kbd('mod', String(idx + 1)) : null;
-                  const keys = quickKey ?? c.keys;
-                  // One shape for every row: its name, then at the row's end
-                  // the workspace it lives in, or what it is.
-                  const where = c.where ?? (g === 'workspace' ? 'workspace' : undefined);
-                  // A fallback row quotes the words; it did not match them.
-                  const hits = showRecents || g === 'fallback' ? [] : matchRanges(c.label, query, [c.meta, c.where].filter((text): text is string => !!text));
-                  return (
-                    <MenuItem
-                      key={c.id}
-                      active={idx === active}
-                      onMouseMove={(e) => pointerSetActive(idx, e)}
-                      onClick={() => { c.run(); onClose(); }}
-                    >
-                      <span className="michi-menu-glyph" aria-hidden="true"><CommandIconGlyph name={c.icon} /></span>
-                      <span className="michi-menu-label">
-                        <Marked text={c.label} ranges={hits} />
-                        {c.meta ? <span className="michi-menu-caption michi-menu-sublabel">{c.meta}</span> : null}
-                      </span>
-                      {where ? <span className="michi-menu-caption michi-menu-where">{where}</span> : null}
-                      {c.at !== undefined ? <span className="michi-menu-keys palette-time">{relativeTime(c.at)}</span> : null}
-                      {keys ? <span className="michi-menu-keys">{keys}</span> : null}
-                    </MenuItem>
-                  );
-                })}
-              </ul>
+              <React.Fragment key={g}>
+                <ul className="michi-menu-list" aria-label={label}>
+                  <li aria-hidden="true" className="michi-menu-section">{label}</li>
+                  {rows.map((c) => {
+                    const idx = commandRow(visible.indexOf(c));
+                    const quick = quickKey(idx);
+                    // One shape for every row: its name, then at the row's end
+                    // the workspace it lives in, or what it is.
+                    const where = c.where ?? (g === 'workspace' ? 'workspace' : undefined);
+                    // A fallback row quotes the words; it did not match them.
+                    const hits = showRecents || g === 'fallback' ? [] : matchRanges(c.label, query, [c.meta, c.where].filter((text): text is string => !!text));
+                    return (
+                      <MenuItem
+                        key={c.id}
+                        active={idx === active}
+                        onMouseMove={(e) => pointerSetActive(idx, e)}
+                        onClick={() => { c.run(); onClose(); }}
+                      >
+                        <span className="michi-menu-label">
+                          <Marked text={c.label} ranges={hits} />
+                          {c.meta ? <span className="michi-menu-caption michi-menu-sublabel">{c.meta}</span> : null}
+                        </span>
+                        {quick ? <span className="michi-menu-keys">{quick}</span> : <>
+                          {where ? <span className={g === 'chat' || g === 'recent' ? 'michi-menu-caption michi-menu-where palette-ws' : 'michi-menu-caption michi-menu-where'}>{where}</span> : null}
+                          {c.kind ? <span className="palette-state">{c.kind}</span> : null}
+                          {g === 'chat' || g === 'recent' ? stateEnd(rowState(c), c.at) : null}
+                          {c.keys ? <span className="michi-menu-keys">{c.keys}</span> : null}
+                        </>}
+                      </MenuItem>
+                    );
+                  })}
+                </ul>
+              {after}
+              </React.Fragment>
             );
           })}
-          {/* One group per conversation, newest first: a row shaped like a
-              Chats row (its name, then where it lives and when), and under
-              it the messages that matched, indented to its name. */}
-          {!showRecents && nodeResults.length > 0 && (
-            <ul className="michi-menu-list" aria-label="Messages">
-              <li aria-hidden="true" className="michi-menu-section">
-                Messages · {nodeResults.length} chat{nodeResults.length !== 1 ? 's' : ''}
-              </li>
-              {nodeResults.map((nr, ni) => {
-                const rowIdx = visible.length + resultRowStart[ni];
-                const overflow = nr.totalMatches - nr.snippets.length;
-                const crumbs = nr.breadcrumb.length > 0 ? nr.breadcrumb : [nr.nodeTitle ?? 'Untitled'];
-                const title = crumbs[crumbs.length - 1];
-                const hits = matchRanges(title, query);
-                return (
-                  <React.Fragment key={nr.nodeId}>
-                    <MenuItem
-                      className="palette-result"
-                      active={rowIdx === active}
-                      onMouseMove={(e) => pointerSetActive(rowIdx, e)}
-                      onClick={() => navigateToNodeResult(nr)}
-                    >
-                      <span className="michi-menu-glyph" aria-hidden="true"><CommandIconGlyph name="chat" /></span>
-                      <span className="michi-menu-label">
-                        {crumbs.slice(0, -1).map((seg, si) => (
-                          <span key={si} className="palette-crumb">{seg} / </span>
-                        ))}
-                        <Marked text={title} ranges={hits} />
-                      </span>
-                      <span className="michi-menu-caption michi-menu-where">{nr.workspaceName}</span>
-                      <span className="michi-menu-keys palette-time">{relativeTime(nr.lastMessageAt)}</span>
-                    </MenuItem>
-                    {nr.snippets.map((s, si) => {
-                      const snippetIdx = rowIdx + 1 + si;
-                      return (
-                        <MenuItem
-                          key={si}
-                          className="palette-snippet"
-                          active={snippetIdx === active}
-                          onMouseMove={(e) => pointerSetActive(snippetIdx, e)}
-                          onClick={() => navigateToNodeResult(nr, s.messageId)}
-                        >
-                          <span className="michi-menu-label">{renderHtmlSnippet(snippetLine(s.snippet))}</span>
-                        </MenuItem>
-                      );
-                    })}
-                    {overflow > 0 && (
-                      <li className="palette-more">+{overflow} more match{overflow !== 1 ? 'es' : ''}</li>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </ul>
-          )}
           {searchFailed && <>
             <div className="palette-empty" role="alert">Couldn’t search messages</div>
             <ul className="michi-menu-list" aria-label="Messages">
               <MenuItem active={retryRow === active} onMouseMove={(e) => pointerSetActive(retryRow, e)} onClick={retrySearch}>
-                <span className="michi-menu-glyph" aria-hidden="true"><RetryIcon size="md" /></span>
                 <span className="michi-menu-label">Retry</span>
               </MenuItem>
             </ul>
           </>}
         </div>
-        <KeyHints className="palette-hints" hints={PALETTE_HINTS} />
+        {/* Start stays in view under the list, whose last rows fade out above it (Menu.css). */}
+        {startRow && (
+          <ul className="michi-menu-list michi-menu-scope palette-start" data-menu="palette-start" aria-label="Start">
+            <MenuItem active={startIdx === active && !startWaits} onMouseMove={(e) => pointerSetActive(startIdx, e)} onClick={runStart}>
+              <span className="michi-menu-label">Start “{words}”</span>
+            </MenuItem>
+          </ul>
+        )}
     </ModalShell>
   );
 }

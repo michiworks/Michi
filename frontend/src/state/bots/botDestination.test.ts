@@ -1,231 +1,222 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BotListItem, BotNodeBindingDto, BotTaskRef } from 'michi-shared';
+import type { BotConversationPlace, BotsSnapshot } from 'michi-shared';
+import { bot, decision, fixtureSnapshot } from '../../components/terminal/bots/work/workFixtures';
 import { backendEntityId } from '../../config/backendIdentity';
 import { navPageEvent } from '../appEvents';
-import { botDestinationIn, openBotConversation, registerBotDestinationLookup, revealBotConversation, type BotDestination } from './botDestination';
-import { botBranchKey, dispatchBotRoute, forgetBotRouteForTests, getBotRoute } from './botRoute';
-import { resetBotStoreForTests, type BotStoreState } from './botStore';
+import { knownBotPlace, openBotConversation, openBotTask, openDecision, openNewBotBranch, registerBotNodeParents, revealBotConversation, subscribeDecisionOpened } from './botDestination';
+import { botPageKey, dispatchBotRoute, forgetBotRouteForTests, getBotRoute } from './botRoute';
+import { openWork, resetWorkStoreForTests, getWorkStore } from './workStore';
 
 const jumps = vi.hoisted(() => ({ requestMessageJump: vi.fn() }));
 vi.mock('../sourceNav/sourceNav', () => jumps);
-const api = vi.hoisted(() => ({ fetchBotNodeBinding: vi.fn(), fetchBots: vi.fn() }));
-vi.mock('../../services/api/bots', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../services/api/bots')>(),
-  fetchBotNodeBinding: api.fetchBotNodeBinding,
-  fetchBots: api.fetchBots,
-}));
+const api = vi.hoisted(() => ({ fetchConversationPlace: vi.fn(), fetchBotsSnapshot: vi.fn() }));
+vi.mock('../../services/api/botWork', async (importOriginal) => ({ ...await importOriginal<object>(), ...api }));
 
-const TASK: BotTaskRef = { workspaceId: 'w2', databaseId: 'tasks', rowId: 'review' };
-const DESTINATIONS: Record<string, BotDestination> = {
-  'reviewer-task': { kind: 'task', botId: 'reviewer', task: TASK },
-  'reviewer-main': { kind: 'main', botId: 'reviewer' },
-  'reviewer-task-branch': { kind: 'branch', botId: 'reviewer', nodeId: 'reviewer-task-branch' },
-  'builder-main-branch': { kind: 'branch', botId: 'builder', nodeId: 'builder-main-branch' },
+const PARENTS: Record<string, string> = {
+  'main-branch': 'n-builder', 'main-branch-2': 'main-branch', 'task-branch': 'n-flights', 'task-branch-2': 'task-branch',
+  'ordinary-branch': 'ordinary', loop: 'loop', 'retired-branch': 'n-retired',
 };
+const base = fixtureSnapshot();
+const snapshot: BotsSnapshot = { ...base, bots: [...base.bots, bot('retired', 'Retired', 3, { archivedAt: 1 })] };
+const pages = () => getBotRoute().side.map(botPageKey);
 
-describe('openBotConversation (D13)', () => {
-  let remove: () => void = () => {};
-  beforeEach(() => {
-    remove();
-    window.sessionStorage.clear();
-    forgetBotRouteForTests();
-    jumps.requestMessageJump.mockClear();
-    dispatchBotRoute({ type: 'selectBot', botId: 'builder' });
-    remove = registerBotDestinationLookup((nodeId) => DESTINATIONS[nodeId] ?? null);
+let release = () => {};
+let unregister = () => {};
+let areas: string[] = [];
+const ordinary = vi.fn();
+async function readWork() {
+  release = openWork();
+  await vi.waitFor(() => expect(getWorkStore().status).toBe('ready'));
+}
+const onScreen = () => { unregister = registerBotNodeParents((nodeId) => PARENTS[nodeId]); };
+
+let stopListening = () => {};
+beforeEach(async () => {
+  window.sessionStorage.clear();
+  forgetBotRouteForTests();
+  resetWorkStoreForTests();
+  jumps.requestMessageJump.mockClear();
+  ordinary.mockClear();
+  api.fetchBotsSnapshot.mockReset().mockResolvedValue(snapshot);
+  api.fetchConversationPlace.mockReset().mockResolvedValue(null);
+  areas = [];
+  stopListening = navPageEvent.subscribe(({ page }) => { areas.push(page); });
+});
+afterEach(() => { release(); unregister(); stopListening(); release = unregister = () => {}; });
+
+describe('knownBotPlace: what this window has read', () => {
+  beforeEach(onScreen);
+
+  it('knows a Bot’s own conversation, a task’s, and a step’s by its top task', () => {
+    expect(knownBotPlace(snapshot, 'n-builder')).toEqual({ botId: 'builder', at: 'main', taskId: null, stepId: null });
+    expect(knownBotPlace(snapshot, 'n-home')).toEqual({ botId: 'travel', at: 'task', taskId: 'home', stepId: null });
+    expect(knownBotPlace(snapshot, 'n-show')).toEqual({ botId: 'front', at: 'task', taskId: 'drafts', stepId: 'show' });
   });
-  afterEach(() => remove());
 
-  it('opens a Bot task in the current host’s panel, whoever owns it', () => {
-    expect(openBotConversation('reviewer-task')).toBe(true);
-    expect(getBotRoute().hostBotId).toBe('builder');
-    expect(getBotRoute().panel).toEqual({ kind: 'task', task: TASK });
+  it('knows a branch by the conversation it hangs under, however deep', () => {
+    for (const nodeId of ['main-branch', 'main-branch-2']) expect(knownBotPlace(snapshot, nodeId)).toMatchObject({ botId: 'builder', at: 'aside' });
+    for (const nodeId of ['task-branch', 'task-branch-2']) expect(knownBotPlace(snapshot, nodeId)).toMatchObject({ botId: 'travel', at: 'aside' });
+  });
+
+  it('is no live Bot’s: an ordinary conversation, its branch, one that names itself its parent, an archived Bot’s', () => {
+    for (const nodeId of ['ordinary', 'ordinary-branch', 'loop', 'n-retired', 'retired-branch']) expect(knownBotPlace(snapshot, nodeId)).toBeNull();
+  });
+});
+
+describe('openBotConversation: while Bot mode is on screen', () => {
+  beforeEach(async () => { await readWork(); onScreen(); dispatchBotRoute({ type: 'bot', botId: 'builder' }); });
+
+  it('opens a Bot’s own conversation as that Bot', () => {
+    expect(openBotConversation('n-travel')).toBe(true);
+    expect(getBotRoute()).toMatchObject({ botId: 'travel', side: [] });
     expect(jumps.requestMessageJump).not.toHaveBeenCalled();
   });
 
-  it('carries a message target to the task’s conversation', () => {
-    expect(openBotConversation('reviewer-task', { messageId: 'm7' })).toBe(true);
-    expect(jumps.requestMessageJump).toHaveBeenCalledWith('reviewer-task', 'm7');
+  it('opens a step’s conversation as the task’s page at that step, beside the Bot the whole task belongs to', () => {
+    dispatchBotRoute({ type: 'bot', botId: 'travel' });
+    expect(openBotConversation('n-show')).toBe(true);
+    expect(getBotRoute()).toMatchObject({ botId: 'builder', side: [{ kind: 'task', taskId: 'drafts', stepId: 'show' }] });
   });
 
-  it('opens a Bot’s main chat as that Bot', () => {
-    expect(openBotConversation('reviewer-main')).toBe(true);
-    expect(getBotRoute().hostBotId).toBe('reviewer');
+  it('opens the conversation itself for a message in it, over the task’s page', () => {
+    expect(openBotConversation('n-show', { messageId: 'm7' })).toBe(true);
+    expect(pages()).toEqual(['task:drafts', 'conversation:n-show']);
+    expect(getBotRoute().botId).toBe('builder');
+    expect(jumps.requestMessageJump).toHaveBeenCalledWith('n-show', 'm7');
   });
 
-  it('opens a branch in the current host’s panel, a task’s and a main chat’s alike, with Back to what the panel showed (owner 2026-12-18)', () => {
-    dispatchBotRoute({ type: 'openTask', task: TASK, ownerBotId: 'reviewer' });
-    expect(openBotConversation('reviewer-task-branch', { messageId: 'm2' })).toBe(true);
-    expect(getBotRoute()).toMatchObject({ hostBotId: 'builder', panel: { kind: 'branch', nodeId: 'reviewer-task-branch' }, focus: botBranchKey('reviewer-task-branch') });
-    expect(jumps.requestMessageJump).toHaveBeenCalledWith('reviewer-task-branch', 'm2');
-    dispatchBotRoute({ type: 'back' });
-    expect(getBotRoute().panel).toEqual({ kind: 'task', task: TASK });
+  it('opens a branch over what it was made from when that is on the right, and beside its Bot otherwise', () => {
+    openBotTask('home', 'flights');
+    expect(openBotConversation('task-branch')).toBe(true);
+    expect(pages()).toEqual(['task:home', 'conversation:task-branch']);
+    openBotConversation('task-branch-2');
+    expect(pages()).toEqual(['task:home', 'conversation:task-branch', 'conversation:task-branch-2']);
 
-    expect(openBotConversation('builder-main-branch')).toBe(true);
-    expect(getBotRoute()).toMatchObject({ hostBotId: 'builder', panel: { kind: 'branch', nodeId: 'builder-main-branch' } });
-    dispatchBotRoute({ type: 'back' });
-    expect(getBotRoute().panel).toEqual({ kind: 'task', task: TASK });
+    openBotConversation('main-branch', { messageId: 'm2' });
+    expect(getBotRoute().botId).toBe('builder');
+    expect(pages()).toEqual(['conversation:main-branch']);
+    expect(jumps.requestMessageJump).toHaveBeenCalledWith('main-branch', 'm2');
   });
 
   it('leaves every other conversation to its ordinary destination', () => {
     const before = getBotRoute();
-    expect(openBotConversation('ordinary-chat', { messageId: 'm1' })).toBe(false);
+    expect(openBotConversation('ordinary', { messageId: 'm1' })).toBe(false);
     expect(getBotRoute()).toBe(before);
     expect(jumps.requestMessageJump).not.toHaveBeenCalled();
   });
 
-  it('knows no Bot conversation until a lookup is registered, and again once it is removed', () => {
-    remove();
-    expect(openBotConversation('reviewer-task')).toBe(false);
+  it('answers only while Bot mode is on screen', () => {
+    unregister();
+    expect(openBotConversation('n-travel')).toBe(false);
   });
 });
 
-describe('revealBotConversation (owner 2026-12-18: from a notification, Today, a link or search)', () => {
-  const bot = (id: string): BotListItem => ({ id, mainNodeId: `${id}-main`, archivedAt: null }) as BotListItem;
-  const BINDINGS: Record<string, BotNodeBindingDto | null> = {
-    'reviewer-task': { botId: 'reviewer', role: 'task', task: TASK },
-    'reviewer-main': { botId: 'reviewer', role: 'main', task: null },
-    'reviewer-branch': { botId: 'reviewer', role: 'branch', task: TASK },
-    'reviewer-main-branch': { botId: 'reviewer', role: 'branch', task: null },
-    'retired-branch': { botId: 'retired', role: 'branch', task: null },
-    'retired-main': { botId: 'retired', role: 'main', task: null },
-  };
-  let pages: string[] = [];
-  let stopListening = () => {};
-  const ordinary = vi.fn();
+describe('revealBotConversation: from a notification, Today, a link or search', () => {
   /** The open is taken at once and lands after the backend answered. */
-  const reveal = async (nodeId: string, opts: { messageId?: string } = {}) => {
-    const taken = revealBotConversation(nodeId, { botId: 'reviewer', ...opts, ordinary });
-    await vi.waitFor(() => expect(pages.length + ordinary.mock.calls.length).toBeGreaterThan(0));
+  const reveal = async (nodeId: string, place: BotConversationPlace | null, messageId?: string) => {
+    api.fetchConversationPlace.mockResolvedValue(place);
+    const taken = revealBotConversation(nodeId, { botId: 'travel', messageId, ordinary });
+    await vi.waitFor(() => expect(areas.length + ordinary.mock.calls.length).toBeGreaterThan(0));
     return taken;
   };
 
-  beforeEach(() => {
-    window.sessionStorage.clear();
-    forgetBotRouteForTests();
-    resetBotStoreForTests();
-    jumps.requestMessageJump.mockClear();
-    ordinary.mockClear();
-    api.fetchBotNodeBinding.mockReset().mockImplementation(async (nodeId: string) => BINDINGS[nodeId] ?? null);
-    api.fetchBots.mockReset().mockResolvedValue([bot('builder'), bot('reviewer')]);
-    pages = [];
-    stopListening = navPageEvent.subscribe(({ page }) => { pages.push(page); });
-  });
-  afterEach(() => stopListening());
-
-  it('shows the Bots area with a task session in the current host’s panel, whoever owns it (D6, D13)', async () => {
-    dispatchBotRoute({ type: 'selectBot', botId: 'builder' });
-    expect(await reveal('reviewer-task', { messageId: 'm7' })).toBe(true);
-    expect(pages).toEqual(['bots']);
-    expect(getBotRoute().hostBotId).toBe('builder');
-    expect(getBotRoute().panel).toEqual({ kind: 'task', task: TASK });
-    expect(jumps.requestMessageJump).toHaveBeenCalledWith('reviewer-task', 'm7');
+  it('shows the Bots area at the place the backend names, though no Bot was read here yet', async () => {
+    expect(await reveal('n-flights', { botId: 'travel', at: 'task', taskId: 'home', stepId: 'flights' })).toBe(true);
+    expect(areas).toEqual(['bots']);
+    expect(getBotRoute()).toMatchObject({ botId: 'travel', side: [{ kind: 'task', taskId: 'home', stepId: 'flights' }] });
+    areas = [];
+    await reveal('n-travel', { botId: 'travel', at: 'main', taskId: null, stepId: null });
+    expect(getBotRoute()).toMatchObject({ botId: 'travel', side: [] });
+    areas = [];
+    await reveal('far-branch', { botId: 'travel', at: 'aside', taskId: null, stepId: null }, 'm4');
+    expect(pages()).toEqual(['conversation:far-branch']);
+    expect(jumps.requestMessageJump).toHaveBeenCalledWith('far-branch', 'm4');
     expect(ordinary).not.toHaveBeenCalled();
   });
 
-  it('with no host yet, a task opens under its own Bot; a main chat opens as that Bot', async () => {
-    expect(await reveal('reviewer-task')).toBe(true);
-    expect(getBotRoute()).toMatchObject({ hostBotId: 'reviewer', panel: { kind: 'task', task: TASK } });
-    dispatchBotRoute({ type: 'selectBot', botId: 'builder' });
-    pages = [];
-    expect(await reveal('reviewer-main')).toBe(true);
-    expect(pages).toEqual(['bots']);
-    expect(getBotRoute()).toMatchObject({ hostBotId: 'reviewer', focus: 'main' });
+  it('opens a message of a task’s conversation at the conversation', async () => {
+    await reveal('n-flights', { botId: 'travel', at: 'task', taskId: 'home', stepId: 'flights' }, 'm7');
+    expect(pages()).toEqual(['task:home', 'conversation:n-flights']);
+    expect(jumps.requestMessageJump).toHaveBeenCalledWith('n-flights', 'm7');
   });
 
-  it('shows the Bots area with a branch in the host’s panel, a task’s and a main chat’s alike: never the ordinary way (owner 2026-12-18)', async () => {
-    dispatchBotRoute({ type: 'selectBot', botId: 'builder' });
-    for (const nodeId of ['reviewer-branch', 'reviewer-main-branch']) {
-      pages = [];
-      expect(await reveal(nodeId, { messageId: 'm4' })).toBe(true);
-      expect(pages).toEqual(['bots']);
-      expect(getBotRoute()).toMatchObject({ hostBotId: 'builder', panel: { kind: 'branch', nodeId }, focus: botBranchKey(nodeId) });
-      expect(jumps.requestMessageJump).toHaveBeenCalledWith(nodeId, 'm4');
-    }
-    expect(ordinary).not.toHaveBeenCalled();
-  });
-
-  it('with no host yet, a branch opens under its own Bot, over that Bot’s main chat', async () => {
-    expect(await reveal('reviewer-main-branch')).toBe(true);
-    expect(getBotRoute()).toMatchObject({
-      hostBotId: 'reviewer', panel: { kind: 'branch', nodeId: 'reviewer-main-branch' },
-      stack: [{ kind: 'chat' }, { kind: 'branch', nodeId: 'reviewer-main-branch' }],
-    });
-  });
-
-  it('answers from what Bot mode has read while it is on screen, so a branch made a moment ago opens before the backend knows it', () => {
-    dispatchBotRoute({ type: 'selectBot', botId: 'builder' });
-    api.fetchBotNodeBinding.mockRejectedValue(new Error('404'));
-    const remove = registerBotDestinationLookup((nodeId) => (nodeId === 'new-branch' ? { kind: 'branch', botId: 'builder', nodeId } : null));
-    try {
-      expect(revealBotConversation('new-branch', { botId: 'builder', ordinary })).toBe(true);
-    } finally {
-      remove();
-    }
-    expect(pages).toEqual(['bots']);
-    expect(getBotRoute().panel).toEqual({ kind: 'branch', nodeId: 'new-branch' });
-    expect(api.fetchBotNodeBinding).not.toHaveBeenCalled();
-    expect(ordinary).not.toHaveBeenCalled();
+  it('answers from what Bot mode has read while it is on screen, so a branch made a moment ago opens before the backend knows it', async () => {
+    await readWork();
+    onScreen();
+    expect(revealBotConversation('main-branch', { botId: 'builder', ordinary })).toBe(true);
+    expect(areas).toEqual(['bots']);
+    expect(pages()).toEqual(['conversation:main-branch']);
+    expect(api.fetchConversationPlace).not.toHaveBeenCalled();
   });
 
   it('leaves a conversation with no Bot, and another machine’s, to the caller without asking the backend', () => {
-    expect(revealBotConversation('ordinary-chat', { botId: null, ordinary })).toBe(false);
-    expect(revealBotConversation(backendEntityId('remote-1', 'reviewer-task'), { botId: 'reviewer', ordinary })).toBe(false);
-    expect(api.fetchBotNodeBinding).not.toHaveBeenCalled();
+    expect(revealBotConversation('ordinary', { botId: null, ordinary })).toBe(false);
+    expect(revealBotConversation(backendEntityId('remote-1', 'n-flights'), { botId: 'travel', ordinary })).toBe(false);
+    expect(api.fetchConversationPlace).not.toHaveBeenCalled();
     expect(ordinary).not.toHaveBeenCalled();
-    expect(pages).toEqual([]);
+    expect(areas).toEqual([]);
   });
 
-  it('opens what Bot mode has no place for the ordinary way: an archived Bot’s chat or branch, a failed read', async () => {
+  it('opens what Bot mode has no place for the ordinary way: an archived Bot’s conversation, a failed read', async () => {
     const before = getBotRoute();
-    for (const nodeId of ['retired-main', 'retired-branch']) {
-      ordinary.mockClear();
-      expect(await reveal(nodeId)).toBe(true);
-      expect(ordinary).toHaveBeenCalledTimes(1);
-    }
-    ordinary.mockClear();
-    api.fetchBotNodeBinding.mockRejectedValue(new Error('offline'));
-    expect(await reveal('reviewer-task')).toBe(true);
+    await reveal('n-retired', null);
     expect(ordinary).toHaveBeenCalledTimes(1);
-    expect(pages).toEqual([]);
+    api.fetchConversationPlace.mockRejectedValue(new Error('offline'));
+    revealBotConversation('n-flights', { botId: 'travel', ordinary });
+    await vi.waitFor(() => expect(ordinary).toHaveBeenCalledTimes(2));
+    expect(areas).toEqual([]);
     expect(getBotRoute()).toBe(before);
   });
 });
 
-describe('botDestinationIn: what this window has read', () => {
-  const bot = (id: string) => ({ id, mainNodeId: `${id}-main` }) as BotListItem;
-  const task = { botId: 'reviewer', ref: TASK, sessionNodeId: 'review-session', conversationIds: ['review-session', 'linked-in-pages'] };
-  const store = {
-    bots: { bots: [bot('builder'), bot('reviewer')], status: 'ready' },
-    tasks: { reviewer: { tasks: [task], outgoing: [], status: 'ready' } },
-  } as unknown as BotStoreState;
-  const PARENTS: Record<string, string> = {
-    'main-branch': 'builder-main', 'main-branch-2': 'main-branch',
-    'task-branch': 'review-session', 'task-branch-2': 'task-branch',
-    'ordinary-branch': 'ordinary', loop: 'loop',
+describe('openNewBotBranch, openDecision', () => {
+  beforeEach(async () => { await readWork(); onScreen(); });
+
+  it('a branch just made opens in the Bots area over what it was made from', () => {
+    openBotTask('home');
+    openNewBotBranch('task-branch', 'travel');
+    expect(areas).toEqual(['bots']);
+    expect(pages()).toEqual(['task:home', 'conversation:task-branch']);
+  });
+
+  /** The reply of `nodeId` that opened "Comment drafts survive a restart". */
+  const openedIn = async (nodeId: string) => {
+    release();
+    resetWorkStoreForTests();
+    api.fetchBotsSnapshot.mockResolvedValue({ ...snapshot, tasks: snapshot.tasks.map((task) => (task.id === 'drafts' ? { ...task, from: { nodeId, messageId: 'm1' } } : task)) });
+    await readWork();
   };
-  const parentOf = (nodeId: string) => PARENTS[nodeId];
+  const which = decision('d1', 'front', 'Which?', { taskId: 'show' });
 
-  it('knows a Bot’s main chat and a task’s session', () => {
-    expect(botDestinationIn(store, 'builder-main', parentOf)).toEqual({ kind: 'main', botId: 'builder' });
-    expect(botDestinationIn(store, 'review-session', parentOf)).toEqual({ kind: 'task', botId: 'reviewer', task: TASK });
+  it('a question opens in the conversation that has its task’s card, with nothing on the right', async () => {
+    await openedIn('n-builder');
+    const heard = vi.fn();
+    const stop = subscribeDecisionOpened(heard);
+    openDecision(which);
+    expect(getBotRoute()).toMatchObject({ botId: 'builder', decisionId: 'd1', side: [] });
+    // Again while it is open: the route is the same, and it still comes into view.
+    openDecision(which);
+    stop();
+    expect(heard.mock.calls).toEqual([['d1'], ['d1']]);
   });
 
-  it('knows a branch by the conversation it hangs under, however deep: its Bot is that conversation’s', () => {
-    for (const nodeId of ['main-branch', 'main-branch-2']) {
-      expect(botDestinationIn(store, nodeId, parentOf)).toEqual({ kind: 'branch', botId: 'builder', nodeId });
-    }
-    for (const nodeId of ['task-branch', 'task-branch-2']) {
-      expect(botDestinationIn(store, nodeId, parentOf)).toEqual({ kind: 'branch', botId: 'reviewer', nodeId });
-    }
+  it('a task another conversation opened has no card here, unless a later reply drew one', async () => {
+    await openedIn('n-travel');
+    openDecision(which);
+    expect(getBotRoute()).toMatchObject({ botId: 'builder', side: [{ kind: 'task', taskId: 'drafts', stepId: 'show' }] });
+    openDecision(which, (nodeId) => nodeId === 'n-builder');
+    expect(getBotRoute()).toMatchObject({ botId: 'builder', decisionId: 'd1', side: [] });
   });
 
-  it('opens the task for a conversation its row lists that hangs under no Bot conversation here', () => {
-    expect(botDestinationIn(store, 'linked-in-pages', parentOf)).toEqual({ kind: 'task', botId: 'reviewer', task: TASK });
-    expect(botDestinationIn(store, 'linked-in-pages')).toEqual({ kind: 'task', botId: 'reviewer', task: TASK });
+  it('a question of a task with no card opens its top task at the step that asks, beside that task’s Bot', () => {
+    openDecision(decision('d1', 'front', 'Which?', { taskId: 'show' }));
+    expect(getBotRoute()).toMatchObject({ botId: 'builder', decisionId: 'd1', side: [{ kind: 'task', taskId: 'drafts', stepId: 'show' }] });
   });
 
-  it('is no Bot’s: an ordinary conversation, its branch, one that names itself as its parent', () => {
-    for (const nodeId of ['ordinary', 'ordinary-branch', 'loop']) expect(botDestinationIn(store, nodeId, parentOf)).toBeNull();
-    expect(botDestinationIn(store, 'main-branch')).toBeNull();
+  it('a question with no task opens the conversation it was asked in: the Bot’s own, or one beside it', () => {
+    openDecision(decision('d2', 'travel', 'Which?'));
+    expect(getBotRoute()).toMatchObject({ botId: 'travel', decisionId: 'd2', side: [] });
+    openDecision(decision('d3', 'travel', 'Which?', { nodeId: 'run-1' }));
+    expect(getBotRoute()).toMatchObject({ botId: 'travel', decisionId: 'd3', side: [{ kind: 'conversation', nodeId: 'run-1' }] });
   });
 });
