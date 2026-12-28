@@ -27,7 +27,6 @@ import { randomUUID } from 'node:crypto';
 import {
   THREAD_MESSAGE_MAX_CHARS,
   type MichiConversationStart,
-  type ProgressCardDto,
   type StartedFromSource,
   michiNodeMarkdownLink,
   resolveDelegationProfile,
@@ -56,7 +55,7 @@ import { resolveDelegationThreadProfile, resolveNewThreadProfile } from '../thre
 import { effectiveDelegationPolicyForWorkspace } from '../delegationPolicies';
 import { customAgentsFeature } from '../customAgentsFeatureGate';
 import { writeNodeServiceTier } from '../chatServiceTier';
-import { createProgressCard } from '../pages/progressCards';
+import { recordStartedConversation } from '../pages/startedConversations';
 import { startTemporaryConversation } from '../memory/memoryService';
 import { isTemporaryChat } from '../memory/temporaryChat';
 import { CodedToolError, codedErrorResult, jsonResult, type McpTextResult } from '../../agents/tools/types';
@@ -395,7 +394,7 @@ export function refusalText(result: McpTextResult): string {
  * turn begins afterwards, and `begun` settles then, rejecting with the
  * reason it did not begin (a session that never opened removed the
  * conversation, as startConversationTool does). Michi does not follow it
- * and it has no progress card. Rejects with the refusal's message when it
+ * and it has no page of origin. Rejects with the refusal's message when it
  * created nothing.
  */
 export async function startConversationInBackground(
@@ -432,27 +431,27 @@ export async function startConversationTool(
   const { ownerUserId, workspace, request, nodeId, treeId, now, profile, worktree } = made.created;
   const followed = options.follow === false ? false : followStartedConversation(caller, { workspaceId: workspace.id, nodeId, title: request.title, now });
 
-  let progressCard: ProgressCardDto | null = null;
+  let startedFromPageId: string | null = null;
   if (request.pageId) {
     try {
-      progressCard = createProgressCard({ ownerUserId, threadNodeId: nodeId, startedFromPageId: request.pageId });
+      recordStartedConversation({ ownerUserId, threadNodeId: nodeId, startedFromPageId: request.pageId });
+      startedFromPageId = request.pageId;
     } catch (error) {
-      log.warn('chat', 'Meta agent conversation has no progress card', { nodeId, error: error instanceof Error ? error.message : String(error) });
+      log.warn('chat', 'Meta agent conversation has no page of origin', { nodeId, error: error instanceof Error ? error.message : String(error) });
     }
   }
   const conversation: MichiConversationStart = {
     kind: 'michiConversationStart',
     nodeId, treeId, workspaceId: workspace.id, workspaceName: workspace.name, title: request.title,
-    runtimeId: begun.runtimeId, modelId: profile.modelId, startedFromPageId: progressCard ? request.pageId : null,
+    runtimeId: begun.runtimeId, modelId: profile.modelId, startedFromPageId,
   };
   return jsonResult({
     status: begun.kind,
     conversation,
-    ...(progressCard ? { progressCard } : {}),
     ...(worktree ? { worktree: { branch: worktree.branch } } : {}),
     next: `The conversation runs on its own. Tell the user it started and link it as ${michiNodeMarkdownLink(request.title, nodeId)}; `
       + (worktree ? `it works on its own branch \`${worktree.branch}\` in a separate worktree, so the user's checkout is untouched. ` : '')
-      + 'they follow it from its progress card or the conversation page. Do not do its work yourself. '
+      + 'they follow it from the conversation page. Do not do its work yourself. '
       + (followed
         ? 'Its replies come back to you as worker reports; when it needs a next step the user asks for, send it with companion_session_send.'
         : 'Do not message it.'),

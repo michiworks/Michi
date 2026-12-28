@@ -400,10 +400,12 @@ export async function openScriptChat(page: Page, run: WorkflowRunDtoV1, opts: {
   return { message, requests, errors, feed };
 }
 
-/** Open the Background work drawer from the run under the reply (its one line once it ended, its card until then): a row opened in place has the way there. */
+/** Open the Background work drawer from the run under the reply (its one line once it ended, its card until then): what is opened in place has the way there. */
 export async function openDrawerCard(page: Page, message: Locator): Promise<{ drawer: Locator; card: Locator }> {
-  await message.getByTestId('workflow-run-line').or(message.getByTestId('workflow-run-card')).locator('button[aria-expanded]').first().click();
-  await message.getByRole('button', { name: 'Open in Background work' }).click();
+  const open = message.getByRole('button', { name: 'Open in Background work' });
+  // A seat that waits for the person or failed already stands open.
+  if (!(await open.isVisible())) await message.getByTestId('workflow-run-line').or(message.getByTestId('workflow-run-card')).locator('button[aria-expanded]').first().click();
+  await open.click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   await expect(drawer).toBeVisible();
   const card = drawer.getByTestId('background-work-workflow');

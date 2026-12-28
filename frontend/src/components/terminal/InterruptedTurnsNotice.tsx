@@ -1,5 +1,5 @@
 import { useOverlaySwap } from '../ui/useOverlaySwap';
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, useIsPresent } from 'motion/react';
 import { toast } from 'sonner';
 import { useChatActions, useChatProjects } from '../../state/chatStore';
@@ -18,9 +18,8 @@ import {
 } from '../../services/api/interruptedTurns';
 import { interruptedTurnKey, interruptedTurnState } from './interruptedTurnsModel';
 import { Button } from '../ui/controls';
-import { NoticeHeader, NoticeMotion, NoticeTab, shrinkOnEscape, useAnnounceNew, useNoticeMinimized } from './shellNoticeParts';
+import { NoticeHeader, NoticeMotion, NoticeTab, shrinkOnEscape, useAnnounceNew, useNoticeMinimized, useNoticeRowFocus } from './shellNoticeParts';
 import { CloseIcon, PauseIcon } from './icons';
-import { focusPaneComposer } from './paneFocus';
 
 /** What Resume does, on hover: the notice keeps its words to the actions. */
 const RESUME_HINT = 'Carries the task on from its saved output; does not send the request again';
@@ -115,39 +114,7 @@ export default function InterruptedTurnsNotice() {
   const phone = usePhoneLayout();
   const { minimized, minimize, expand, focus, focusDone } = useNoticeMinimized(keys, { storageKey: 'interrupted', startShrunk: phone });
   useAnnounceNew(keys, () => `Interrupted: ${keys.length} ${keys.length === 1 ? 'task' : 'tasks'}`);
-  /** The row the keyboard moves to once the one it was on leaves the list. */
-  const [focusRow, setFocusRow] = useState<string | null>(null);
-  const list = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    if (!focusRow) return;
-    const row = [...(list.current?.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find((el) => el.dataset.rowKey === focusRow);
-    row?.querySelector<HTMLElement>('.interrupted-notice-resume')?.focus();
-    setFocusRow(null);
-  }, [focusRow, keys]);
-
-  // Resume all and Dismiss all can take away the button they were pressed
-  // on, or the whole card. Focus then goes, in the commit that follows, to a
-  // row still listed, else the next shell notice, else the composer (ST-10).
-  const footFocusRef = useRef(false);
-  const [, setFootActions] = useState(0);
-  const footAction = (run: () => void) => {
-    footFocusRef.current = true;
-    setFootActions((count) => count + 1);
-    run();
-  };
-  useLayoutEffect(() => {
-    if (!footFocusRef.current) return;
-    footFocusRef.current = false;
-    const live = (el: Element | null | undefined) => !!el && el.isConnected && !el.closest('[inert]');
-    const active = document.activeElement;
-    if (active !== document.body && live(active)) return;
-    const row = list.current?.querySelector<HTMLElement>('.interrupted-notice-resume');
-    const notice = [...document.querySelectorAll<HTMLElement>('.shell-notices .shell-notice-title, .shell-notices .shell-notice-tab')]
-      .find((el) => live(el) && !el.closest('.shell-notice--interrupted'));
-    const target = live(row) ? row : notice;
-    if (target) target.focus();
-    else focusPaneComposer([...document.querySelectorAll<HTMLElement>('.terminal-pane')].find((pane) => pane.dataset.nodeId === focusedNodeId));
-  });
+  const { list, focusAfter, keepFocus } = useNoticeRowFocus({ keys, card: '.shell-notice--interrupted', focusedNodeId });
 
   const settle = useCallback((key: string, on: boolean) => {
     setSettled((previous) => {
@@ -205,12 +172,9 @@ export default function InterruptedTurnsNotice() {
     if (left.length > 0) toast.error(`Not loaded here yet, open to resume: ${left.slice(0, 2).map((title) => `“${title}”`).join(', ')}${left.length > 2 ? ` and ${left.length - 2} more` : ''}.`);
   }, [outcomes, resumeLastTurn, settle]);
 
-  const dismiss = useCallback((targets: readonly InterruptedTurn[]) => {
+  const dismiss = (targets: readonly InterruptedTurn[]) => {
     // One row leaving: the keyboard goes on to the next one (or the one before).
-    if (targets.length === 1) {
-      const at = keys.indexOf(interruptedTurnKey(targets[0]));
-      setFocusRow(keys[at + 1] ?? keys[at - 1] ?? null);
-    }
+    if (targets.length === 1) focusAfter(interruptedTurnKey(targets[0]));
     for (const item of targets) settle(interruptedTurnKey(item), true);
     void Promise.allSettled(targets.map((item) => dismissInterruptedTurn(item))).then((results) => {
       const failed = targets.filter((_, index) => results[index].status === 'rejected');
@@ -218,7 +182,7 @@ export default function InterruptedTurnsNotice() {
       for (const item of failed) settle(interruptedTurnKey(item), false);
       toast.error(failed.length === 1 ? `Could not dismiss “${failed[0].title}”.` : `Could not dismiss ${failed.length} tasks.`);
     });
-  }, [settle, keys]);
+  };
 
   const rows = showAll ? visible : visible.slice(0, COLLAPSED_ROWS);
   const hidden = visible.length - rows.length;
@@ -268,7 +232,7 @@ export default function InterruptedTurnsNotice() {
                 </ul>
                 <div className="shell-notice-foot">
                   {visible.length > 1 && (
-                    <Button variant="primary" size="decision" title={RESUME_HINT} aria-describedby={hintId} onClick={() => footAction(() => resumeAll(visible))}>
+                    <Button variant="primary" size="decision" title={RESUME_HINT} aria-describedby={hintId} onClick={() => keepFocus(() => resumeAll(visible))}>
                       Resume all
                     </Button>
                   )}
@@ -277,7 +241,7 @@ export default function InterruptedTurnsNotice() {
                       {showAll ? 'Fewer' : `All ${visible.length}`}
                     </Button>
                   )}
-                  <Button variant="ghost" size="decision" className="shell-notice-end" onClick={() => footAction(() => dismiss(visible))}>
+                  <Button variant="ghost" size="decision" className="shell-notice-end" onClick={() => keepFocus(() => dismiss(visible))}>
                     {visible.length === 1 ? 'Dismiss' : 'Dismiss all'}
                   </Button>
                 </div>
@@ -331,7 +295,7 @@ function InterruptedRow({ item, hintId, showWorkspace, onResume, onOpen, onDismi
           {showWorkspace && item.workspaceName ? `${item.workspaceName} · ` : ''}{relativeTime(item.interruptedAt)}
         </span>
       </span>
-      <Button size="sm" className="interrupted-notice-resume" title={RESUME_HINT} aria-label={`Resume ${item.title}`} aria-describedby={hintId} onClick={() => onResume(item)}>
+      <Button size="sm" data-row-action title={RESUME_HINT} aria-label={`Resume ${item.title}`} aria-describedby={hintId} onClick={() => onResume(item)}>
         Resume
       </Button>
       <button type="button" className="t-icon-btn shell-notice-icon interrupted-notice-dismiss" aria-label={`Dismiss ${item.title}`} title="Dismiss" onClick={() => onDismiss(item)}>

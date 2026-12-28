@@ -48,39 +48,46 @@ function card(props: Partial<React.ComponentProps<typeof DelegationPolicyCard>> 
 
 const texts = (root: HTMLElement, selector: string) => Array.from(root.querySelectorAll(selector)).map((node) => node.textContent);
 
+const rules = () => screen.getAllByTestId('delegation-rule');
+const line = (seat: HTMLElement) => [seat.querySelector('.seat__title'), seat.querySelector('.seat__second'), seat.querySelector('.seat__end')].map((part) => part?.textContent);
+/** An opened rule's facts, label by label. */
+const facts = (seat: HTMLElement) => {
+  if (seat.getAttribute('aria-expanded') !== 'true') fireEvent.click(seat);
+  const body = document.getElementById(seat.getAttribute('aria-controls')!)!;
+  return Object.fromEntries(Array.from(body.querySelectorAll('dt'), (term) => [term.textContent, term.nextElementSibling!.textContent]));
+};
+
 beforeEach(() => { vi.clearAllMocks(); });
 
 describe('DelegationPolicyCard', () => {
-  it('says where a new policy applies, each rule as a route, the limits and what built-in subagents do', () => {
+  it('says where a new policy applies, each rule as a seat, the limits and what built-in subagents do', () => {
     const onConfirm = vi.fn();
     const onDiscard = vi.fn();
     render(card({ onConfirm, onDiscard }));
     const root = screen.getByTestId('delegation-policy-card');
-    // The kind is the article's name and the icon's tip, not an eyebrow; "Needs you" is the chip and the left bar.
+    // "Needs you" is the yellow dot before the title, and is spoken.
     expect(root.getAttribute('aria-label')).toBe('Delegation policy for this workspace, needs you');
-    expect(root.querySelector('.eb')).toBeNull();
     expect(root.querySelector('.title')?.textContent).toBe('Delegation · This workspace');
-    expect(root.querySelector('.run-chip')?.textContent).toBe('Needs you');
+    expect(root.querySelector('.seat-ground__head')!.firstElementChild!.textContent).toBe('Needs you');
+    expect(root.querySelector('.run-chip')).toBeNull();
     expect(root.querySelector('.gmeta')).toBeNull();
-    // Each rule is a route: the task as a tag, then the model's avatar and name, then a pill for what is not default.
-    const routes = within(root).getAllByTestId('delegation-rule');
-    expect(routes.map((route) => route.querySelector('.dp-tag')?.textContent)).toEqual(['Simple research', 'Simple exec']);
-    expect(routes.map((route) => route.querySelector('.dp-model')?.textContent)).toEqual(['GPT-6.1 Sol', 'GPT-6.1 Sol']);
-    expect(routes.map((route) => route.querySelector('.dp-target')?.getAttribute('title'))).toEqual(['Codex GPT-6.1 Sol', 'Codex GPT-6.1 Sol']);
-    expect(routes.every((route) => route.querySelector('.dp-target .mm-avatar'))).toBe(true);
-    expect(routes.map((route) => texts(route as HTMLElement, '.dp-line .mm-pill'))).toEqual([
-      ['Extra high', 'Ultrafast', 'Read-only'],
-      ['Extra high', 'Ultrafast', 'Git worktree'],
+    // Each rule is a seat: the model's avatar, the task, then where it goes and what it may do.
+    expect(rules().map(line)).toEqual([
+      ['Simple research', 'GPT-6.1 Sol · Extra high · Ultrafast · Read-only', ''],
+      ['Simple exec', 'GPT-6.1 Sol · Extra high · Ultrafast · Git worktree', ''],
     ]);
-    // The pill leads with the tier's glyph; hover says what the tier does.
-    expect(routes.map((route) => route.querySelector('.mm-pill[data-access] svg') !== null)).toEqual([true, true]);
-    expect(routes[1].querySelector('.mm-pill[data-access]')?.getAttribute('title')).toBe('Edits a copy without ignored files. Changes land after review.');
-    expect(texts(root, '.dp-when')).toEqual(['One clear question, nothing to change']);
-    // The limits and the built-in subagents' mode are pills at the foot; Claude's own subagents are not a default here.
-    const defaults = root.querySelector('[data-testid="delegation-defaults"]') as HTMLElement;
-    expect(texts(defaults, '.mm-pill')).toEqual(['3 at once per chat', '10 min per run', 'Built-in subagents: Use routes']);
-    expect(defaults.querySelector('.is-default')).toBeNull();
+    expect(rules().every((seat) => seat.querySelector('.seat__lead .mm-avatar'))).toBe(true);
+    // It opens in place to when it applies and what its access means.
+    expect(facts(rules()[0])).toEqual({
+      When: 'One clear question, nothing to change', 'Runs on': 'Codex GPT-6.1 Sol · Extra high · Ultrafast', Access: 'Reads the workspace folder. Changes nothing.',
+    });
+    expect(facts(rules()[1])).toEqual({
+      'Runs on': 'Codex GPT-6.1 Sol · Extra high · Ultrafast', Access: 'Edits a copy without ignored files. Changes land after review.',
+    });
+    expect(texts(root.querySelector('[data-testid="delegation-defaults"]') as HTMLElement, 'span')).toEqual(['3 at once per chat', '10 min per run', 'Built-in subagents: Use routes']);
     expect(within(root).queryByText('Changes')).toBeNull();
+    // No policy is saved here, so nothing is new or changed against one.
+    expect(rules().map((seat) => seat.querySelector('.seat__end')?.textContent)).toEqual(['', '']);
     expect(screen.getByRole('button', { name: 'Save rules' }).className).toContain('ui-btn--primary');
     expect(screen.getByRole('button', { name: 'Discard' }).className).toContain('ui-btn--ghost');
     fireEvent.click(screen.getByRole('button', { name: 'Save rules' }));
@@ -91,18 +98,18 @@ describe('DelegationPolicyCard', () => {
   it.each([
     { access: 'worktree' as const, writable: ['docs'], label: 'Git worktree · 1 folder' },
     { access: 'folder' as const, writable: ['docs', 'e2e/specs'], label: 'Workspace folder · 2 folders' },
-  ])('a narrowed route’s pill reads $label and lists the paths', ({ access, writable, label }) => {
+  ])('a narrowed rule reads $label, and opens to its folders and the ones saved before', ({ access, writable, label }) => {
     const policy: DelegationPolicyBodyV1 = { ...POLICY, rules: [{ ...POLICY.rules[0], access, writable }] };
     render(card({ draft: draft({ policy }), current: saved({ ...policy, rules: [{ ...policy.rules[0], writable: ['src'] }] }) }));
-    const pill = screen.getByTitle(writable.join(', '));
-    expect(pill.textContent).toBe(label);
-    expect(pill.getAttribute('data-access')).toBe(access);
+    const [seat] = rules();
+    expect(seat.querySelector('.dp-target__access')?.textContent).toBe(` · ${label}`);
+    expect(seat.getAttribute('data-access')).toBe(access);
     expect(screen.queryByText('Same as the saved policy')).toBeNull();
-    // The change line says what it was narrowed to before, by count.
-    expect(screen.getByTestId('delegation-policy-card').querySelector('.dp-was')?.textContent).toContain(`${label.split(' · ')[0]} · 1 folder`);
+    expect(seat.querySelector('.seat__end')?.textContent).toBe('Changed');
+    expect(facts(seat)).toMatchObject({ Folders: writable.join(', '), Was: `Codex GPT-6.1 Sol · Extra high · Ultrafast · ${label.split(' · ')[0]} · 1 folder (src)` });
   });
 
-  it('each tier’s pill is its glyph and name; Full access says what still asks, in quiet ink', () => {
+  it('each rule says its access; Full access opens to what still asks', () => {
     const rule = POLICY.rules[0];
     const policy: DelegationPolicyBodyV1 = { ...POLICY, rules: [
       { ...rule, taskClass: 'research', access: 'read', when: undefined },
@@ -111,23 +118,19 @@ describe('DelegationPolicyCard', () => {
       { ...rule, taskClass: 'machine_setup', access: 'full', when: undefined },
     ] };
     render(card({ draft: draft({ policy }) }));
-    const pills = Array.from(screen.getByTestId('delegation-policy-card').querySelectorAll<HTMLElement>('.mm-pill[data-access]'));
-    expect(pills.map((pill) => [pill.dataset.access, pill.textContent])).toEqual([
-      ['read', 'Read-only'], ['worktree', 'Git worktree'], ['folder', 'Workspace folder'], ['full', 'Full access'],
+    expect(rules().map((seat) => [seat.dataset.access, seat.querySelector('.dp-target__access')?.textContent])).toEqual([
+      ['read', ' · Read-only'], ['worktree', ' · Git worktree'], ['folder', ' · Workspace folder'], ['full', ' · Full access'],
     ]);
-    expect(pills.every((pill) => pill.querySelector('svg'))).toBe(true);
-    const notes = screen.getAllByText('Sending, pushing, publishing and deleting still ask you.');
-    expect(notes).toHaveLength(1);
-    expect(notes[0].closest('[data-testid="delegation-rule"]')?.querySelector('.dp-tag')?.textContent).toBe('Machine setup');
+    expect(rules().map((seat) => facts(seat)['Still asks'])).toEqual([undefined, undefined, undefined, 'Sending, pushing, publishing and deleting still ask you.']);
   });
 
-  it('quotes the guidance and shows the defaults as dashed pills', () => {
+  it('quotes the guidance and says the defaults at the foot', () => {
     const plain: DelegationPolicyBodyV1 = { ...POLICY, nativeSubagents: 'prompt', limits: {}, guidance: 'Prefer Codex for anything that needs a shell.' };
     render(card({ draft: draft({ policy: plain }) }));
     const root = screen.getByTestId('delegation-policy-card');
     expect(root.querySelector('blockquote.dp-guidance')?.textContent).toBe('Prefer Codex for anything that needs a shell.');
     const defaults = root.querySelector('[data-testid="delegation-defaults"]') as HTMLElement;
-    expect(texts(defaults, '.mm-pill.is-default')).toEqual(['No limits', 'Built-in subagents allowed']);
+    expect(texts(defaults, 'span')).toEqual(['No limits', 'Built-in subagents allowed']);
   });
 
   it('lists what it changes in the saved policy; while answering both buttons wait, and a transcript only shows it', () => {
@@ -135,9 +138,11 @@ describe('DelegationPolicyCard', () => {
     const { rerender } = render(card({ draft: over, current: saved(), pending: 'confirm', error: 'Could not save. Try again.' }));
     const root = screen.getByTestId('delegation-policy-card');
     expect(root.querySelector('.gmeta')?.textContent).toBe('Replaces version 2');
+    // A rule that differs says so on its seat, and opens to what is saved now; what no seat shows is listed.
+    expect(rules().map((seat) => seat.querySelector('.seat__end')?.textContent)).toEqual(['Changed', 'New']);
+    expect(facts(rules()[0]).Was).toBe('Codex GPT-6.1 Sol · High · Read-only');
+    expect(facts(rules()[1])).not.toHaveProperty('Was');
     expect(Array.from(root.querySelectorAll('.dp-changes li')).map((item) => [item.getAttribute('data-kind'), item.textContent])).toEqual([
-      ['changed', 'ChangedSimple research → Codex GPT-6.1 Sol · Extra high · Ultrafast · Read-only (was Codex GPT-6.1 Sol · High · Read-only)'],
-      ['added', 'AddedSimple exec → Codex GPT-6.1 Sol · Extra high · Ultrafast · Git worktree'],
       ['removed', 'RemovedReview → Claude · Read-only'],
       ['native', 'ChangedBuilt-in subagents: Allowed → Use routes'],
       ['limits', 'ChangedLimits: None → 3 at once per chat · 10 min per run'],
@@ -148,16 +153,20 @@ describe('DelegationPolicyCard', () => {
     rerender(card({ draft: over, current: saved({ ...POLICY }) }));
     expect(within(screen.getByTestId('delegation-policy-card')).getByText('Same as the saved policy')).toBeTruthy();
     rerender(card({ draft: over, current: saved({ ...POLICY, rules: [{ ...POLICY.rules[0], when: 'Lookups' }, POLICY.rules[1]] }) }));
-    expect(screen.getByTestId('delegation-policy-card').querySelector('.dp-changes')?.textContent).toBe('ChangedWhen simple research applies');
+    expect(rules().map((seat) => seat.querySelector('.seat__end')?.textContent)).toEqual(['Changed', '']);
+    expect(facts(rules()[0])).toMatchObject({ When: 'One clear question, nothing to change', 'Was for': 'Lookups' });
+    expect(facts(rules()[0])).not.toHaveProperty('Was');
+    expect(screen.getByTestId('delegation-policy-card').querySelector('.dp-changes')).toBeNull();
     // The user turned the saved one off: confirming turns delegation back on.
     rerender(card({ draft: over, current: saved({ ...POLICY, enabled: false }) }));
     expect(screen.getByTestId('delegation-policy-card').querySelector('.dp-changes')?.textContent).toBe('OnTurns delegation back on');
     // Saved again since it was proposed: the backend would refuse Confirm.
     rerender(card({ draft: over, current: saved({ revision: 3 }) }));
     expect(screen.getByTestId('delegation-policy-card').querySelector('.gmeta')?.textContent).toBe(POLICY_CHANGED);
-    expect(screen.getAllByRole('button').map(visibleText)).toEqual(['Discard']);
+    const answers = () => screen.getAllByRole('button').filter((button) => !button.matches('.seat')).map(visibleText);
+    expect(answers()).toEqual(['Discard']);
     rerender(card({ readOnly: true }));
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(answers()).toEqual([]);
   });
 
   it('shows the profiles no rule uses, which spawn_agent can run by name, and counts them as changes', () => {
@@ -165,7 +174,7 @@ describe('DelegationPolicyCard', () => {
     const { rerender } = render(card({ draft: draft({ policy, baseRevision: 2 }), current: saved({ ...POLICY }) }));
     const root = () => screen.getByTestId('delegation-policy-card');
     const profiles = within(root()).getAllByTestId('delegation-profile');
-    expect(profiles.map((profile) => [profile.querySelector('.dp-tag')?.textContent, profile.querySelector('.dp-model')?.textContent, texts(profile as HTMLElement, '.mm-pill')])).toEqual([['big', 'Claude', ['High']]]);
+    expect(profiles.map(line)).toEqual([['big', 'Claude · High', '']]);
     expect(texts(root(), '.dp-changes li')).toEqual(['AddedProfile big → Claude · High']);
     rerender(card({ draft: draft({ policy, baseRevision: 2 }), current: saved({ ...POLICY, profiles: { ...policy.profiles, big: { runtimeId: 'claude', reasoning: 'low' }, old: { runtimeId: 'codex' } } }) }));
     expect(texts(root(), '.dp-changes li')).toEqual(['ChangedProfile big → Claude · High (was Claude · Low)', 'RemovedProfile old → Codex']);

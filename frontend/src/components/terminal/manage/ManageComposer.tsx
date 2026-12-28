@@ -37,7 +37,7 @@ import { ComposerShell } from '../ComposerShell';
 import './ManageComposer.css';
 import { PaneComposerToolbarLeft, switchModelAnchor, type PaneMenuAnchor } from '../PaneComposerToolbarLeft';
 import { ComposerModelTrigger } from '../ComposerModelTrigger';
-import { resolveComposerModel, resolveComposerReasoning } from '../composerReasoning';
+import { resolveComposerModel } from '../composerReasoning';
 import { PaneAgentMenus } from '../PaneAgentMenus';
 import { PaneComposerActions } from '../PaneComposerActions';
 import { useDictationControls, useFocusWithin } from '../composerDictation';
@@ -68,7 +68,7 @@ type ComposerDraft = { value: string; mentions: MentionRecord[]; slash?: SlashPi
 
 // In-memory draft survives unmount within a session, but successful sends
 // reset it. Cleared on full reload.
-const composerDrafts = new Map<string, ComposerDraft>();
+let homeDraft: ComposerDraft | undefined;
 const draftPermissionModes = new Map<string, import('michi-shared').ChatPermissionChoice>();
 // Pre-picked agent, sticky across unmounts and app restarts. The session
 // copy keeps the pick while agent status is still loading; once the runtime
@@ -85,7 +85,7 @@ const homeDraftServiceTiers = new Map<string, string | null>();
 
 /** @testonly */
 export function __resetManageComposerSessionStateForTests(options: { keepPersisted?: boolean } = {}) {
-  composerDrafts.clear();
+  homeDraft = undefined;
   draftPermissionModes.clear();
   homeDraftUltracode = false;
   homeDraftServiceTiers.clear();
@@ -113,8 +113,6 @@ function rememberModePick(backendConnectionId: string, runtimeId: string | undef
 }
 
 interface Props {
-  /** Create a follow-up from this digest instead of a new root thread. */
-  parentNodeId?: string;
   /** Fixed workspace target. Omit on Home where the user picks via the chip. */
   workspaceId?: string;
   /** Display name for fixed-workspace mode. Falls back to active project name. */
@@ -134,7 +132,7 @@ interface Props {
    * Show the agent (⎇) chip so the user can pre-pick an agent before the
    * thread exists. The pick is applied to the new thread's session on send.
    * Off by default — entry points that create a conversation on submit
-   * (Home or digest follow-ups) can enable it.
+   * (Home) can enable it.
    */
   enableAgentSelect?: boolean;
   /**
@@ -148,10 +146,10 @@ interface Props {
   /**
    * Home's temporary-chat switch is on: the new thread starts as a temporary
    * chat (memory off), its composer is dashed, and the send turns the switch
-   * off. Ignored for a digest follow-up.
+   * off.
    */
   temporary?: boolean;
-  /** After a send; `nodeId` is the thread a top-level send made (none for a follow-up). */
+  /** After a send; `nodeId` is the thread the send made. */
   onSubmitted: (nodeId?: string) => void;
 }
 
@@ -205,31 +203,21 @@ function useToolbarLayout(
   return layout;
 }
 
-const ManageComposer = React.forwardRef<ManageComposerHandle, Props>(function ManageComposer(props, ref) {
-  const scope = props.parentNodeId ? `${props.workspaceId ?? ''}:${props.parentNodeId}` : '__manage__';
-  return <ScopedManageComposer key={scope} {...props} handleRef={ref} />;
-});
-export default ManageComposer;
-
-function ScopedManageComposer({
-  parentNodeId,
+const ManageComposer = React.forwardRef<ManageComposerHandle, Props>(function ManageComposer({
   workspaceId: fixedWorkspaceId,
   toolbarLeftPrefix,
   trayBelow,
   enableAgentSelect = false,
   toolbarCompaction,
-  temporary: temporaryProp = false,
+  temporary = false,
   onSubmitted,
-  handleRef,
-}: Props & { handleRef: React.ForwardedRef<ManageComposerHandle> }) {
-  const temporary = temporaryProp && !parentNodeId;
+}, handleRef) {
   const toolbarRef = useRef<HTMLDivElement>(null);
   const { tier: toolbarTier, tray } = useToolbarLayout(toolbarRef, toolbarCompaction, trayBelow);
   const {
     activeProject,
     selectProject,
     createThread,
-    createChildChat,
     sendMessage,
     setChatUltracode,
     setChatServiceTier,
@@ -249,18 +237,17 @@ function ScopedManageComposer({
   const usesActiveBackend = workspaceBackendApiBase(workspaceId) === activeBackendApiBase();
   const customAgentsEnabled = agentStatus?.customAgentsEnabled === true;
 
-  const draftKey = parentNodeId ? `${workspaceId}:${parentNodeId}` : '__manage__';
   const [draft, setDraftState] = useState<ComposerDraft>(
-    () => composerDrafts.get(draftKey) ?? { value: '', mentions: [] },
+    () => homeDraft ?? { value: '', mentions: [] },
   );
   const draftRef = useRef<ComposerDraft>(draft);
   const storeDraft = useCallback(
     (next: ComposerDraft) => {
       draftRef.current = next;
-      composerDrafts.set(draftKey, next);
+      homeDraft = next;
       setDraftState(next);
     },
-    [draftKey],
+    [],
   );
   const setDraft = useCallback(({ value, mentions }: ComposerDraft) => {
     const slash = draftRef.current.slash;
@@ -272,7 +259,7 @@ function ScopedManageComposer({
 
   const [agentMenu, setAgentMenu] = useState<PaneMenuAnchor | null>(null);
   const [modelMenu, setModelMenu] = useState<PaneMenuAnchor | null>(null);
-  const permissionDraftKey = `${workspaceId}:${parentNodeId ?? '__new__'}`;
+  const permissionDraftKey = `${workspaceId}:__new__`;
   const [, setPermissionModeRevision] = useState(0);
   const permissionMode = draftPermissionModes.get(permissionDraftKey) ?? 'ask';
   const setPermissionMode = (mode: import('michi-shared').ChatPermissionChoice) => {
@@ -317,7 +304,7 @@ function ScopedManageComposer({
     homeDraftUltracode = enabled;
     setUltracodeDraftState(enabled);
   };
-  const ultracode = !parentNodeId && !pendingPrimaryAgent ? { enabled: ultracodeDraft } : undefined;
+  const ultracode = !pendingPrimaryAgent ? { enabled: ultracodeDraft } : undefined;
   // An absent draft follows the backend preference. An explicit null requests standard speed.
   const speedBackend = backendConnectionIdForWorkspace(workspaceId);
   const defaultServiceTier = usesActiveBackend ? agentStatus?.defaultServiceTier ?? null : null;
@@ -329,7 +316,7 @@ function ScopedManageComposer({
     setSpeedRevision((revision) => revision + 1);
   };
   const homeSpeed = serviceTierDraft === undefined ? defaultServiceTier : serviceTierDraft;
-  const serviceTier = !parentNodeId && !pendingPrimaryAgent ? homeSpeed : undefined;
+  const serviceTier = !pendingPrimaryAgent ? homeSpeed : undefined;
 
   useEffect(() => {
     setPendingPrimaryAgentState(workspaceId ? manageStickyPrimaryAgent.get(workspaceId) : undefined);
@@ -426,7 +413,6 @@ function ScopedManageComposer({
   const fullAccess = declaredFullAccess(agentStatus);
   const effectivePermissionMode = chatPermissionChoiceForRuntime(permissionMode, permissionRuntime, approveRuntimeIds.includes(permissionRuntime), fullAccess);
   // What the picker shows, which a send follows.
-  const composerEffort = resolveComposerReasoning(picker.binding, agentStatus, picker.capabilities, picker.models, picker.providers);
   const shownCapabilities = picker.capabilities
     ?? (picker.binding.runtime === agentStatus?.runtime ? agentStatus.capabilities : null);
   // Held before the send, as in a chat: images the new thread's model can't
@@ -524,7 +510,7 @@ function ScopedManageComposer({
 
   // The new-thread composer also takes words sent from elsewhere (the
   // palette's "New thread: …"), as a card's prompt arrives.
-  useEffect(() => (draftKey === '__manage__' ? receiveHomeDraft(insert) : undefined), [draftKey, insert]);
+  useEffect(() => receiveHomeDraft(insert), [insert]);
 
   const openModelMenu = useCallback(
     (anchor: PaneMenuAnchor) => {
@@ -623,23 +609,14 @@ function ScopedManageComposer({
     const mentionsForMeta = submitDraft.mentions.length > 0
       ? submitDraft.mentions.map(m => ({ kind: m.kind, refId: m.refId, label: m.label }))
       : undefined;
-    // A digest follow-up has a parent session. Make the visible selection
-    // explicit so that session's runtime/model cannot override the chips.
-    const bindingMeta = parentNodeId && !pendingPrimaryAgent && agentStatus ? {
-      runtimeId: picker.binding.runtime,
-      providerId: picker.binding.provider,
-      modelId: picker.binding.model,
-      reasoning: composerEffort.value ?? null,
-    } : undefined;
     const slash = submitDraft.slash;
     const slashMeta = skillWorkspaceId && slashRuntimeId && raw.startsWith('/') ? {
       slashRuntimeId,
       ...(slash?.workspaceId === workspaceId && slash.runtimeId === slashRuntimeId ? { slash } : {}),
     } : undefined;
     const meta =
-      attachmentsForSend.length > 0 || mentionsForMeta || bindingMeta || slashMeta
+      attachmentsForSend.length > 0 || mentionsForMeta || slashMeta
         ? {
-            ...bindingMeta,
             ...slashMeta,
             ...(attachmentsForSend.length > 0 ? { attachments: attachmentsForSend.map((a) => ({ ...a })) } : {}),
             displayText: raw,
@@ -656,44 +633,38 @@ function ScopedManageComposer({
         backendConnectionId: pendingPrimaryAgent.backendConnectionId,
         definitionId: pendingPrimaryAgent.definition.id,
       } : undefined;
-      let madeNodeId: string | undefined;
-      if (parentNodeId) {
-        await createChildChat(parentNodeId, finalText, permissionMeta, { modeId, primaryAgent });
-      } else {
-        // A temporary chat is marked at once, so the pane opens with its marks.
-        const nodeId = await (temporary ? createThread(modeId, { temporary: true }) : createThread(modeId));
-        if (!nodeId) return;
-        madeNodeId = nodeId;
-        if (primaryAgent) {
-          bindPendingPrimaryAgent(nodeId, { workspaceId, ...primaryAgent });
-        }
-        // Saved before the first message, whose spawn reads it. Not sent
-        // when the runtime changed since the switch was turned on.
-        if (ultracode?.enabled && shownCapabilities?.ultracode === true) {
-          try {
-            await setChatUltracode(nodeId, true);
-          } catch (error) {
-            toast.error('Could not turn on Ultracode', {
-              description: `${(error as Error).message}. The chat starts without it; its model picker can turn it on.`,
-            });
-          }
-        }
-        // A model/runtime switch can leave a draft tier it no longer offers.
-        const tier = resolveComposerModel(picker.binding, agentStatus, picker.models, picker.providers)
-          ?.serviceTiers?.find((entry) => entry.id === serviceTier);
-        if (serviceTierDraft !== undefined && serviceTier !== undefined && serviceTier !== defaultServiceTier
-          && (serviceTier === null || tier)) {
-          try {
-            await setChatServiceTier(nodeId, serviceTier);
-          } catch (error) {
-            toast.error(tier ? `Could not turn on ${tier.name}` : 'Could not switch to standard speed', {
-              description: `${(error as Error).message}. The chat keeps its saved speed. You can change it in the model picker.`,
-            });
-          }
-        }
-        // Its first session is created as a temporary chat (ensure-session).
-        sendMessage(nodeId, finalText, temporary ? { ...permissionMeta, temporary: true } : permissionMeta);
+      // A temporary chat is marked at once, so the pane opens with its marks.
+      const nodeId = await (temporary ? createThread(modeId, { temporary: true }) : createThread(modeId));
+      if (!nodeId) return;
+      if (primaryAgent) {
+        bindPendingPrimaryAgent(nodeId, { workspaceId, ...primaryAgent });
       }
+      // Saved before the first message, whose spawn reads it. Not sent
+      // when the runtime changed since the switch was turned on.
+      if (ultracode?.enabled && shownCapabilities?.ultracode === true) {
+        try {
+          await setChatUltracode(nodeId, true);
+        } catch (error) {
+          toast.error('Could not turn on Ultracode', {
+            description: `${(error as Error).message}. The chat starts without it; its model picker can turn it on.`,
+          });
+        }
+      }
+      // A model/runtime switch can leave a draft tier it no longer offers.
+      const tier = resolveComposerModel(picker.binding, agentStatus, picker.models, picker.providers)
+        ?.serviceTiers?.find((entry) => entry.id === serviceTier);
+      if (serviceTierDraft !== undefined && serviceTier !== undefined && serviceTier !== defaultServiceTier
+        && (serviceTier === null || tier)) {
+        try {
+          await setChatServiceTier(nodeId, serviceTier);
+        } catch (error) {
+          toast.error(tier ? `Could not turn on ${tier.name}` : 'Could not switch to standard speed', {
+            description: `${(error as Error).message}. The chat keeps its saved speed. You can change it in the model picker.`,
+          });
+        }
+      }
+      // Its first session is created as a temporary chat (ensure-session).
+      sendMessage(nodeId, finalText, temporary ? { ...permissionMeta, temporary: true } : permissionMeta);
       setDraft({ value: '', mentions: [] });
       setPermissionMode('ask');
       // The switch was for this chat only.
@@ -701,9 +672,9 @@ function ScopedManageComposer({
       setUltracodeDraft(false);
       if (serviceTier !== undefined && serviceTierDraft !== undefined) setServiceTierDraft(undefined);
       setPendingAttachments([]);
-      onSubmitted(madeNodeId);
+      onSubmitted(nodeId);
     } catch (error) {
-      toast.error(parentNodeId ? 'Could not start digest follow-up' : 'Could not start thread', {
+      toast.error('Could not start thread', {
         description: (error as Error).message,
       });
     } finally {
@@ -758,7 +729,7 @@ function ScopedManageComposer({
     ? { backendConnectionId: projectBackend, workspaceId: projectId } : null), [projectBackend, projectId]);
 
   // Every conversation in the target workspace is @-mentionable from here.
-  // There is no "current thread" on Home or for a digest follow-up root, so
+  // There is no "current thread" here, so
   // nothing is excluded and all nodes flow through the cross-tree path
   // (grouped by thread, most recently active thread first), built when the
   // menu opens (useMentionCandidates).
@@ -790,7 +761,7 @@ function ScopedManageComposer({
   );
 
   return (
-    <div style={{ marginBottom: parentNodeId ? 0 : 18, flexShrink: 0, minWidth: 0 }} data-composer-tray={tray || undefined}
+    <div style={{ marginBottom: 18, flexShrink: 0, minWidth: 0 }} data-composer-tray={tray || undefined}
       data-temporary-chat={temporary || undefined} onFocus={focusWithin.onFocus} onBlur={focusWithin.onBlur}>
       <ComposerShell
         position="static"
@@ -823,7 +794,7 @@ function ScopedManageComposer({
             artifacts={artifacts}
             pageScope={mentionPageScope}
             getMentionCandidates={getMentionCandidates}
-            currentNodeId={parentNodeId ?? '__manage__'}
+            currentNodeId="__manage__"
             slashEntries={slashEntries}
             onSlashOpen={loadSlashCatalog}
             onSlashPick={(entry) => storeDraft({ ...draftRef.current, slash: entry ? { entry, runtimeId: slashRuntimeId, workspaceId } : undefined })}
@@ -935,4 +906,5 @@ function ScopedManageComposer({
       />
     </div>
   );
-}
+});
+export default ManageComposer;

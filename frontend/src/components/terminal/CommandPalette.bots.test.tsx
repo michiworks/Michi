@@ -29,7 +29,7 @@ vi.mock('../../state/chatStore', () => ({
         trees: [{ id: 't1', rootNodeId: 'task-session', name: 'Fix phone keyboard', createdAt: 1, lastActiveAt: 9 }] },
     ],
     selection: new Set<string>(),
-    clearSelection: vi.fn(), openPane: vi.fn(), createDigest: vi.fn(), createMergedChat: vi.fn(), createThread: vi.fn(),
+    clearSelection: vi.fn(), openPane: vi.fn(), createMergedChat: vi.fn(), createThread: vi.fn(),
     activateTree: store.activateTree, archiveTree: vi.fn(), unarchiveTree: vi.fn(),
     selectProject: store.selectProject, revealNode: store.revealNode,
   }),
@@ -44,7 +44,6 @@ vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set
 vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: store.prefs, setPref: vi.fn() }) }));
-vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 vi.mock('../../state/useNodeSearch', () => ({
   useNodeSearch: () => ({ nodes: store.searchNodes, totalNodes: store.searchNodes.length, status: 'ready' }),
 }));

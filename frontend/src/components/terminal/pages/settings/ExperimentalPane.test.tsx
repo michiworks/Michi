@@ -37,15 +37,6 @@ it('turns Agent Runs on through the backend pref, then refreshes the status that
   await waitFor(() => expect(state.refreshAgentStatus).toHaveBeenCalledTimes(1));
 });
 
-it('turns Digest on and off, a setting of this device moved here from Appearance', () => {
-  render(<ExperimentalPane />);
-  const digest = screen.getByRole('switch', { name: 'Digest' });
-  expect(digest.getAttribute('aria-checked')).toBe(String(DEFAULT_PREFS.digestEnabled));
-  fireEvent.click(digest);
-  expect(state.setPref).toHaveBeenCalledWith('digestEnabled', !DEFAULT_PREFS.digestEnabled);
-  expect(state.saveServerPref).not.toHaveBeenCalled();
-});
-
 it('keeps Workflows off until Agent Runs is on, then saves it through the backend pref', async () => {
   const { rerender } = render(<ExperimentalPane />);
   const workflows = screen.getByRole('switch', { name: 'Workflows' }) as HTMLButtonElement;

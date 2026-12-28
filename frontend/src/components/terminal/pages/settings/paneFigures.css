@@ -1,0 +1,26 @@
+/* Settings › Appearance › Panes: what a setting does, drawn (PaneFigures.tsx). */
+.dim-figure { display: inline-flex; flex: none; gap: 2px; }
+.dim-figure__pane { position: relative; width: 28px; height: 28px; overflow: hidden; border-radius: var(--ui-radius-sm); background: color-mix(in srgb, var(--term-fg) 38%, var(--term-surface)); }
+.dim-figure__pane > i { position: absolute; inset: 0; background: var(--term-recede-fill); }
+
+.pane-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 4px 0 7px; }
+.pane-modes__option {
+  position: relative;
+  display: block;
+  min-width: 0;
+  padding: 10px 8px 8px;
+  border-radius: var(--ui-radius);
+  background: var(--settings-card);
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+  line-height: 18px;
+  text-align: center;
+  cursor: pointer;
+}
+.pane-modes__option > svg { display: block; color: var(--term-fg); width: 100%; height: 52px; margin-bottom: 6px; }
+.pane-modes__option:has(:checked) { box-shadow: inset 0 0 0 2px var(--term-fg); color: var(--term-fg); }
+.pane-modes__option:has(:focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
+.pane-modes__option:has(:disabled) { cursor: not-allowed; }
+.pane-modes[aria-disabled='true'] { opacity: 0.5; }
+.pane-modes__input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+@media (hover: hover) and (pointer: fine) { .pane-modes__option:not(:has(:disabled, :checked)):hover { background: var(--settings-control); color: var(--term-fg); } }

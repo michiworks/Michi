@@ -10,6 +10,9 @@ import { openWork, reloadWork, resetWorkStoreForTests } from '../../../../state/
 import { BotTaskView, type BotTaskViewProps } from './BotTaskView';
 import { fixtureSnapshot } from './workFixtures';
 
+const machine = vi.hoisted(() => ({ connectionId: 'remote-1', name: 'Build box', remote: true, offline: false, connecting: false, reconnect: vi.fn() }));
+vi.mock('../../../../state/bots/botMachines', () => ({ useBotMachineOf: () => machine }));
+
 const createBlankChild = vi.hoisted(() => vi.fn());
 vi.mock('../../../../state/chatStore', async (original) => ({
   ...await original<object>(), useChatActions: () => ({ createBlankChild }), useOptionalChatProjects: () => null,
@@ -67,6 +70,7 @@ const settle = () => act(async () => { await new Promise((done) => setTimeout(do
 beforeEach(() => {
   resetWorkStoreForTests();
   requests = [];
+  machine.offline = false;
   createBlankChild.mockReset().mockResolvedValue('new');
   Element.prototype.scrollIntoView = () => {};
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
@@ -125,6 +129,13 @@ describe('what is typed', () => {
     to({ stepId: 'sitter' });
     await say('Ask for less');
     expect(last('POST /bots/work/sitter/say').body).toEqual({ text: 'Ask for less', decisionId: 'd-sitter' });
+  });
+
+  it('waits while its machine is offline', async () => {
+    machine.offline = true;
+    await open(snapshot({}, false));
+    expect(screen.getByText('Build box is offline')).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 
   it('goes to the Bot that is picked, at the step it works on', async () => {

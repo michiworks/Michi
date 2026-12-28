@@ -5,7 +5,7 @@ import { findTreeIdForNode } from './tree';
 import { boundReviewPaneId } from './boundReviewPanes';
 import { planPhonePaneBudget } from './phonePaneBudget';
 
-/** Owned by TerminalShell, including while Map or Digest hides the Dashboard. */
+/** Owned by TerminalShell, including while Map hides the Dashboard. */
 export function usePhonePaneLifecycle(phone: boolean) {
   const { activeProject } = useChatProjects();
   const { openPanes, tabPanes, focusedPane } = useChatPanes();

@@ -1,26 +1,26 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useChatActions, useChatProjects } from '../chatStore';
-import { createProgressCard } from '../../services/api/spacesHome';
-import { dropPending, markPendingCreated, useSpaceConversationState, type PendingStart } from './store';
+import { recordStartedConversation } from '../../services/api/spacesHome';
+import { dropPending, useSpaceConversationState, type PendingStart } from './store';
 
 /** How long a start waits for its workspace to become the active one. */
 export const START_SWITCH_TIMEOUT_MS = 5_000;
-/** The new conversation reaches the backend shortly after its first message; until then its card cannot be recorded. */
-const REGISTER_ATTEMPTS = 12;
-const REGISTER_BACKOFF_MS = 500;
+/** The new conversation reaches the backend shortly after its first message; until then its start cannot be recorded. */
+const RECORD_ATTEMPTS = 12;
+const RECORD_BACKOFF_MS = 500;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
-async function registerCard(start: PendingStart, nodeId: string): Promise<void> {
+async function recordStart(start: PendingStart, nodeId: string): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await createProgressCard(nodeId, start.startedFromPageId, start.backendConnectionId);
+      await recordStartedConversation(nodeId, start.startedFromPageId, start.backendConnectionId);
       return;
     } catch (error) {
       const status = (error as { status?: number }).status;
-      if (status !== 404 || attempt >= REGISTER_ATTEMPTS) throw error;
-      await sleep(REGISTER_BACKOFF_MS * attempt);
+      if (status !== 404 || attempt >= RECORD_ATTEMPTS) throw error;
+      await sleep(RECORD_BACKOFF_MS * attempt);
     }
   }
 }
@@ -28,22 +28,20 @@ async function registerCard(start: PendingStart, nodeId: string): Promise<void> 
 /**
  * Creates the conversations the new-chat sheet asked for, the same way a new
  * chat starts in the Conversations area (so it runs on the global settings):
- * make its workspace active, create the thread, send the first message. Then
- * records its progress card. Lives in the shell so a start survives the page
- * that asked for it.
+ * make its workspace active, create the thread, send the first message.
+ * Then records the page it started from for Space activity. Lives in the
+ * shell so a start survives the page that asked for it.
  */
-export function useSpaceConversationRunner(onRegistered: () => void): void {
+export function useSpaceConversationRunner(): void {
   const { activeProjectId } = useChatProjects();
   const { selectProject, createThread, sendMessage } = useChatActions();
   const { pending } = useSpaceConversationState();
   const handled = useRef(new Set<number>());
   const switching = useRef(new Map<number, number>());
-  const onRegisteredRef = useRef(onRegistered);
-  onRegisteredRef.current = onRegistered;
 
   useEffect(() => {
     for (const start of pending) {
-      if (start.nodeId || handled.current.has(start.id)) continue;
+      if (handled.current.has(start.id)) continue;
       if (activeProjectId !== start.workspaceId) {
         if (!switching.current.has(start.id)) {
           switching.current.set(start.id, window.setTimeout(() => {
@@ -66,16 +64,9 @@ export function useSpaceConversationRunner(onRegistered: () => void): void {
         continue;
       }
       sendMessage(nodeId, start.text);
-      markPendingCreated(start.id, nodeId);
-      registerCard(start, nodeId).then(
-        () => onRegisteredRef.current(),
-        (error: unknown) => {
-          dropPending(start.id);
-          toast.error('The chat started, but its progress can’t be shown on the page', {
-            description: error instanceof Error ? error.message : undefined,
-          });
-        },
-      );
+      dropPending(start.id);
+      // The chat runs either way; without the record it is missing from Space activity.
+      recordStart(start, nodeId).catch((error: unknown) => { console.warn('[spaces] could not record the page a chat started from', error); });
     }
   }, [activeProjectId, createThread, pending, selectProject, sendMessage]);
 

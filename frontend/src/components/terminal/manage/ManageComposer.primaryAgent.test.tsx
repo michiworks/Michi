@@ -8,10 +8,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ManageComposer, { __resetManageComposerSessionStateForTests } from './ManageComposer';
 
 const {
-  createThread, createChildChat, sendMessage, bindPendingPrimaryAgent, listPrimaryAgentDefinitions, status,
+  createThread, sendMessage, bindPendingPrimaryAgent, listPrimaryAgentDefinitions, status,
 } = vi.hoisted(() => ({
   createThread: vi.fn(async () => 'node-primary'),
-  createChildChat: vi.fn(async () => 'child-primary'),
   sendMessage: vi.fn(),
   bindPendingPrimaryAgent: vi.fn(),
   listPrimaryAgentDefinitions: vi.fn(),
@@ -28,7 +27,7 @@ vi.mock('../../../state/chatStore', async () => ({
   useChatStore: () => ({
     activeProject: { id: 'ws-remote', name: 'Remote', backendConnectionId: 'remote-a', artifacts: [] },
     projects: [{ id: 'ws-remote', name: 'Remote', backendConnectionId: 'remote-a', artifacts: [] }],
-    selectProject: vi.fn(), createThread, createChildChat, sendMessage,
+    selectProject: vi.fn(), createThread, sendMessage,
     agentStatus: status, refreshAgentStatus: vi.fn(), availableModes: [{ id: 'build', name: 'Build' }], defaultModeId: 'build',
   }),
   chatLabel: () => 'New thread',
@@ -66,7 +65,7 @@ const implementer = {
 describe('ManageComposer primary Agent selection', () => {
   beforeEach(() => {
     __resetManageComposerSessionStateForTests();
-    createThread.mockClear(); createChildChat.mockClear(); sendMessage.mockClear(); bindPendingPrimaryAgent.mockClear();
+    createThread.mockClear(); sendMessage.mockClear(); bindPendingPrimaryAgent.mockClear();
     listPrimaryAgentDefinitions.mockClear();
     status.customAgentsEnabled = true;
     listPrimaryAgentDefinitions.mockResolvedValue([implementer]);

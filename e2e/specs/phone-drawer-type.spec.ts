@@ -152,7 +152,7 @@ const EXPECTED: Record<Preset, unknown> = {
     backgroundWork: { title: 16, heading: 14, rowTitle: 16, rowEnd: 14, insideTitle: 18, stage: 16, agent: 16, metaLine: 14 },
     artifacts: { title: 16, count: 13, name: 14, meta: 13 },
     settings: {
-      list: { title: 16, groupLabel: 13, rowLabel: 14, rowValue: 14 },
+      list: { title: 16, groupLabel: 13, rowLabel: 16, rowValue: 14 },
       appearance: { rowLabel: 14, rowDescription: 13, optionDescription: 13 },
     },
   },
@@ -160,7 +160,7 @@ const EXPECTED: Record<Preset, unknown> = {
     backgroundWork: { title: 17, heading: 16, rowTitle: 18, rowEnd: 16, insideTitle: 19, stage: 18, agent: 18, metaLine: 16 },
     artifacts: { title: 17, count: 13, name: 16, meta: 13 },
     settings: {
-      list: { title: 17, groupLabel: 13, rowLabel: 16, rowValue: 16 },
+      list: { title: 17, groupLabel: 13, rowLabel: 18, rowValue: 16 },
       appearance: { rowLabel: 16, rowDescription: 14, optionDescription: 14 },
     },
   },

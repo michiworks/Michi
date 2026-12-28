@@ -26,7 +26,7 @@ test('the rail counts the questions that wait, and opens on them, then the Bots 
   await expect(sidebar.getByRole('region', { name: 'Needs you, 3' }).getByRole('button', { name: /^Which flight home\?/ })).toBeVisible();
   const bots = sidebar.getByRole('region', { name: 'Bots', exact: true }).locator('.bot-row');
   await expect(bots).toHaveCount(5);
-  await expect(bots.first()).toHaveText('Michi');
+  await expect(bots.first()).toHaveAccessibleName('Michi');
   await expect(page.getByRole('region', { name: 'Main chat', exact: true })).toContainText('Michi main chat history stays here.');
   // The eye leaves only what waits.
   await sidebar.getByRole('button', { name: 'Show only Needs you' }).click();

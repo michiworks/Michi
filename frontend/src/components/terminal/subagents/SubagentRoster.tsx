@@ -7,9 +7,11 @@ import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { FadeOnChange, GlyphSwap } from '../agentBlockMotion';
 import { AgentRunTierMark } from '../agentRuns/AgentRunControls';
 import { ClearedSteps } from './ClearedSteps';
-import { CloseIcon, PanelRightOpenIcon, SubagentIcon } from '../icons';
+import { CloseIcon, PanelRightOpenIcon } from '../icons';
 import { HoverTip } from '../../ui/Popover';
 import { StateGlyph } from '../backgroundWork/workCardParts';
+import { AgentFace } from '../backgroundWork/WorkFace';
+import { agentSeed } from '../backgroundWork/workItems';
 import {
   SUBAGENT_TONE_COLOR,
   SUBAGENT_TONE_LABEL,
@@ -24,6 +26,7 @@ import {
   type SubagentSummaryTone,
   type SubagentTone,
 } from './subagentPresentation';
+import './AtWorkCard.css';
 
 const MONO = 'var(--font-mono)';
 const OPENS_ASIDE_STYLE: React.CSSProperties = {
@@ -230,8 +233,8 @@ export function SubagentSummaryLine({
 /**
  * The conversation's inline roster (inlineSubagentRoster) once every agent is
  * Done, when its card (AtWorkCard) is gone: one part of the answer's meta
- * line, "◇ 3 agents" ("◇ 3" on a phone, where the words do not fit beside
- * Explore further). It shows when the meta line does: at rest under the
+ * line, their faces and "3 agents" (fewer faces and "3" on a phone, where
+ * more does not fit beside Explore further). It shows when the meta line does: at rest under the
  * latest answer, on hover or a tap under an earlier one. It opens the
  * Background work drawer on these agents.
  */
@@ -245,7 +248,9 @@ export function MessageSubagentsMeta({ subagents }: { subagents: readonly Subage
   const name = `${count} ${count === 1 ? 'subagent' : 'subagents'}`;
   const content = (
     <>
-      <SubagentIcon size={11} />
+      <span className="at-work-faces" aria-hidden="true">
+        {subagents.slice(0, phone ? 3 : 6).map(({ sessionId }) => <AgentFace key={sessionId} seed={agentSeed(sessionId)} size={16} mood="done" />)}
+      </span>
       <span>{phone ? count : `${count} ${count === 1 ? 'agent' : 'agents'}`}</span>
     </>
   );

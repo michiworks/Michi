@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bot } from './workFixtures';
-import { botsAt, botsOnlyAt, covers, foldersOf, togglePlace } from './botScope';
+import { botsAt, botsOnlyAt, foldersOf, isPicked, togglePlace } from './botScope';
 
 const all = { workspaceId: null };
 const michi = { workspaceId: 'michi' };
@@ -22,10 +22,13 @@ describe('togglePlace', () => {
   });
 });
 
-it('a wider place covers what is inside it', () => {
-  expect(covers([michi], front)).toBe(true);
-  expect(covers([all], front)).toBe(true);
-  expect(covers([front], michi)).toBe(false);
+it('shows only the place itself as picked, and every project when there is none', () => {
+  expect(isPicked([all], all)).toBe(true);
+  expect(isPicked([all], michi)).toBe(false);
+  expect(isPicked([michi], front)).toBe(false);
+  expect(isPicked([], all)).toBe(true);
+  expect(isPicked([], michi)).toBe(false);
+  expect(isPicked([michi], all)).toBe(false);
 });
 
 it('lists a deeper folder the scope already names', () => {

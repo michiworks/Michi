@@ -29,7 +29,6 @@ const apiMocks = vi.hoisted(() => ({
   fetchAllWorkspacesMeta: vi.fn(),
   fetchTreeMessageSnapshot: vi.fn(async () => ({ messages: [] })),
   fetchTreeMessagePage: vi.fn(async (..._args: unknown[]): Promise<TreeMessagePage> => ({ messages: [] })),
-  fetchWorkspaces: vi.fn(),
   applyWorkspaceCommands: vi.fn(async () => {}),
   listBackendConnections: vi.fn(async (): Promise<BackendConnectionSummary[]> => []),
 }));
@@ -39,7 +38,6 @@ vi.mock('../services/api', () => ({
   fetchAllWorkspacesMeta: apiMocks.fetchAllWorkspacesMeta,
   fetchTreeMessageSnapshot: apiMocks.fetchTreeMessageSnapshot,
   fetchTreeMessagePage: apiMocks.fetchTreeMessagePage,
-  fetchWorkspaces: apiMocks.fetchWorkspaces,
   applyWorkspaceCommands: apiMocks.applyWorkspaceCommands,
   listBackendConnections: apiMocks.listBackendConnections,
 }));
@@ -150,7 +148,6 @@ describe('cold-start hydration barrier', () => {
     apiMocks.fetchAllWorkspacesMeta.mockReset();
     apiMocks.fetchTreeMessageSnapshot.mockResolvedValue({ messages: [] });
     apiMocks.fetchTreeMessagePage.mockResolvedValue({ messages: [] });
-    apiMocks.fetchWorkspaces.mockResolvedValue([]);
     apiMocks.listBackendConnections.mockReset().mockResolvedValue([]);
     Object.defineProperty(window, 'requestIdleCallback', { configurable: true, value: undefined });
   });

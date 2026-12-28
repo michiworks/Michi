@@ -22,8 +22,8 @@
  * bespoke WebSocket frame type: `streamTransport.ts` is a protocol-agnostic multiplexer that
  * reuses already-guarded HTTP routes over a shared WebSocket, and it has no pane-specific framing
  * of its own (see that module's own comment on `STREAM_PATH`) — teaching it a `presence_keepalive`
- * message type would put Pane-specific business logic into a transport shared by chat streams,
- * agent-run subscriptions and digests. Route ownership of this exact path is instead ADDED to
+ * message type would put Pane-specific business logic into a transport shared by chat streams
+ * and agent-run subscriptions. Route ownership of this exact path is instead ADDED to
  * `streamTransport.ts`'s existing allowlist (`STREAM_PATH`) as a normal forwarded POST, so a
  * renderer reaches it either directly via `fetch` (old gateways, no WebSocket multiplexer) or
  * tunneled through the same socket as its other stream traffic (new gateways) — this route

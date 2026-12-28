@@ -33,6 +33,23 @@
   max-height: min(calc(var(--bot-composer-line) * 6), var(--composer-field-room, 100vh));
 }
 
+/* Said in the field's place while its machine is offline. */
+.bot-composer__offline {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--term-muted);
+  font-size: var(--composer-body-size, var(--message-body-size));
+  line-height: var(--message-body-leading);
+}
+.bot-composer[data-offline] .terminal-composer { align-items: center !important; }
+.bot-composer[data-offline] .terminal-composer__prompt { display: none; }
+.bot-composer__offline > .baseline-cloud { color: var(--term-faint); }
+.bot-composer__offline > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .bot-composer__to { display: flex; gap: 1px; }
 .bot-composer__to button {
   display: grid;

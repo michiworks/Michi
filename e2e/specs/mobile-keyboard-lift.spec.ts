@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { openThreadFromSidebar } from '../fixtures/shell';
+import { openArea, openThreadFromSidebar } from '../fixtures/shell';
 
 // Model viewport geometry; native iOS focus-time page panning still needs an
 // iPhone check. Chromium and Playwright WebKit do not reproduce it exactly.
@@ -12,17 +12,25 @@ const KEYBOARD = 336;
 const COMPOSER = '.terminal-dashboard .terminal-composer';
 const TRANSCRIPT = '.terminal-dashboard .terminal-pane__transcript';
 
-async function bootIPhone(browser: Browser, baseURL: string | undefined, reduceMotion: boolean) {
+/** An iPhone page whose visual viewport `keyboard()` drives. */
+async function iPhonePage(browser: Browser, baseURL: string | undefined) {
   const context = await browser.newContext({ baseURL, viewport: { width: WIDTH, height: HEIGHT }, hasTouch: true, isMobile: true, userAgent: IPHONE_UA });
   const page = await context.newPage();
-  await installMockApi(page, {});
-  await page.addInitScript(({ width, keyboard, reduceMotion }) => {
+  await page.addInitScript(() => {
     const viewport = Object.assign(new EventTarget(), { offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, width: innerWidth, height: innerHeight, scale: 1 });
     Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => viewport });
     (window as unknown as { keyboard: (h: number) => void }).keyboard = (h) => {
       viewport.height = innerHeight - h;
       viewport.dispatchEvent(new Event('resize'));
     };
+  });
+  return { context, page };
+}
+
+async function bootIPhone(browser: Browser, baseURL: string | undefined, reduceMotion: boolean) {
+  const { context, page } = await iPhonePage(browser, baseURL);
+  await installMockApi(page, {});
+  await page.addInitScript(({ width, keyboard, reduceMotion }) => {
     localStorage.clear(); sessionStorage.clear();
     // The keyboard came up here before, so a tap can lift for it at once.
     localStorage.setItem('michi:keyboardHeight', JSON.stringify({ width, height: keyboard }));
@@ -114,3 +122,99 @@ for (const reduceMotion of [false, true]) {
     }
   });
 }
+
+/**
+ * WebKit's push to the caret: it scrolls the page itself, though a page as
+ * tall as its window has nowhere to scroll. Chromium will not, so a spacer
+ * after the app gives the page that range; the scroll and its event are then
+ * the browser's own. The shell moves up with the page, the layout viewport and
+ * the emulated visual viewport do not, as in the owner's screenshot.
+ */
+const pushPage = (page: Page, by: number) => page.evaluate((by) => {
+  const spacer = document.createElement('div');
+  spacer.style.height = `${by}px`;
+  document.body.append(spacer);
+  window.scrollTo(0, by);
+  return window.scrollY;
+}, by);
+const settledScroll = (page: Page) => page.evaluate(() => new Promise<number>((resolve) =>
+  requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.scrollY))))));
+
+test('a page WebKit pushes up under the keyboard comes back, and the composer stays on the keyboard', async ({ browser, baseURL }) => {
+  const { context, page } = await bootIPhone(browser, baseURL, false);
+  try {
+    const topbar = await page.locator('.terminal-topbar').boundingBox();
+    await scrollTo(page, 'middle');
+    const scrolled = await scrollTop(page);
+    await field(page).tap();
+    await keyboard(page, KEYBOARD);
+    await expect.poll(() => composerBottom(page)).toBe(HEIGHT - KEYBOARD - 12);
+
+    expect(await pushPage(page, 207)).toBe(207);
+    expect(await settledScroll(page)).toBe(0);
+    await expect.poll(() => composerBottom(page)).toBe(HEIGHT - KEYBOARD - 12);
+    expect(await page.locator('.terminal-topbar').boundingBox()).toEqual(topbar);
+    expect(await scrollTop(page)).toBe(scrolled);
+    await expect(field(page)).toBeFocused();
+  } finally {
+    await context.close();
+  }
+});
+
+test('a push before the keyboard is reported ends the same way', async ({ browser, baseURL }) => {
+  const { context, page } = await bootIPhone(browser, baseURL, false);
+  try {
+    const topbar = await page.locator('.terminal-topbar').boundingBox();
+    await field(page).tap();
+    expect(await pushPage(page, 207)).toBe(207);
+    await keyboard(page, KEYBOARD);
+    expect(await settledScroll(page)).toBe(0);
+    await expect.poll(() => composerBottom(page)).toBe(HEIGHT - KEYBOARD - 12);
+    expect(await page.locator('.terminal-topbar').boundingBox()).toEqual(topbar);
+  } finally {
+    await context.close();
+  }
+});
+
+test('the line at the bottom of a page stays on the keyboard through the same push', async ({ browser, baseURL }) => {
+  const { context, page } = await iPhonePage(browser, baseURL);
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('michi:migrated', '1');
+      localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false, reduceMotion: true }));
+    });
+    await installMockApi(page, {
+      workspaces: [{ workspace: { id: 'ws-1', name: 'Michi', created_at: 1 }, trees: [], nodes: [], edges: [], messages: [], contexts: [], artifacts: [] }],
+      custom: async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        const runs = { runtimeId: 'mock', providerId: null, modelId: null, reasoning: null };
+        // The line is there only when the agent that takes it is.
+        const json = path === '/api/scheduled-jobs' ? { jobs: [], scheduler: { active: true, serviceMode: true, timezone: 'UTC' } }
+          : path === '/api/assistant' ? { nodeId: 'assistant', treeId: 'tree-assistant', workspaceId: 'ws-assistant', settings: runs, conversation: runs, conversationFollowsGlobal: true, supportedRuntimes: ['mock'] }
+            : null;
+        if (!json) return false;
+        await route.fulfill({ json });
+        return true;
+      },
+    });
+    await page.goto('/');
+    await openArea(page, 'scheduled');
+    // A phone reaches Scheduled with its list in the drawer: close it to see the page.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.scheduled-side')).toBeHidden();
+    const bar = page.locator('.ask-bar');
+    const barBottom = async () => { const box = (await bar.boundingBox())!; return Math.round(box.y + box.height); };
+    await expect.poll(barBottom).toBe(HEIGHT);
+    const topbar = await page.locator('.terminal-topbar').boundingBox();
+
+    await bar.getByRole('textbox').tap();
+    await keyboard(page, KEYBOARD);
+    await expect.poll(barBottom).toBe(HEIGHT - KEYBOARD);
+    expect(await pushPage(page, 207)).toBe(207);
+    expect(await settledScroll(page)).toBe(0);
+    await expect.poll(barBottom).toBe(HEIGHT - KEYBOARD);
+    expect(await page.locator('.terminal-topbar').boundingBox()).toEqual(topbar);
+  } finally {
+    await context.close();
+  }
+});

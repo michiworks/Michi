@@ -591,8 +591,8 @@ describe('background agents', () => {
     );
     return {
       line: () => getByTestId('subagent-summary'),
-      // The mark of its row in the conversation's card.
-      roster: () => queryByTestId('at-work-row')?.querySelector<HTMLElement>('.work-row')?.dataset.mark,
+      // The mark of its seat in the conversation's card.
+      roster: () => queryByTestId('at-work-row')?.dataset.mark,
       meta: () => queryByTestId('message-subagents-meta')?.textContent,
       show: (later: ChatMessage[], status?: ChatNodeState['status']) => {
         current = conversation([...launched, ...later], status);
@@ -737,7 +737,7 @@ describe('message-level roster', () => {
   ])('keeps the card and no meta count while one agent %s', (_state, other, mark) => {
     const roster = [finished, other];
     const { getByTestId, queryByTestId } = render(<><AtWorkCard nodeId={null} agents={roster} /><MessageSubagentsMeta subagents={roster} /></>);
-    expect([...getByTestId('at-work-card').querySelectorAll<HTMLElement>('.work-row')].map((row) => row.dataset.mark)).toEqual(['done', mark]);
+    expect([...getByTestId('at-work-card').querySelectorAll<HTMLElement>('.seat')].map((row) => row.dataset.mark)).toEqual(['done', mark]);
     expect(queryByTestId('message-subagents-meta')).toBeNull();
   });
 

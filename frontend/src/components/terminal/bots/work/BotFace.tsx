@@ -2,57 +2,90 @@ import React from 'react';
 import { BOT_HUES, faceShape, faceSpec, type FacePart, type FaceShape } from 'michi-shared';
 import { useReducedMotion } from '../../../../hooks/useReducedMotion';
 import { CompanionGlyph } from '../../companion/CompanionGlyph';
+import { COMPANION_BODY_PATH, COMPANION_FACE, COMPANION_FACE_BODY } from '../../companion/companionShape';
 import './botFace.css';
 
 export type BotMood = 'idle' | 'working' | 'needs' | 'done' | 'failed' | 'asleep';
+
+/** In the face's lower right corner, in the shapes of WorkGlyph: what is open with its Bot. */
+export type BotMark = 'needs' | 'working' | 'waiting';
 
 export interface BotFaceProps {
   /** What the face is drawn from (shared botFace.ts). */
   seed: string;
   /** 0 to 4: the five Bot hues (tokens.ts BOT_HUES). */
   hue: number;
-  /** Michi keeps its own mark. */
+  /** Michi keeps its own shape: the glyph, or a face with moods where one is given and there is room for it. */
   builtin?: boolean;
   /** CSS pixels, square. */
   size?: number;
   mood?: BotMood;
+  mark?: BotMark | null;
 }
 
 /** Below this the eyes are drawn larger, so that they stay open. */
 const SMALL_BELOW = 20;
 /** Below this nothing moves: a blink is a flicker there. */
 const STILL_BELOW = 24;
+/** Where a mark is, in the face's 100-unit box. */
+const MARK_X = 87;
+const MARK_Y = 85;
 
-/** A Bot's face. Decorative: its name is always beside it, or the caller labels it. */
-export function BotFace({ seed, hue, builtin = false, size = 20, mood = 'idle' }: BotFaceProps) {
-  if (builtin) return <span className="bot-face" data-mood={mood} aria-hidden="true"><CompanionGlyph size={size} /></span>;
-  return <DrawnFace seed={seed} hue={hue} size={size} mood={mood} />;
+/** What is drawn: a body with its parts, and where the eyes go. */
+interface Drawing {
+  body: string;
+  bodyAt?: string;
+  parts: readonly FacePart[];
+  eyes: FaceShape['eyes'];
+  /** How far the eyes rise when it needs you. */
+  lift: number;
+  phase: number;
 }
 
-function DrawnFace({ seed, hue, size, mood }: Required<Omit<BotFaceProps, 'builtin'>>) {
+/** Its eyes stay under the notch between the ears. */
+const MICHI: Drawing = { body: COMPANION_BODY_PATH, bodyAt: COMPANION_FACE_BODY, parts: [], eyes: COMPANION_FACE, lift: 1, phase: 0.5 };
+
+function drawingOf(seed: string): Drawing {
+  const spec = faceSpec(seed);
+  return { ...faceShape(spec), lift: 6, phase: spec.phase };
+}
+
+/** A Bot's face. Decorative: its name is always beside it, or the caller labels it. */
+export function BotFace({ seed, hue, builtin = false, size = 20, mood, mark = null }: BotFaceProps) {
+  if (builtin && (mood === undefined || size < STILL_BELOW)) {
+    return <span className="bot-face" data-mood={mood ?? 'idle'} aria-hidden="true"><CompanionGlyph size={size} /></span>;
+  }
+  return <DrawnFace seed={builtin ? null : seed} hue={hue} size={size} mood={mood ?? 'idle'} mark={mark} />;
+}
+
+function DrawnFace({ seed, hue, size, mood, mark }: { seed: string | null; hue: number; size: number; mood: BotMood; mark: BotMark | null }) {
   // The eyes are holes, so whatever is behind the face shows through: a pane, a hovered row, a picked chip.
   const holes = `bot-face-${React.useId().replace(/[^\w-]/g, '')}`;
-  const { shape, phase } = React.useMemo(() => {
-    const spec = faceSpec(seed);
-    return { shape: faceShape(spec), phase: spec.phase };
-  }, [seed]);
+  const { body, bodyAt, parts, eyes, lift, phase } = React.useMemo(() => (seed === null ? MICHI : drawingOf(seed)), [seed]);
   const act = useEyeAct(size >= STILL_BELOW, mood, phase);
   return (
-    <svg className="bot-face" data-hue={hue % BOT_HUES} data-mood={mood} data-act={act ?? undefined}
+    <svg className="bot-face" data-hue={seed === null ? undefined : hue % BOT_HUES} data-mood={mood} data-act={act ?? undefined}
       width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" focusable="false">
       <mask id={holes} maskUnits="userSpaceOnUse" x="-20" y="-20" width="140" height="140">
         <rect x="-20" y="-20" width="140" height="140" fill="white" />
-        <g className="bot-face__eyes"><Eyes eyes={shape.eyes} mood={mood} small={size < SMALL_BELOW} /></g>
+        <g className="bot-face__eyes"><Eyes eyes={eyes} lift={lift} mood={mood} small={size < SMALL_BELOW} /></g>
+        {mark && <circle cx={MARK_X} cy={MARK_Y} r="21" fill="black" />}
       </mask>
       {/* One that failed sits a little flat. */}
       <g transform={mood === 'failed' ? 'translate(50 93) scale(1.05 .88) translate(-50 -93)' : undefined}>
         <g mask={`url(#${holes})`} fill="currentColor">
-          <path d={shape.body} />
-          {shape.parts.map((part, i) => <Part key={i} part={part} />)}
+          <path d={body} transform={bodyAt} />
+          {parts.map((part, i) => <Part key={i} part={part} />)}
         </g>
       </g>
+      {mark && <Mark mark={mark} />}
     </svg>
   );
+}
+
+/** A filled dot for what needs you, an arc that turns, a dashed ring for what waits: told apart by shape, not by color alone. */
+function Mark({ mark }: { mark: BotMark }) {
+  return <circle className="bot-face__mark" data-mark={mark} cx={MARK_X} cy={MARK_Y} r={mark === 'needs' ? 13 : 12} />;
 }
 
 function Part({ part }: { part: FacePart }) {
@@ -66,10 +99,10 @@ function Part({ part }: { part: FacePart }) {
   }
 }
 
-function Eyes({ eyes, mood, small }: { eyes: FaceShape['eyes']; mood: BotMood; small: boolean }) {
+function Eyes({ eyes, lift, mood, small }: { eyes: FaceShape['eyes']; lift: number; mood: BotMood; small: boolean }) {
   const gap = small ? Math.max(eyes.gap, 13) * 1.05 : eyes.gap;
   const size = eyes.size * (small ? 1.75 : 1);
-  const y = mood === 'needs' ? eyes.y - 6 : eyes.y;
+  const y = mood === 'needs' ? eyes.y - lift : eyes.y;
   return ([-1, 1] as const).map((side) => {
     const x = eyes.x + side * gap;
     if (mood === 'done' || mood === 'asleep') {

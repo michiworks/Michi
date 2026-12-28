@@ -1,8 +1,8 @@
 /**
  * ChatProvider end to end over a workspace that holds threads no list shows
  * (page helpers, Meta agent maintenance runs, Scheduled-only runs, Trash, the
- * archive): bulk selection never takes one, and the open thread going away
- * never lands on one.
+ * archive, a summary of the removed Digest): bulk selection never takes one,
+ * the open thread going away never lands on one, and no pane shows a Digest's.
  */
 import React from 'react';
 import { vi } from 'vitest';
@@ -18,6 +18,7 @@ const api = vi.hoisted(() => {
     { tree: 't-sched', node: 'n-sched', at: 70, extra: { scheduled_only_job_id: 'job-hidden' } },
     { tree: 't-maint', node: 'n-maint', at: 80, extra: { maintenance_job_id: 'job-maint' } },
     { tree: 't-page', node: 'n-page', at: 90, extra: { page_id: 'pg-1' } },
+    { tree: 't-digest', node: 'n-digest', at: 95, extra: { kind: 'digest', digest: '{"sources":["n-old"],"content":"# Digest"}' } },
   ];
   return {
     moveTreeToWorkspace: vi.fn(async (..._args: unknown[]) => ({ movedNodes: 1, movedEdges: 0, droppedEdges: 0 })),
@@ -153,5 +154,32 @@ describe('ChatProvider landing when the open thread goes away', () => {
     await act(async () => { await result.current.store.moveTreeToWorkspace('t-new', 'ws-2'); });
     expect(api.moveTreeToWorkspace).toHaveBeenCalledWith('t-new', 'ws-1', 'ws-2');
     expect(activeTree(result)).toBe('t-old');
+  });
+});
+
+describe('ChatProvider and a summary of the removed Digest', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('opens it in no pane, from a link, by name or as its thread', async () => {
+    vi.spyOn(window, 'focus').mockImplementation(() => {});
+    const result = await hydratedStore();
+    let taken = true;
+    act(() => { taken = result.current.store.revealNode('n-digest'); });
+    expect(taken).toBe(false);
+    act(() => result.current.store.openPane('n-digest'));
+    act(() => result.current.store.focusPane('n-digest'));
+    act(() => result.current.store.zoomPane('n-digest'));
+    expect(result.current.store.openPanes).toEqual(['n-new']);
+    // Its own thread's slot stays empty too, also once you come back to it.
+    act(() => result.current.store.openPaneInTree('ws-1', 't-digest', 'n-digest'));
+    act(() => result.current.store.activateTree('t-digest'));
+    expect(result.current.store.activeProject?.activeTreeId).toBe('t-digest');
+    expect(result.current.store.openPanes).toEqual([]);
+    act(() => result.current.store.selectProject('ws-2'));
+    await waitFor(() => expect(result.current.store.activeProject?.id).toBe('ws-2'));
+    act(() => result.current.store.selectProject('ws-1'));
+    await waitFor(() => expect(result.current.store.activeProject?.id).toBe('ws-1'));
+    expect(result.current.store.activeProject?.activeTreeId).toBe('t-digest');
+    expect(result.current.store.openPanes).toEqual([]);
   });
 });

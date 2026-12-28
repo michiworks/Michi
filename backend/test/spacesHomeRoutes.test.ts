@@ -146,22 +146,17 @@ test('layout preferences routes use exact revisions, user attribution and page o
   assert.equal((await request(pathname)).status, 404);
 });
 
-test('progress card routes create, list per page and for Home, mark seen and dismiss', async () => {
+test('a chat started from a page is recorded once, for its page and owner, and shows in Space activity', async () => {
   const { page } = await (await request('/workspaces/ws-a/home')).json() as { page: { id: string } };
+  const record = (body: unknown, headers: Record<string, string> = {}) => request('/started-conversations', { method: 'POST', headers, body: json(body) });
+  assert.equal((await record({ threadNodeId: 'n1', startedFromPageId: page.id })).status, 404, 'not until the backend has the conversation');
   getDb().prepare("INSERT INTO nodes(id,workspace_id,kind,title,status) VALUES ('n1','ws-a','chat','Rollback run','idle')").run();
-  const created = await request('/progress-cards', { method: 'POST', body: json({ threadNodeId: 'n1', startedFromPageId: page.id }) });
-  assert.equal(created.status, 201);
-  assert.equal(((await created.json()) as { status: string }).status, 'idle');
-  assert.equal((await request('/progress-cards', { method: 'POST', body: json({ threadNodeId: 'n1' }) })).status, 400);
-  const onPage = await (await request(`/pages/${page.id}/progress-cards`)).json() as { items: Array<{ threadNodeId: string }> };
-  assert.deepEqual(onPage.items.map((card) => card.threadNodeId), ['n1']);
-  clock = 10_000;
-  const seen = await (await request('/progress-cards/n1/seen', { method: 'POST' })).json() as { seenAt: number; expiresAt: number };
-  assert.deepEqual([seen.seenAt, seen.expiresAt], [10_000, 10_000 + 24 * 60 * 60 * 1000]);
-  clock = 10_000 + 24 * 60 * 60 * 1000;
-  assert.deepEqual(((await (await request('/spaces-home/progress-cards')).json()) as { items: unknown[] }).items, []);
-  assert.equal(((await (await request('/progress-cards/n1/dismiss', { method: 'POST' })).json()) as { dismissedAt: number }).dismissedAt, clock);
-  assert.equal((await request('/progress-cards/n1/seen', { method: 'POST', headers: { 'x-user-id': 'bob' } })).status, 404);
+  assert.equal((await record({ threadNodeId: 'n1', startedFromPageId: page.id })).status, 201);
+  assert.equal((await record({ threadNodeId: 'n1', startedFromPageId: page.id })).status, 201, 'repeating it is a no-op');
+  assert.equal((await record({ threadNodeId: 'n1' })).status, 400);
+  assert.equal((await record({ threadNodeId: 'n1', startedFromPageId: page.id }, { 'x-user-id': 'bob' })).status, 404);
+  const activity = await (await request('/spaces-home/activity')).json() as { items: Array<{ kind: string; threadNodeId?: string }> };
+  assert.deepEqual(activity.items.filter((item) => item.kind === 'conversation').map((item) => item.threadNodeId), ['n1']);
 });
 
 test('sections and All threads count Michi conversations; a running turn asks ChatHub; validation', async () => {

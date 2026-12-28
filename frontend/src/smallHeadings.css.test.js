@@ -80,6 +80,6 @@ describe('small headings on the phone', () => {
   it('sets the phone’s own headings as small headings too: Settings’ groups', () => {
     // Drawn only by the phone layout (PhoneSettingsMenu).
     const group = rules(sheet('components/terminal/pages/Settings.css')).filter((rule) => rule.selector === '.settings-phone__heading');
-    expect(group.map((rule) => rule.body)).toEqual(['margin: 22px 4px 7px; color: var(--term-muted); font-size: var(--fs-xs); font-weight: 500;']);
+    expect(group.map((rule) => rule.body)).toEqual(['margin: 18px 12px 4px; color: var(--term-muted); font-size: var(--fs-xs); font-weight: 500;']);
   });
 });

@@ -62,9 +62,6 @@ vi.mock('../services/api/sessions', async (importOriginal) => ({
   ...await importOriginal<typeof import('../services/api/sessions')>(),
   executeChatCommand: vi.fn(),
 }));
-vi.mock('../services/digestApi', () => ({
-  streamDigest: vi.fn(async () => '# Decisions\n\nKeep the source thread context.'),
-}));
 vi.mock('../services/api/skills', async (importOriginal) => ({
   ...await importOriginal<typeof import('../services/api/skills')>(),
   fetchSkillCatalog: vi.fn(),
@@ -2475,42 +2472,35 @@ describe('auto-branch behavior (real provider)', () => {
     let rootId = '';
     await act(async () => { rootId = result.current.store.createThread()!; });
     await act(async () => { result.current.store.sendMessage(rootId, 'parent turn'); });
-    let digestId = '';
-    await act(async () => { digestId = await result.current.store.createDigest(result.current.store.activeProject!.id, [rootId]); });
-    await waitFor(() => expect(result.current.nodes[digestId].digest?.status).toBe('idle'));
     mockEnsureSession.mockClear();
     let children: string[] = [];
-    await act(async () => { children = await result.current.store.fanoutBranches(digestId, ['first', 'second'], { anchorMessageId: 'anchor' }); });
+    await act(async () => { children = await result.current.store.fanoutBranches(rootId, ['first', 'second'], { anchorMessageId: 'anchor' }); });
     expect(children).toHaveLength(2);
     for (const id of children) {
       expect(result.current.store.activeProject!.edges).toContainEqual(expect.objectContaining({ source: rootId, target: id, anchorMessageId: 'anchor' }));
     }
     let blankId = '';
-    await act(async () => { blankId = await result.current.store.createBlankChild(digestId); });
+    await act(async () => { blankId = await result.current.store.createBlankChild(rootId); });
     expect(mockEnsureSession).toHaveBeenCalledTimes(2);
     await act(async () => { result.current.store.sendMessage(blankId, 'later'); });
     for (const nodeId of [...children, blankId]) {
       expect(mockEnsureSession).toHaveBeenCalledWith(expect.objectContaining({
         nodeId, runtimeId: 'codex', providerId: 'openai', modelId: 'gpt-x', reasoning: 'high',
-        mergeContexts: [expect.stringContaining('Keep the source thread context.')],
       }));
     }
   });
 
-  it.each(['mode', 'primary'] as const)('starts a digest follow-up with its selected %s Agent and source context', async (selection) => {
+  it.each(['mode', 'primary'] as const)('starts a child chat with its selected %s Agent', async (selection) => {
     const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
     await act(async () => { await result.current.store.createProject('test', undefined); });
     let rootId = '';
     await act(async () => { rootId = result.current.store.createThread()!; });
     const projectId = result.current.store.activeProject!.id;
     const treeId = result.current.store.activeProject!.activeTreeId;
-    let digestId = '';
-    await act(async () => { digestId = await result.current.store.createDigest(projectId, [rootId]); });
-    await waitFor(() => expect(result.current.nodes[digestId].digest?.status).toBe('idle'));
 
     let childId = '';
     await act(async () => {
-      childId = await result.current.store.createChildChat(digestId, 'Explain the decisions', {
+      childId = await result.current.store.createChildChat(rootId, 'Explain the decisions', {
         runtimeId: 'codex', modelId: 'test-model', reasoning: 'high',
       }, selection === 'mode' ? { modeId: 'build' } : {
         primaryAgent: { backendConnectionId: 'local', definitionId: 'implementer' },
@@ -2526,7 +2516,6 @@ describe('auto-branch behavior (real provider)', () => {
       workspaceId: projectId,
       modeId: selection === 'mode' ? 'build' : undefined,
       runtimeId: 'codex', modelId: 'test-model', reasoning: 'high',
-      mergeContexts: [expect.stringContaining('Keep the source thread context.')],
       graphPrerequisite: expect.objectContaining({
         node: expect.objectContaining({ id: childId, treeId }),
       }),
@@ -2538,42 +2527,6 @@ describe('auto-branch behavior (real provider)', () => {
       expect(vi.mocked(api.bindPendingPrimaryAgent).mock.invocationCallOrder[0])
         .toBeLessThan(mockEnsureSession.mock.invocationCallOrder[0]);
     }
-  });
-
-  it.each(['blank child', 'launcher side chat'] as const)('puts a %s of a digest in its source thread, with the digest as first-send context', async (entry) => {
-    const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
-    await act(async () => { await result.current.store.createProject('test', undefined); });
-    let rootId = '';
-    await act(async () => { rootId = result.current.store.createThread()!; });
-    const projectId = result.current.store.activeProject!.id;
-    const treeId = result.current.store.activeProject!.activeTreeId;
-    let digestId = '';
-    await act(async () => { digestId = await result.current.store.createDigest(projectId, [rootId]); });
-    await waitFor(() => expect(result.current.nodes[digestId].digest?.status).toBe('idle'));
-
-    let childId = '';
-    if (entry === 'blank child') {
-      await act(async () => { childId = await result.current.store.createBlankChild(digestId); });
-    } else {
-      act(() => { result.current.store.focusPane(digestId); });
-      let launcherId = '';
-      act(() => { launcherId = result.current.store.openLauncherPane(); });
-      await act(async () => { childId = await result.current.store.activateLauncherPane(launcherId, 'side-chat'); });
-    }
-
-    expect(result.current.nodes[childId].parentNodeId).toBe(rootId);
-    expect(result.current.store.activeProject!.edges).toContainEqual(expect.objectContaining({ source: rootId, target: childId }));
-    expect(result.current.store.focusedPane).toBe(childId);
-
-    await act(async () => { result.current.store.sendMessage(childId, 'What was decided?'); });
-    await waitFor(() => expect(mockEnsureSession).toHaveBeenCalledOnce());
-    expect(mockEnsureSession).toHaveBeenCalledWith(expect.objectContaining({
-      nodeId: childId,
-      mergeContexts: [expect.stringContaining('Keep the source thread context.')],
-      graphPrerequisite: expect.objectContaining({
-        node: expect.objectContaining({ id: childId, treeId }),
-      }),
-    }));
   });
 
   /** A project with threads; the last one created holds pane focus. */

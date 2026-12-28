@@ -37,9 +37,9 @@ export interface TerminalTokens {
   select: string;
   /** Selection fill — pale amber background. */
   selectF: string;
-  /** Emerald — digest nodes and sections. */
+  /** Emerald — done, success and unread marks. */
   digest: string;
-  /** Digest fill — pale green background. */
+  /** Its fill — pale green background. */
   digestF: string;
   /**
    * The digest hue for a thin mark: the sidebar's 2px unread rail. The light
@@ -115,8 +115,8 @@ export const MONOKAI: TerminalTokens = {
   // Lc 90 (near-white Lc 100 halates), mid about 72, muted about 57.
   line: '#49483e', lineS: '#75715e', fg: '#e9e9e3', mid: '#cecec6',
   muted: '#b4b4aa', faint: '#93907e',
-  // Accent is Monokai's own cyan, not its green: green is already the digest
-  // hue, and sharing it made the active item, digest nodes and success/info
+  // Accent is Monokai's own cyan, not its green: green is already the done
+  // hue, and sharing it made the active item, done marks and success/info
   // toasts indistinguishable.
   accent: '#66d9ef', accentF: '#12292e',
   // Done is a deeper green than Monokai's own, which read as the waiting

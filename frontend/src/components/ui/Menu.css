@@ -83,15 +83,17 @@
 }
 /* The command palette's rows, which the Pages picker and Move thread wear too
    (ui/paletteList.tsx; owner 2026-12-23, mocks/michi-k): 40px, regular,
-   in --term-mid, with no glyph before them. A row's words start 20px in (the
-   list's 8px and the row's 12px), on the edge of the input's and the
-   headings'. Start, held under the list, is one of them. */
+   in --term-mid. A row starts 20px in (the list's 8px and the row's 12px), on
+   the edge of the input's words and the headings': the palette's with a line
+   icon (owner 2026-12-26, mocks/michi-k-icons), the other two's with their
+   words. Start, held under the list, is one of them. */
 .michi-menu-scope:is([data-menu='palette'], [data-menu='palette-start']) {
   --m-minHeight: 40px;
   --m-rowX: 12px;
   --m-rowY: 0px;
   --m-fontSize: var(--fs-xl);
   --m-weight: 400;
+  --m-iconSize: 16px;
   padding: 0 8px 8px;
   color: var(--term-mid);
 }
@@ -210,7 +212,7 @@
    name is cut last. */
 .michi-menu-scope[data-menu='palette'] .palette-hit {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: var(--m-iconSize) minmax(0, 1fr) auto;
   align-items: start;
   gap: 1px var(--m-gap);
   min-height: 58px;
@@ -221,8 +223,8 @@
 .palette-hit__name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .palette-hit__end { display: flex; align-items: baseline; justify-content: flex-end; gap: var(--m-gap); line-height: 21px; white-space: nowrap; }
 .michi-menu-scope[data-menu='palette'] .palette-hit__end .michi-menu-where { max-width: 180px; }
-.palette-hit__line { grid-column: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--term-muted); font-size: var(--m-captionSize); line-height: 18px; }
-.palette-more { grid-column: 2; text-align: right; color: var(--term-muted); font-size: var(--m-captionSize); line-height: 18px; font-variant-numeric: tabular-nums; }
+.palette-hit__line { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--term-muted); font-size: var(--m-captionSize); line-height: 18px; }
+.palette-more { grid-column: 3; text-align: right; color: var(--term-muted); font-size: var(--m-captionSize); line-height: 18px; font-variant-numeric: tabular-nums; }
 .michi-menu-divider { height: 1px; margin: 4px var(--m-separatorInset); background: var(--term-line); list-style: none; }
 .michi-menu-section { padding: 6px var(--m-rowX) 4px; color: var(--term-muted); font-size: var(--m-captionSize); list-style: none; }
 .michi-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -230,6 +232,10 @@
 .michi-menu-sublabel { margin-left: 6px; }
 .michi-menu-glyph { flex: 0 0 var(--m-iconSize); width: var(--m-iconSize); font-size: var(--m-iconSize); text-align: center; color: var(--term-mid); }
 .michi-menu-glyph > svg { display: block; margin: 0 auto; }
+/* The palette's icons are quieter than the words; the highlighted row's is not. */
+.michi-menu-scope:is([data-menu='palette'], [data-menu='palette-start']) .michi-menu-glyph { color: var(--term-muted); }
+.michi-menu-scope:is([data-menu='palette'], [data-menu='palette-start']) [data-active='true'] > .michi-menu-glyph { color: var(--term-fg); }
+.palette-hit > .michi-menu-glyph { align-self: start; padding-top: 2.5px; }
 .michi-menu-keys { flex-shrink: 0; min-width: 12px; text-align: right; color: var(--term-muted); font-family: var(--font-mono); font-variant-numeric: slashed-zero; font-size: var(--m-captionSize); }
 /* A row that opens a submenu ends in its chevron, and stays lit while the submenu is open. */
 .michi-menu-chevron { flex-shrink: 0; display: inline-flex; margin-right: -2px; color: var(--term-muted); }

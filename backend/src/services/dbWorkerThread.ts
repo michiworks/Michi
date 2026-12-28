@@ -188,7 +188,7 @@ function saveWorkspace(ws: SaveWorkspaceInput): void {
 function saveTree(tree: Record<string, SQLInputValue>, _userId?: string): TreeRowChange | null {
   const wsId = tree.workspace_id as string;
   if (isWorkspaceTombstoned(wsId)) return null;
-  const existing = getRow('SELECT workspace_id, name, archived_at FROM trees WHERE id = ?', tree.id) as
+  const existing = getRow('SELECT workspace_id, name, archived_at, pinned_at, root_node_id FROM trees WHERE id = ?', tree.id) as
     TreeRowChange['before'] | undefined;
   runNamed(`
     INSERT INTO trees (id, workspace_id, root_node_id, name, archived_at, pinned_at, last_active_at, created_at, rev)
@@ -196,7 +196,7 @@ function saveTree(tree: Record<string, SQLInputValue>, _userId?: string): TreeRo
     ON CONFLICT(id) DO UPDATE SET
       root_node_id=excluded.root_node_id, name=excluded.name,
       archived_at=excluded.archived_at, pinned_at=excluded.pinned_at,
-      last_active_at=excluded.last_active_at,
+      last_active_at=MAX(trees.last_active_at, excluded.last_active_at),
       rev=COALESCE(excluded.rev, trees.rev)
   `, { name: null, archived_at: null, pinned_at: null, rev: null, ...tree });
   // An upsert never moves a tree: the stored workspace stands.
@@ -207,6 +207,8 @@ function saveTree(tree: Record<string, SQLInputValue>, _userId?: string): TreeRo
       workspace_id: existing?.workspace_id ?? wsId,
       name: (tree.name as string | null) ?? null,
       archived_at: (tree.archived_at as number | null) ?? null,
+      pinned_at: (tree.pinned_at as number | null) ?? null,
+      root_node_id: tree.root_node_id as string,
     },
   };
 }
@@ -308,25 +310,27 @@ function ensureDurableGraphNode(input: Record<string, unknown>): Record<string, 
       throw new DomainError('not_found', 'workspace_not_found', 'workspace not found');
     }
 
-    saveWorkspace({
-      id: workspaceId,
-      name: ((workspace.name as string) || '').trim() || 'Untitled',
-      cwd: (workspace.cwd as string) ?? null,
-      active_tree_id: (workspace.activeTreeId as string) ?? null,
-      created_at: workspace.createdAt as number,
-      updated_at: Date.now(),
-      settings: workspace.settings === undefined
-        ? (existingWorkspace?.settings as string) ?? null
-        : workspace.settings
-          ? JSON.stringify(workspace.settings)
-          : null,
-      deleted_at: (existingWorkspace?.deleted_at as number) ?? null,
-      archived_at: (existingWorkspace?.archived_at as number) ?? null,
-      pinned_at: (existingWorkspace?.pinned_at as number) ?? null,
-      backend: (existingWorkspace?.backend as string) ?? 'kiro',
-      owner_user_id: ownerUserId ?? (existingWorkspace?.owner_user_id as string) ?? null,
-      folders: (existingWorkspace?.folders as string) ?? null,
-    });
+    if (existingWorkspace) {
+      run(`UPDATE workspaces SET active_tree_id = ?, updated_at = ?,
+        owner_user_id = COALESCE(owner_user_id, ?) WHERE id = ?`,
+      (workspace.activeTreeId as string) ?? null, Date.now(), ownerUserId, workspaceId);
+    } else {
+      saveWorkspace({
+        id: workspaceId,
+        name: ((workspace.name as string) || '').trim() || 'Untitled',
+        cwd: (workspace.cwd as string) ?? null,
+        active_tree_id: (workspace.activeTreeId as string) ?? null,
+        created_at: workspace.createdAt as number,
+        updated_at: Date.now(),
+        settings: workspace.settings ? JSON.stringify(workspace.settings) : null,
+        deleted_at: null,
+        archived_at: null,
+        pinned_at: null,
+        backend: 'kiro',
+        owner_user_id: ownerUserId,
+        folders: null,
+      });
+    }
 
     let treeRow: Row | null = null;
     let treeChange: TreeRowChange | null = null;
@@ -344,7 +348,7 @@ function ensureDurableGraphNode(input: Record<string, unknown>): Record<string, 
       if (existingTree && existingTree.root_node_id !== tree.rootNodeId) {
         throw new DomainError('conflict', 'tree_identity_mismatch', `tree ${treeId} was replayed with a different root`);
       }
-      treeChange = saveTree({
+      if (!existingTree) treeChange = saveTree({
         id: treeId,
         workspace_id: workspaceId,
         root_node_id: requiredId(tree.rootNodeId as string, 'tree.rootNodeId'),

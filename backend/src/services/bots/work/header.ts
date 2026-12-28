@@ -2,6 +2,7 @@ import { WORK_LIMITS, clipCodePoints, openTasksOf, stepCount, stepsOf, topTask, 
 import type { BotTurnContext, BotTurnSource } from '../../../agents/botTurnPort';
 import { carrySenderTrust } from '../../../agents/threadMessageWakes';
 import { getDb } from '../../db';
+import { askedLines, isTyped } from './asked';
 import { nodeWork, type WorkCaller } from './caller';
 import { SAID_BY_ROUTINE } from './routines';
 import { workSuggestions } from './suggestions';
@@ -13,11 +14,6 @@ import { isWorkWakeTurn, workNews, workView, workedBy } from './wakes';
 const NEWS = 12, OPEN = 20, LINE = 280;
 
 type LanguageMessage = { role: string; content: string; metadata?: string | null };
-/** User messages nobody typed. */
-const SYNTHETIC = ['scheduledJobId', 'threadMessage', 'companionSend', 'autoContinue', 'agentRunWake', 'crWake', 'botWake', 'redoes', 'startedFrom'];
-export const isTyped = (metadata: object | null | undefined): boolean =>
-  !SYNTHETIC.some(key => (metadata as Record<string, unknown> | null | undefined)?.[key] != null);
-
 /** Newest last. */
 export function latestHumanText(messages: readonly LanguageMessage[]): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -86,7 +82,8 @@ function taskHeader(caller: WorkCaller, turnId: string): Header | null {
   const { ownerUserId: owner } = caller, view = workView(owner, caller.taskId!);
   if (!view) return null;
   const { task } = view, news = workNews(view, turnId), questions = new Map(view.decisions.map(decision => [decision.id, decision.question]));
-  const lines = [`The task: ${task.detail || task.title}`];
+  const lines = [`The task: ${task.detail || task.title}`,
+    ...askedLines(view.tree, task.id, new Set(news.words.map(({ word }) => word.id)))];
   if (task.state === 'stopped') lines.push('STOPPED by the user: change the plan if they ask for it, do none of the work.');
   if (task.outcome) lines.push(`It is closed (${standing(task, questions)}).`);
   if (view.steps.length) lines.push('Steps:', ...view.steps.map(step => `- ${step.id} “${line(step.title)}” · ${standing(step, questions)}${step.why && !step.outcome ? ` · again: ${line(step.why)}` : ''}`));

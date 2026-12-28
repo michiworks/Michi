@@ -6,14 +6,18 @@ import {
   haltWork, markWorkSeen, openWorkTask, resumeWork, startSuggestion, runBotRoutine, sayToWork, setBotRoutine, updateBotProfile, workError,
   type AnswerInput, type SayInput, type WorkTree,
 } from '../../services/api/botWork';
+import { LOCAL_BACKEND_CONNECTION_ID, entityConnectionId } from '../../config/backendIdentity';
 import { HttpResponseError } from '../../services/api/httpError';
 import { subscribeBotsChanged } from './botsChangedFeed';
 import { keep } from './workKeep';
 import { answered, closed, halted, resumed, withBot, withTask, withoutSuggestion, type WorkChangeFn, type WorkView } from './workOptimistic';
 
 /**
- * What Bot mode shows of the backend's Bots: one BotsSnapshot per window,
- * read while Bot mode is open and again when the feed says it changed.
+ * What Bot mode shows of the Bots of every machine this window is on: each
+ * machine's BotsSnapshot, read while Bot mode is open and again when that
+ * machine's feed says it changed, and laid together as one. A Bot stays on its
+ * machine and every id says which (botIdentity.ts), so a read, a failure or a
+ * late answer of one never touches another's.
  *
  * What the server said and what the person just did are kept apart. A read
  * replaces the first; an action lies over it until a read that started after
@@ -23,7 +27,8 @@ import { answered, closed, halted, resumed, withBot, withTask, withoutSuggestion
  * Components read it through workHooks.ts.
  */
 
-export type WorkStatus = 'idle' | 'loading' | 'ready' | 'error';
+/** absent: the machine's Michi is one from before Bots. idle: not read, or no machine this window is on. */
+export type WorkStatus = 'idle' | 'loading' | 'ready' | 'error' | 'absent';
 
 /** A tree the snapshot does not carry: a task closed long ago. missing: it is gone. */
 export interface WorkTreeEntry extends WorkTree { status: 'loading' | 'ready' | 'error' | 'missing' }
@@ -48,8 +53,9 @@ export interface WorkFailure {
 export type WorkResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
 export interface WorkStoreState {
-  /** error: the last read failed; the snapshot is then the one before it, or empty. */
-  status: WorkStatus;
+  /** Of each machine, by connection, this one first. error: its last read failed; what it has in the snapshot is then from the one before it, or nothing. */
+  machines: Readonly<Record<string, WorkStatus>>;
+  /** Every machine's, this one's first. */
   snapshot: BotsSnapshot;
   trees: Readonly<Record<string, WorkTreeEntry>>;
   routines: Readonly<Record<string, RoutinesEntry>>;
@@ -57,12 +63,16 @@ export interface WorkStoreState {
 }
 
 const EMPTY: BotsSnapshot = { bots: [], tasks: [], decisions: [], now: {}, made: [], talk: [], suggestions: [] };
-const INITIAL: WorkStoreState = { status: 'idle', snapshot: EMPTY, trees: {}, routines: {}, failures: [] };
+const INITIAL: WorkStoreState = { machines: { [LOCAL_BACKEND_CONNECTION_ID]: 'idle' }, snapshot: EMPTY, trees: {}, routines: {}, failures: [] };
 
 let state: WorkStoreState = INITIAL;
 const listeners = new Set<() => void>();
 
 export const getWorkStore = (): WorkStoreState => state;
+
+/** How the machine that has `id` was read; without an id, this one. */
+export const workStatusOf = ({ machines }: Pick<WorkStoreState, 'machines'>, id?: string | null): WorkStatus =>
+  machines[id ? entityConnectionId(id) : LOCAL_BACKEND_CONNECTION_ID] ?? 'idle';
 
 export function subscribeWorkStore(listener: () => void): () => void {
   listeners.add(listener);
@@ -83,31 +93,56 @@ let clock = 0;
 const tick = () => ++clock;
 
 interface Read<T> { data: T; seq: number }
-let base: Read<BotsSnapshot> = { data: EMPTY, seq: 0 };
+
+/** One machine's Bots, as last read, and the read that is out. */
+interface Machine {
+  connectionId: string;
+  status: WorkStatus;
+  base: Read<BotsSnapshot>;
+  timer: ReturnType<typeof setTimeout> | null;
+  reading: AbortController | null;
+  /** Something changed while a read was out: it may not have it. */
+  again: boolean;
+  /** What tasks came to be at since the read that is out started. */
+  nowSince: Map<string, WorkNow | null>;
+}
+const machine = (connectionId: string): Machine =>
+  ({ connectionId, status: 'idle', base: { data: EMPTY, seq: 0 }, timer: null, reading: null, again: false, nowSince: new Map() });
+const here = machine(LOCAL_BACKEND_CONNECTION_ID);
+let machines: readonly Machine[] = [here];
+const machineOf = (connectionId: string) => machines.find((one) => one.connectionId === connectionId);
+
 /** Trees on screen that the snapshot does not carry. */
 const trees = new Map<string, { watchers: number; status: WorkTreeEntry['status']; read: Read<WorkTree> }>();
 
-const carries = (taskId: string) => base.data.tasks.some((task) => task.id === taskId);
+const carries = ({ base }: Machine, taskId: string) => base.data.tasks.some((task) => task.id === taskId);
 /** Bots whose routines are on screen, and how many times. */
 const routineWatchers = new Map<string, number>();
 
-interface Overlay { change: WorkChangeFn; settled: number | null }
+interface Overlay { connectionId: string; change: WorkChangeFn; settled: number | null }
 let overlays: Overlay[] = [];
 
-const missedBy = (seq: number) => overlays.filter((overlay) => overlay.settled === null || overlay.settled > seq);
+const missedBy = (connectionId: string, seq: number) =>
+  overlays.filter((overlay) => overlay.connectionId === connectionId && (overlay.settled === null || overlay.settled > seq));
 
-/** Lays the actions over what was read, and tells the window. */
+/** Lays the actions over what was read, puts the machines together, and tells the window. */
 function show(patch: Partial<WorkStoreState> = {}): void {
-  const oldest = Math.min(base.seq, ...[...trees.values()].map((tree) => tree.read.seq));
-  overlays = missedBy(oldest);
-  const over = (view: WorkView, seq: number) => missedBy(seq).reduce((under, overlay) => overlay.change(under), view);
-  const treeEntry = ({ status, read }: { status: WorkTreeEntry['status']; read: Read<WorkTree> }): WorkTreeEntry => {
-    const { tasks, decisions } = over({ bots: [], suggestions: [], ...read.data }, read.seq);
+  const readsOf = (connectionId: string) => [...trees].filter(([id]) => entityConnectionId(id) === connectionId).map(([, tree]) => tree.read.seq);
+  overlays = machines.flatMap(({ connectionId, base }) => missedBy(connectionId, Math.min(base.seq, ...readsOf(connectionId))));
+  const over = (connectionId: string, view: WorkView, seq: number) => missedBy(connectionId, seq).reduce((under, overlay) => overlay.change(under), view);
+  const treeEntry = (id: string, { status, read }: { status: WorkTreeEntry['status']; read: Read<WorkTree> }): WorkTreeEntry => {
+    const { tasks, decisions } = over(entityConnectionId(id), { bots: [], suggestions: [], ...read.data }, read.seq);
     return { status, tasks, decisions, talk: read.data.talk };
   };
+  const parts = machines.map(({ connectionId, base }): BotsSnapshot => ({ ...base.data, ...over(connectionId, base.data, base.seq) }));
   set({
-    snapshot: { ...base.data, ...over(base.data, base.seq) },
-    trees: Object.fromEntries([...trees].map(([id, tree]) => [id, treeEntry(tree)])),
+    machines: Object.fromEntries(machines.map(({ connectionId, status }) => [connectionId, status])),
+    snapshot: {
+      bots: parts.flatMap((part) => part.bots), tasks: parts.flatMap((part) => part.tasks), decisions: parts.flatMap((part) => part.decisions),
+      now: Object.assign({}, ...parts.map((part) => part.now)) as BotsSnapshot['now'],
+      made: parts.flatMap((part) => part.made), talk: parts.flatMap((part) => part.talk), suggestions: parts.flatMap((part) => part.suggestions),
+    },
+    trees: Object.fromEntries([...trees].map(([id, tree]) => [id, treeEntry(id, tree)])),
     ...patch,
   });
 }
@@ -117,12 +152,6 @@ function show(patch: Partial<WorkStoreState> = {}): void {
 const REFRESH_DELAY_MS = 40;
 let opened = 0;
 let feedOff: (() => void) | null = null;
-let timer: ReturnType<typeof setTimeout> | null = null;
-let reading: AbortController | null = null;
-/** Something changed while a read was out: it may not have it. */
-let again = false;
-/** What tasks came to be at since the read that is out started. */
-const nowSince = new Map<string, WorkNow | null>();
 
 function withNow(now: BotsSnapshot['now'], changes: Iterable<[string, WorkNow | null]>): BotsSnapshot['now'] {
   const next = { ...now };
@@ -130,43 +159,48 @@ function withNow(now: BotsSnapshot['now'], changes: Iterable<[string, WorkNow | 
   return next;
 }
 
-/** Reads now, in place of a read that is out. */
-function readSnapshot(): Promise<void> {
-  stopReading();
+const isMissing = (error: unknown) => error instanceof HttpResponseError && error.status === 404;
+
+/** Reads a machine now, in place of a read of it that is out. */
+function readSnapshot(from: Machine): Promise<void> {
+  stopReading(from);
   const mine = new AbortController();
-  reading = mine;
-  nowSince.clear();
+  from.reading = mine;
+  from.nowSince.clear();
   const seq = tick();
-  if (base.seq === 0) set({ status: 'loading' });
+  if (from.base.seq === 0) { from.status = 'loading'; show(); }
   const done = (status: WorkStatus) => {
-    reading = null;
-    show({ status });
-    if (again) requestRead();
+    from.reading = null;
+    from.status = status;
+    show();
+    if (from.again) requestRead(from.connectionId);
   };
-  return fetchBotsSnapshot(mine.signal).then((data) => {
-    if (reading !== mine) return;
-    base = { data: keep(base.data, { ...data, now: withNow(data.now, nowSince) }), seq };
+  return fetchBotsSnapshot(from.connectionId, mine.signal).then((data) => {
+    if (from.reading !== mine) return;
+    from.base = { data: keep(from.base.data, { ...data, now: withNow(data.now, from.nowSince) }), seq };
     done('ready');
-    for (const [id, tree] of trees) if (tree.watchers && !carries(id)) void readTree(id);
-    for (const botId of routineWatchers.keys()) void readRoutines(botId);
-  }, () => {
-    if (reading === mine) done('error');
+    const isIts = (id: string) => entityConnectionId(id) === from.connectionId;
+    for (const [id, tree] of trees) if (tree.watchers && isIts(id) && !carries(from, id)) void readTree(id);
+    for (const botId of routineWatchers.keys()) if (isIts(botId)) void readRoutines(botId);
+  }, (error: unknown) => {
+    if (from.reading === mine) done(from !== here && isMissing(error) ? 'absent' : 'error');
   });
 }
 
-function stopReading(): void {
-  if (timer) clearTimeout(timer);
-  timer = null;
-  reading?.abort();
-  reading = null;
-  again = false;
+function stopReading(from: Machine): void {
+  if (from.timer) clearTimeout(from.timer);
+  from.timer = null;
+  from.reading?.abort();
+  from.reading = null;
+  from.again = false;
 }
 
-/** Reads soon: what comes together is one read, and what comes during a read is one more after it. */
-function requestRead(): void {
-  if (!opened) return;
-  if (reading) { again = true; return; }
-  timer ??= setTimeout(() => { void readSnapshot(); }, REFRESH_DELAY_MS);
+/** Reads a machine soon: what comes together is one read, and what comes during a read is one more after it. */
+function requestRead(connectionId: string): void {
+  const from = machineOf(connectionId);
+  if (!opened || !from) return;
+  if (from.reading) { from.again = true; return; }
+  from.timer ??= setTimeout(() => { void readSnapshot(from); }, REFRESH_DELAY_MS);
 }
 
 /** The frame came as JSON: one that does not say which task, or what it is at, is ignored. */
@@ -176,25 +210,31 @@ function isNowChange(value: BotsChangedEvent['now']): value is NonNullable<BotsC
   return now === null || (typeof now === 'object' && typeof now.text === 'string' && typeof now.n === 'number' && typeof now.at === 'number');
 }
 
-function noteChanged(event: BotsChangedEvent): void {
-  if (event.change === 'work' || event.change === 'bot') requestRead();
+function noteChanged(event: BotsChangedEvent, connectionId: string): void {
+  const from = machineOf(connectionId);
+  if (!from) return;
+  if (event.change === 'work' || event.change === 'bot') requestRead(connectionId);
   if (event.change !== 'now' || !isNowChange(event.now)) return;
   const change: [string, WorkNow | null] = [event.now.taskId, event.now.now];
-  if (reading) nowSince.set(...change);
-  base = { ...base, data: { ...base.data, now: withNow(base.data.now, [change]) } };
+  if (from.reading) from.nowSince.set(...change);
+  from.base = { ...from.base, data: { ...from.base.data, now: withNow(from.base.data.now, [change]) } };
   show();
 }
 
 /**
- * Bot mode is open until the returned function is called: the snapshot is
- * read, and kept current by the feed. Opened twice it is still one read.
+ * Bot mode is open until the returned function is called: every machine's
+ * snapshot is read, and kept current by its feed. Opened twice it is still
+ * one read.
  */
 export function openWork(): () => void {
   opened += 1;
   if (opened === 1) {
     // A feed that reopens may have missed anything, the read that was out included.
-    feedOff = subscribeBotsChanged({ changed: noteChanged, reopened: () => { void readSnapshot(); } });
-    void readSnapshot();
+    feedOff = subscribeBotsChanged({ changed: noteChanged, reopened: (connectionId) => {
+      const from = machineOf(connectionId);
+      if (from) void readSnapshot(from);
+    } });
+    for (const from of machines) void readSnapshot(from);
   }
   let released = false;
   return () => {
@@ -204,13 +244,31 @@ export function openWork(): () => void {
     if (opened) return;
     feedOff?.();
     feedOff = null;
-    stopReading();
-    if (state.status === 'loading') set({ status: 'idle' });
+    for (const from of machines) {
+      stopReading(from);
+      if (from.status === 'loading') from.status = 'idle';
+    }
+    show();
   };
 }
 
-/** Try again after an error. */
-export const reloadWork = (): Promise<void> => (opened ? readSnapshot() : Promise.resolve());
+/** The remote machines this window is on now. One that joins is read; one that is gone leaves with its Bots. */
+export function setWorkMachines(connectionIds: readonly string[]): void {
+  const remotes = connectionIds.filter((id) => id !== LOCAL_BACKEND_CONNECTION_ID);
+  const next = [here, ...remotes.map((id) => machineOf(id) ?? machine(id))];
+  if (next.length === machines.length && next.every((one, at) => one === machines[at])) return;
+  const before = machines;
+  machines = next;
+  for (const from of before) if (!next.includes(from)) stopReading(from);
+  show();
+  if (opened) for (const from of next) if (!before.includes(from)) void readSnapshot(from);
+}
+
+/** Try again after an error: every machine, or only one. */
+export async function reloadWork(connectionId?: string): Promise<void> {
+  if (!opened) return;
+  await Promise.all(machines.filter((from) => !connectionId || from.connectionId === connectionId).map(readSnapshot));
+}
 
 // ---------------------------------------------------------------- older trees, routines, closed tasks
 
@@ -223,7 +281,7 @@ function readTree(taskId: string): Promise<void> {
     show();
   };
   return fetchWorkTree(taskId).then((data) => land('ready', data), (error: unknown) => {
-    land(error instanceof HttpResponseError && error.status === 404 ? 'missing' : 'error');
+    land(isMissing(error) ? 'missing' : 'error');
   });
 }
 
@@ -276,6 +334,8 @@ export function watchRoutines(botId: string): () => void {
 interface Act<T> {
   action: WorkAction;
   target: string;
+  /** The machine it is sent to. Default: the target's own. */
+  connectionId?: string;
   /** Actions of one lane go out one after another. Default: the action's own, per target. */
   lane?: string;
   /** What is sent: the same again while it is out is not sent again. */
@@ -294,13 +354,13 @@ interface Sent { key: string; promise: Promise<WorkResult<unknown>> }
 const lanes = new Map<string, Sent>();
 let failureSeq = 0;
 
-function act<T>({ action, target, lane = `${action}:${target}`, payload, typed, fallback, send, change, landed }: Act<T>): Promise<WorkResult<T>> {
+function act<T>({ action, target, connectionId = entityConnectionId(target), lane = `${action}:${target}`, payload, typed, fallback, send, change, landed }: Act<T>): Promise<WorkResult<T>> {
   const key = JSON.stringify([action, target, payload]);
   // Only the last of a lane counts as the same: on, off, on ends on.
   const last = lanes.get(lane);
   if (last?.key === key) return last.promise as Promise<WorkResult<T>>;
 
-  const overlay: Overlay | null = change ? { change, settled: null } : null;
+  const overlay: Overlay | null = change ? { connectionId, change, settled: null } : null;
   if (overlay) overlays = [...overlays, overlay];
   show({
     // A new try takes the old error away, but never other words that were not sent.
@@ -318,7 +378,7 @@ function act<T>({ action, target, lane = `${action}:${target}`, payload, typed, 
       const settled = tick();
       if (overlay) overlay.settled = settled;
       const after = landed?.(value);
-      if (after) overlays = [...overlays, { change: after, settled }];
+      if (after) overlays = [...overlays, { connectionId, change: after, settled }];
       failures = state.failures;
     } catch (error) {
       result = { ok: false, error: workError(error, fallback) };
@@ -328,7 +388,7 @@ function act<T>({ action, target, lane = `${action}:${target}`, payload, typed, 
     if (lanes.get(lane) === mine) lanes.delete(lane);
     show({ failures });
     // The server's side of it, and what a refusal says this window had wrong.
-    requestRead();
+    requestRead(connectionId);
     return result;
   };
   const promise = last ? last.promise.then(run) : run();
@@ -392,17 +452,26 @@ function answer(decisionId: string, input: AnswerInput): Promise<WorkResult<Deci
   });
 }
 
-/** News on screen was seen. Not shown before the server has it, so what is being read does not vanish on a guess. */
+/** News on screen was seen. Not shown before the server has it, so what is being read does not vanish on a guess. It is one Bot's, so one machine's. */
 async function seen(input: { taskIds?: readonly string[]; decisionIds?: readonly string[] }): Promise<WorkResult<void>> {
   const { taskIds = [], decisionIds = [] } = input;
-  if (!taskIds.length && !decisionIds.length) return { ok: true, value: undefined };
-  return act({ action: 'seen', target: 'news', payload: [taskIds, decisionIds], fallback: 'Couldn’t mark it seen.', send: () => markWorkSeen({ taskIds, decisionIds }) });
+  const first = taskIds[0] ?? decisionIds[0];
+  if (first === undefined) return { ok: true, value: undefined };
+  const connectionId = entityConnectionId(first);
+  return act({
+    action: 'seen', target: 'news', connectionId, lane: `seen:${connectionId}`, payload: [taskIds, decisionIds], fallback: 'Couldn’t mark it seen.',
+    send: () => markWorkSeen(connectionId, { taskIds, decisionIds }),
+  });
 }
 
 const botLane = (botId: string) => `bot:${botId}`;
 
-function create(input: BotProfileInput): Promise<WorkResult<BotProfile>> {
-  return act({ action: 'create', target: 'new', payload: input, fallback: 'Couldn’t make it.', send: () => createBotProfile(input), landed: withBot });
+/** Makes a Bot on a machine, where it stays. */
+function create(input: BotProfileInput, connectionId = LOCAL_BACKEND_CONNECTION_ID): Promise<WorkResult<BotProfile>> {
+  return act({
+    action: 'create', target: 'new', connectionId, lane: `create:${connectionId}`, payload: input, fallback: 'Couldn’t make it.',
+    send: () => createBotProfile(connectionId, input), landed: withBot,
+  });
 }
 
 /** Changes the named fields. Edits of one Bot go out in turn, each on the revision the one before it left. */
@@ -428,7 +497,7 @@ function archive(botId: string, archived: boolean): Promise<WorkResult<BotProfil
 
 function setRoutine(botId: string, jobId: string, enabled: boolean): Promise<WorkResult<BotRoutine[]>> {
   return act({
-    action: 'setRoutine', target: jobId, payload: enabled, fallback: 'Couldn’t change it.', send: () => setBotRoutine(botId, jobId, enabled),
+    action: 'setRoutine', target: jobId, connectionId: entityConnectionId(botId), payload: enabled, fallback: 'Couldn’t change it.', send: () => setBotRoutine(botId, jobId, enabled),
     landed: (routines) => landRoutines(botId, tick(), { status: 'ready', routines }),
   });
 }
@@ -436,7 +505,7 @@ function setRoutine(botId: string, jobId: string, enabled: boolean): Promise<Wor
 /** `false`: it was not started, because it runs already. */
 function runRoutine(botId: string, jobId: string): Promise<WorkResult<boolean>> {
   return act({
-    action: 'runRoutine', target: jobId, fallback: 'Couldn’t run it.', send: () => runBotRoutine(botId, jobId),
+    action: 'runRoutine', target: jobId, connectionId: entityConnectionId(botId), fallback: 'Couldn’t run it.', send: () => runBotRoutine(botId, jobId),
     landed: () => { void readRoutines(botId); },
   });
 }
@@ -450,16 +519,16 @@ export function dismissWorkFailure(id: string): void {
 
 /** @testonly */
 export function resetWorkStoreForTests(): void {
-  stopReading();
+  for (const from of machines) stopReading(from);
+  Object.assign(here, machine(LOCAL_BACKEND_CONNECTION_ID));
+  machines = [here];
   feedOff?.();
   feedOff = null;
   opened = 0;
   state = INITIAL;
-  base = { data: EMPTY, seq: 0 };
   overlays = [];
   clock = 0;
   trees.clear();
-  nowSince.clear();
   routineWatchers.clear();
   routinesLanded.clear();
   lanes.clear();

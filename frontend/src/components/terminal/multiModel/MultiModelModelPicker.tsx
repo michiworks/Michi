@@ -111,9 +111,12 @@ const MIN_HEIGHT = 80;
 const MIN_WIDTH = 240;
 const MAX_WIDTH = 480;
 
-/** The toggle that opened the picker: its row's expanded one, else the control that had the focus. */
+/** The card a row is in. */
+const CARD = 'article, .seat-ground';
+
+/** The toggle that opened the picker: its card's expanded one, else the control that had the focus. */
 function openerIn(anchor: HTMLElement): HTMLElement | null {
-  const toggle = anchor.querySelector<HTMLElement>('[data-picker-toggle][aria-expanded="true"]');
+  const toggle = (anchor.closest(CARD) ?? anchor).querySelector<HTMLElement>('[data-picker-toggle][aria-expanded="true"]');
   if (toggle) return toggle;
   const active = document.activeElement;
   return active instanceof HTMLElement && active !== document.body ? active : null;
@@ -121,7 +124,7 @@ function openerIn(anchor: HTMLElement): HTMLElement | null {
 
 /** The row and what holds it, up to its card or the modal it sits in (the drawer). */
 function ancestorsOf(anchor: HTMLElement): HTMLElement[] {
-  const scope = anchor.closest<HTMLElement>('[aria-modal="true"]') ?? anchor.closest<HTMLElement>('article') ?? anchor;
+  const scope = anchor.closest<HTMLElement>('[aria-modal="true"]') ?? anchor.closest<HTMLElement>(CARD) ?? anchor;
   const ancestors: HTMLElement[] = [];
   for (let at: HTMLElement | null = anchor; at; at = at.parentElement) {
     ancestors.push(at);
@@ -160,8 +163,10 @@ interface Place { left: number; top: number; width: number; maxHeight: number }
  * back to the toggle when it closes. Callers render it inside
  * <AnimatePresence> (MenuPresence) so that it fades out.
  */
-export function MultiModelModelPicker({ anchor, title, ready, workflowAccess, onLoad, current, taken, onPick, onClose }: {
+export function MultiModelModelPicker({ anchor, through, title, ready, workflowAccess, onLoad, current, taken, onPick, onClose }: {
   anchor: HTMLElement;
+  /** What ends below the anchor and belongs to it (a seat's foot): the picker hangs under that. */
+  through?: HTMLElement | null;
   /** "Replace Codex · GPT-6.1 Sol" or "Add a model". */
   title: string;
   ready: ReadyModelsState | null;
@@ -202,13 +207,14 @@ export function MultiModelModelPicker({ anchor, title, ready, workflowAccess, on
     const width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, row.width), innerWidth - 2 * PAD);
     // Layout sizes, which the growth's scale leaves alone: the whole list and its border.
     const wanted = Math.min(MAX_HEIGHT, surface.scrollHeight + surface.offsetHeight - surface.clientHeight);
-    const belowSpace = innerHeight - row.bottom - GAP - PAD;
+    const bottom = through?.isConnected ? through.getBoundingClientRect().bottom : row.bottom;
+    const belowSpace = innerHeight - bottom - GAP - PAD;
     const aboveSpace = row.top - GAP - PAD;
     const below = pickMenuSide({ aboveSpace, belowSpace, wanted, preferBelow: true }) === 'below';
     const maxHeight = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, below ? belowSpace : aboveSpace));
     const next: Place = {
       left: Math.max(PAD, Math.min(innerWidth - width - PAD, row.left)),
-      top: below ? row.bottom + GAP : row.top - GAP - Math.min(wanted, maxHeight),
+      top: below ? bottom + GAP : row.top - GAP - Math.min(wanted, maxHeight),
       width,
       maxHeight,
     };

@@ -44,8 +44,9 @@ vi.mock('../../../state/pages/usePage', () => ({
 }));
 vi.mock('./NativePageDocument', async () => ({
   ...(await vi.importActual<Record<string, unknown>>('./NativePageDocument')),
-  default: ({ page, compact, readOnly, renderComponent, renderDatabaseRef, onOpenSource, onAskAssistant, onSelectionChange, selectedBlockIds, selectOnClick }: {
+  default: ({ page, compact, readOnly, renderComponent, renderDatabaseRef, onOpenSource, onOpenConversation, onAskAssistant, onSelectionChange, selectedBlockIds, selectOnClick }: {
     page: PageDto; compact?: boolean; readOnly?: boolean;
+    onOpenConversation?: (nodeId: string) => void;
     renderComponent?: (block: PageBlock) => React.ReactNode;
     renderDatabaseRef?: (block: Extract<PageBlock, { type: 'database-ref' }>) => React.ReactNode;
     onOpenSource?: (source: { nodeId: string; turnId: string; assistantId: string }) => void;
@@ -63,6 +64,7 @@ vi.mock('./NativePageDocument', async () => ({
     </React.Fragment>)}
     {renderDatabaseRef?.({ type: 'database-ref', id: 'database-block', databaseId: 'database-1', viewId: 'view-1' } as Extract<PageBlock, { type: 'database-ref' }>)}
     <button type="button" onClick={() => onOpenSource?.({ nodeId: mocks.sourceNodeId, turnId: 'turn-old', assistantId: 'answer-old' })}>Open helper source</button>
+    <button type="button" onClick={() => onOpenConversation?.('named-node')}>Open named conversation</button>
   </div>,
 }));
 vi.mock('../pageview/PageView', () => ({
@@ -256,6 +258,12 @@ describe('PagePane', () => {
     } finally {
       window.removeEventListener('michi:open-native-page', onRoute);
     }
+  });
+
+  it('opens a conversation the page names on the pane’s own backend', async () => {
+    render(<PagePane item={item} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open named conversation' }));
+    await vi.waitFor(() => expect(mocks.revealBackendNode).toHaveBeenCalledWith('remote:backend-a:owner-ws', 'remote:backend-a:named-node'));
   });
 
   it('opens a promoted former helper as an ordinary chat', async () => {

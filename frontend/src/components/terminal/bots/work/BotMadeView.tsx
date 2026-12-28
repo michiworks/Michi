@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo } from 'react';
 import type { BotMadePage } from 'michi-shared';
-import { LOCAL_BACKEND_CONNECTION_ID } from '../../../../config/backendConnections';
+import { entityConnectionId } from '../../../../config/backendIdentity';
 import { subscribeBotsChanged } from '../../../../state/bots/botsChangedFeed';
 import { useBot, useMadePage } from '../../../../state/bots/workHooks';
 import { pagePaneId, type PagePaneItem } from '../../../../state/paneItems';
@@ -25,21 +25,23 @@ const LIVE_MS = 1_000;
 function useLive(workspaceId: string | null): void {
   useEffect(() => {
     if (!workspaceId) return undefined;
+    const backendConnectionId = entityConnectionId(workspaceId);
     let timer: ReturnType<typeof setTimeout> | null = null;
     const soon = () => {
       timer ??= setTimeout(() => {
         timer = null;
-        notifyPageChanged({ backendConnectionId: LOCAL_BACKEND_CONNECTION_ID, workspaceId });
+        notifyPageChanged({ backendConnectionId, workspaceId });
       }, LIVE_MS);
     };
-    const stop = subscribeBotsChanged({ changed: soon, reopened: soon });
+    const its = (connectionId: string) => { if (connectionId === backendConnectionId) soon(); };
+    const stop = subscribeBotsChanged({ changed: (_, connectionId) => its(connectionId), reopened: its });
     return () => { stop(); if (timer) clearTimeout(timer); };
   }, [workspaceId]);
 }
 
-const paneItem = ({ id: pageId, workspaceId, title }: BotMadePage): PagePaneItem => ({
-  id: pagePaneId(LOCAL_BACKEND_CONNECTION_ID, workspaceId, pageId), kind: 'page', projectId: workspaceId, treeId: null,
-  title: title || 'Page', createdAt: 0, backendConnectionId: LOCAL_BACKEND_CONNECTION_ID, workspaceId, pageId,
+const paneItem = ({ id: pageId, workspaceId, title }: BotMadePage, backendConnectionId = entityConnectionId(pageId)): PagePaneItem => ({
+  id: pagePaneId(backendConnectionId, workspaceId, pageId), kind: 'page', projectId: workspaceId, treeId: null,
+  title: title || 'Page', createdAt: 0, backendConnectionId, workspaceId, pageId,
 });
 
 /** A page a Bot made, beside its Bot. */

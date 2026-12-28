@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHAT_STREAM_EVENTS, WINDOW_ID_HEADER, encodeChatStreamEvent } from 'michi-shared';
-import { applyWorkspaceCommands, fetchWorkspaces, subscribeBackground } from './api';
+import { applyWorkspaceCommands, fetchAllWorkspacesMeta, subscribeBackground } from './api';
 import { ORIGIN_WINDOW_ID } from '../config/windowIdentity';
 
 function sseResponse(frames: string[]) {
@@ -57,7 +57,7 @@ describe('window identity on requests', () => {
     expect(writeHeaders[WINDOW_ID_HEADER]).toBe(ORIGIN_WINDOW_ID);
     expect(writeHeaders['Content-Type']).toBe('application/json');
 
-    await fetchWorkspaces();
+    await fetchAllWorkspacesMeta();
     const [, readInit] = fetchMock.mock.calls[1] as [string, RequestInit | undefined];
     expect(new Headers(readInit?.headers).has(WINDOW_ID_HEADER)).toBe(false);
   });

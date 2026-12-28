@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChoiceRows, useChoiceEntrance } from './SettingsMotion';
-import { RuntimeTargetButton, TargetParts, targetBinding, targetEffort, targetSummary } from './RuntimeTarget';
+import { SummaryBar, SummaryGround } from './SettingsSummary';
+import { usageParts } from './delegationUsage';
+import { ModelAvatar } from '../../multiModel/ModelAvatar';
+import { REASONING_LABELS, type PaneMenuAnchor } from '../../PaneComposerToolbarLeft';
+import { RuntimeTargetButton, targetBinding, targetEffort, targetSummary } from './RuntimeTarget';
 import { lastInputWasKeyboard } from '../../../../lib/inputModality';
 import { DUR, EASE } from '../../../../motion/tokens';
 import { motion, AnimatePresence } from 'motion/react';
@@ -22,9 +26,8 @@ import { delegationViewKey, forgetDelegationViews, peekDelegationView, rememberD
 import { ACCESS_HELP, ACCESS_ICON, ACCESS_LABEL, FULL_ACCESS_NOTE, NATIVE_MODES, SCOPE_LABEL, accessSummary, tierLabel } from '../../delegation/delegationPresentation';
 import { resolveComposerModel } from '../../composerReasoning';
 import { ComposerModelPicker } from '../../ComposerModelPicker';
-import type { PaneMenuAnchor } from '../../PaneComposerToolbarLeft';
 import { runtimeName } from '../../workflows/RuntimeDot';
-import { AccessReachFigure, ChevronLeftIcon, CloseIcon, CpuIcon, EditIcon, PlusIcon, QuoteIcon, ShieldIcon, SubagentIcon } from '../../icons';
+import { AccessReachFigure, BoltIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CpuIcon, EditIcon, PlusIcon, QuoteIcon, ShieldIcon, SubagentIcon } from '../../icons';
 import { InlineRenameInput } from '../../../ui/InlineRenameInput';
 import { HoverTip } from '../../../ui/Popover';
 import { BusyLabel, Button, Checkbox, Switch } from '../../../ui/controls';
@@ -76,7 +79,7 @@ function Usage({ counts }: { counts: readonly number[] }) {
   const most = Math.max(1, ...counts);
   const words = total ? `${total} ${total === 1 ? 'run' : 'runs'} in the last 7 days` : 'No runs in the last 7 days';
   return <span className="delegation-usage" data-none={total ? undefined : ''} role="img" aria-label={words} title={words}>
-    <span className="delegation-usage__bars" aria-hidden="true">{counts.map((count, day) => <i key={day} style={{ '--h': count ? Math.max(3, Math.round(count / most * 14)) : 1 } as React.CSSProperties} />)}</span>
+    <span className="delegation-usage__bars" aria-hidden="true">{counts.map((count, day) => <i key={day} style={{ '--h': count ? Math.max(3, Math.round(count / most * 18)) : 2 } as React.CSSProperties} />)}</span>
     <b aria-hidden="true">{total || '—'}</b>
   </span>;
 }
@@ -114,8 +117,12 @@ function RouteRow({ route, connectionId, counts, onOpen }: {
       ? <button type="button" className="settings-history__open" data-history-open={routeTaskClass(route)} aria-label={label} aria-describedby={summaryId} onClick={onOpen}>{text}</button>
       : <div className="settings-history__open">{text}</div>}
     <span className="delegation-route__target">
-      <span className="delegation-route__arrow" aria-hidden="true">→</span>
-      <span className="delegation-chip" title={summary} aria-hidden="true"><TargetParts profile={profile} runtime={runtime} model={model} effort={targetEffort(profile, catalog)} /></span>
+      <span className="delegation-route__runs" title={summary} aria-hidden="true">
+        {profile.runtimeId && <ModelAvatar runtimeId={profile.runtimeId} label={runtime} small />}
+        <span className="delegation-route__model">{profile.modelId ? model : `${runtime} · ${model}`}</span>
+        {profile.reasoning && <span className="delegation-route__effort">· {REASONING_LABELS[profile.reasoning] ?? profile.reasoning}</span>}
+        {profile.serviceTier && <BoltIcon size="sm" />}
+      </span>
       <span id={summaryId} className="sr-only">{summary}</span>
     </span>
     {counts ? <Usage counts={counts} /> : <span />}
@@ -334,7 +341,7 @@ function RouteEditor({ route, agentStatus, connectionId, workspaceIsGit, onChang
       {tierMissing && <p className="settings-row__note">{tierLabel(profile.serviceTier!)} is not listed for this model.{' '}
         <button type="button" className="settings-row__link" onClick={() => setProfile({ serviceTier: undefined })}>Turn it off</button></p>}
       <AnimatePresence>{menu && (
-        <ComposerModelPicker anchor={menu} agentStatus={agentStatus} resolvedBinding={binding} catalogCapabilities={catalog.capabilities}
+        <ComposerModelPicker anchor={menu} connectionId={connectionId} agentStatus={agentStatus} resolvedBinding={binding} catalogCapabilities={catalog.capabilities}
           providerModels={catalog.models} providers={catalog.providers} modelsLoading={catalog.loading} modelsWaiting={catalog.waiting} modelsError={catalog.error}
           onRetryModels={() => catalog.retry?.()} onClose={() => setMenu(null)}
           // A model belongs to one runtime: switching starts from the new runtime's defaults, keeping the speed.
@@ -458,7 +465,7 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
   };
   const atMost = !!draft && draft.routes.length >= L.rules;
   const openNew = useCallback(() => setLevel({ kind: 'new', route: newRoute() }), []);
-  useSettingsHeaderAction(ready && !level && !inherited && draft && !atMost ? 'Add route' : null, openNew, { short: 'Add', icon: PlusIcon });
+  useSettingsHeaderAction(ready && !level && !inherited && draft && !atMost ? 'Add route' : null, openNew, { icon: PlusIcon });
   // An opened level, and the list it returns to, start at their top.
   const levelKey = level ? `${level.kind}:${level.kind === 'route' ? level.key : ''}` : null;
   useLayoutEffect(() => { root.current?.closest('.terminal-settings-content')?.scrollTo?.({ top: 0 }); }, [levelKey]);
@@ -649,16 +656,18 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
     </>);
   }
   const offerAgent = !!askAgent && !!saved && !dirty;
+  const runs = usageParts(shown.routes, usage);
   const toggle = <SettingsRow label="Delegate tasks" description={shown.enabled ? undefined : 'Routes are kept; tasks stay with the chat’s agent.'}
     control={<Switch aria-label="Delegate tasks" on={shown.enabled} busy={busy === 'toggle'} aria-disabled={!!busy || undefined}
       onChange={(on) => { if (!busy) void setEnabled(on); }} />} />;
   return content(<>
+    {runs && <SummaryGround label="Runs by route" count={runs.total} unit={`${runs.total === 1 ? 'run' : 'runs'} in 7 days`}><SummaryBar parts={runs.parts} /></SummaryGround>}
     {appliesTo(followsNote, toggle)}
     <HistoryGroup title="Routes" count={shown.routes.length}
-      footer={<p className="delegation-routes__foot">Anything else stays with the chat’s agent.
-        {offerAgent && <> <button type="button" className="settings-row__link" onClick={idle(() => askAgent(true))}>Change with agent</button></>}</p>}>
+      footer={<p className="delegation-routes__foot">Anything else stays with the chat’s agent.</p>}>
       {shown.routes.map((route) => <RouteRow key={route.key} route={route} connectionId={connectionId} counts={usage?.byTaskClass[route.taskClass] ?? (usage ? [0, 0, 0, 0, 0, 0, 0] : undefined)}
         onOpen={draft ? () => setLevel({ kind: 'route', key: route.key, before: route }) : undefined} />)}
+      {offerAgent && <li className="delegation-routes__agent"><button type="button" onClick={idle(() => askAgent(true))}>Change with agent<ChevronRightIcon size={14} aria-hidden="true" /></button></li>}
     </HistoryGroup>
     {inherited ? <SettingsSection title={SCOPE_LABEL[scope]}>
       <SettingsRow label={`Different routes for ${AGENT_TARGET[scope]}`} description={`Starts from a copy of ${SCOPE_LABEL[inherited.scope].toLowerCase()}.`}

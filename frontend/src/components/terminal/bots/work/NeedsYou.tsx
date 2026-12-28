@@ -4,11 +4,13 @@ import { WorkRow } from './WorkRow';
 import { dayWord } from './workLine';
 
 /** The questions that wait, one row each, in needsYou's order. */
-export function NeedsYou({ snapshot, waiting, openDecisionId, now, onOpenDecision }: {
+export function NeedsYou({ snapshot, waiting, openDecisionId, now, faceSize, onOpenDecision }: {
   snapshot: Pick<BotsSnapshot, 'bots' | 'tasks'>;
   waiting: ReturnType<typeof needsYou>;
   openDecisionId: string | null;
   now: number;
+  /** As the Bots' own rows below have it. */
+  faceSize: number;
   onOpenDecision: (decision: DecisionDto) => void;
 }) {
   const tasks = taskMap(snapshot.tasks);
@@ -21,7 +23,7 @@ export function NeedsYou({ snapshot, waiting, openDecisionId, now, onOpenDecisio
     return (
       <WorkRow key={decision.id} className="work-ask" current={decision.id === openDecisionId} onOpen={() => onOpenDecision(decision)}
         label={[decision.question, task && bot?.name, from, due && `due ${due}`].filter(Boolean).join(', ')}
-        mark={bot && <BotFace seed={bot.seed} hue={bot.hue} builtin={bot.builtin} size={22} mood="needs" />}>
+        mark={bot && <BotFace seed={bot.seed} hue={bot.hue} builtin={bot.builtin} size={faceSize} mood="needs" />}>
         <span className="work-ask__text">
           <span className="sb-row-title work-ask__question">{decision.question}</span>
           <span className="work-ask__from">

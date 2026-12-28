@@ -13,7 +13,6 @@ Applies to: ordinary Michi chats across registered runtimes; Custom Agent Run ex
 | Pane | View of a chat, file/Artifact, diff, review, terminal, browser, Page or workflow run | Two investigations side by side |
 | Map | Navigation through the active tree | Finding where a branch began |
 | Branch overview | Branch journal of recorded progress, shown in Map › Doc | Catching up before reading the transcript |
-| Digest | Synthesis connected to selected conversation sources; off until turned on in Settings › Experimental › Digest | A research comparison |
 | Artifact | Reusable material registered in the workspace | Requirements or a report |
 | Page | A native, revisioned document with blocks and optional database references | A workspace home, research summary or child page |
 | Pages upkeep | Background generation and maintenance of Pages with restricted tools | Maintaining a page from completed conversations |
@@ -70,9 +69,9 @@ Conversation branches do not automatically create Git branches or worktrees. Two
 
 ## Bring findings together
 
-Use a reference when one chat needs another's material. Use Merge for a conversation based on selected chats of one thread (in the Map, once none of them is streaming). Use Digest for a source-connected synthesis with stale-source awareness. Use an Artifact for a document you want to reuse beyond the conversational flow.
+Use a reference when one chat needs another's material. Use Merge for a conversation based on selected chats of one thread (in the Map, once none of them is streaming). Use an Artifact for a document you want to reuse beyond the conversational flow.
 
-These operations do not merge Git changes or resolve code conflicts. A digest is a synthesis, not an exact transcript. Inspect its sources or request original passages when wording/evidence matters.
+These operations do not merge Git changes or resolve code conflicts. Request original passages when wording/evidence matters.
 
 ## History, context and Memory
 

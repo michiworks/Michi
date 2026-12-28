@@ -61,7 +61,7 @@ export function buildProfileActivity(
   let totalMessages = 0;
   for (const nodeId of nodeIds) {
     const node = nodes[nodeId];
-    if (!node || node.deletedAt || node.kind === 'digest') continue;
+    if (!node || node.deletedAt) continue;
     totalNodes += 1;
 
     const project = projectById.get(node.projectId);

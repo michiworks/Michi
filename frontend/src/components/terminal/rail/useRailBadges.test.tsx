@@ -8,8 +8,7 @@ import { resetAttentionForTests, setAttentionPreferences } from '../../../servic
 import { AreaRail } from './AreaRail';
 import { useRailBadges } from './useRailBadges';
 
-const api = vi.hoisted(() => ({ fetchMetaAgent: vi.fn(), firstRun: null as unknown, finished: [] as Array<(connectionId: string, status: unknown) => void>, toastSuccess: vi.fn(),
-  conversations: { scheduledRunning: false, conversationsDone: false } }));
+const api = vi.hoisted(() => ({ fetchMetaAgent: vi.fn(), firstRun: null as unknown, finished: [] as Array<(connectionId: string, status: unknown) => void>, toastSuccess: vi.fn() }));
 vi.mock('../../../services/api/metaAgent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../services/api/metaAgent')>()),
   fetchMetaAgent: api.fetchMetaAgent,
@@ -27,7 +26,6 @@ vi.mock('../../../state/metaAgent/spacesFirstRun', async (importOriginal) => ({
     return () => { api.finished = api.finished.filter((item) => item !== listener); };
   },
 }));
-vi.mock('../spaces/home/homeLinks', () => ({ useSpaceConversationBadges: () => api.conversations }));
 
 const INFO: MetaAgentInfo = {
   settings: { runtimeId: null, providerId: null, modelId: null, reasoning: null },
@@ -41,7 +39,6 @@ const flush = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.
 beforeEach(() => {
   api.fetchMetaAgent.mockReset();
   api.firstRun = null;
-  api.conversations = { scheduledRunning: false, conversationsDone: false };
   api.finished = [];
   api.toastSuccess.mockReset();
   resetMetaAgentStore();
@@ -73,15 +70,6 @@ describe('useRailBadges', () => {
     expect(result.current.settingsAlert).toBe(false);
   });
 
-  it('shows the Space conversations’ dots: Scheduled while one runs, Conversations once one finished unseen', async () => {
-    api.fetchMetaAgent.mockResolvedValue(INFO);
-    api.conversations = { scheduledRunning: true, conversationsDone: true };
-    const { result } = renderHook(() => useRailBadges());
-    await flush();
-    expect(result.current).toMatchObject({ scheduledRunning: true, conversationsDone: true });
-    render(<AreaRail area="spaces" onSelect={() => {}} badges={result.current} />);
-    expect(screen.getByRole('button', { name: 'Conversations, finished' })).toBeTruthy();
-  });
 
   it('puts the yellow dot on Scheduled while the first run reads the history', async () => {
     api.fetchMetaAgent.mockResolvedValue(INFO);

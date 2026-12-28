@@ -104,7 +104,7 @@ import type { PaneCapabilities } from './paneCapabilities';
 import { FileDropOverlay, PaneDropIndicator } from './PaneDragOverlays';
 import { nextFollowScrollTop } from './scrollPinning';
 import { PaneReadingContext } from './PaneReadingContext';
-import { readingBlockAt, readingBlockRedrawn, readingBlocks, readingPagesAdded, readReadingPosition, readingPositionShift, readingPositionStale, type ReadingPosition } from './readingPosition';
+import { readingBlockAt, readingBlockRedrawn, readingBlocks, readingPagesAdded, readReadingPosition, readingPositionShift, readingPositionStale, selectionIn, type ReadingPosition } from './readingPosition';
 import { glideToTail } from './sendScroll';
 import { interruptDisclosureReveal } from './agentBlockMotion';
 import { holdForDisclosure } from './disclosureHold';
@@ -1199,8 +1199,10 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     return () => ro.disconnect();
   }, [fillShortHistory]);
   // What the reader sees, taken as the view moves, so a change of the
-  // transcript's width (a branch opening beside the pane) leaves it in place
-  // (readingPosition.ts). A pass that owns the scroll keeps it instead.
+  // transcript's width (a branch opening beside the pane) leaves it in place:
+  // the selected text, else the top line, and the rest goes past the bottom.
+  // Only a reply being followed keeps its end instead (readingPosition.ts).
+  // A pass that owns the scroll keeps it instead.
   const readingPositionRef = useRef<ReadingPosition | null>(null);
   const paneReading = useMemo(() => ({
     openFolds: new Set(paneScrollCache.get(nodeId)?.folds),
@@ -1216,7 +1218,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     const redrawn = (readingBlockRedrawn(position) || readingPagesAdded(el, position)) && !userClickLayoutRef.current && performance.now() >= userMsgPinUntilRef.current;
     if (position && (redrawn || readingPositionStale(el, position))
       && !restoreInFlightRef.current && !loadingOlderRef.current && olderAnchorRef.current === null) {
-      const shift = readingPositionShift(el, position);
+      const stale = readingPositionStale(el, position);
+      const node = nLatestRef.current;
+      const live = node?.status === 'streaming' || !!node?.followUpsGenerating || quiet || performance.now() < tailSettleUntilRef.current;
+      const following = live && followRef.current;
+      const shift = readingPositionShift(el, position, position.atEnd && (following || !stale));
       if (Math.abs(shift) >= 0.5) {
         // A batch's hold would move the view again by the rewrap above it.
         releaseMountHold();
@@ -1224,10 +1230,36 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         el.scrollTop += shift;
         prevScrollTopRef.current = el.scrollTop;
       }
-      if (position.atEnd) followRef.current = true;
+      if (stale && !following) followRef.current = !live && el.scrollHeight - el.clientHeight - el.scrollTop < 24;
+      else if (position.atEnd) followRef.current = true;
     }
-    readingPositionRef.current = readReadingPosition(el) ?? position;
-  }, [releaseMountHold]);
+    readingPositionRef.current = readReadingPosition(el, PANE_TOP_FADE, position) ?? position;
+  }, [quiet, releaseMountHold]);
+  // Text selected in the transcript is what stays in place. A press on a
+  // button (the selection's own Branch, the zoom) also drops the selection,
+  // before the panes change: only a press on this pane's text or composer
+  // lets go of it, or the reader moving the view.
+  useEffect(() => {
+    let letsGo = false;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      letsGo = !!target && !!scrollRef.current?.closest('[data-node-id]')?.contains(target) && !target.closest('button, a, [role="button"]');
+    };
+    const onSelectionChange = () => {
+      const el = scrollRef.current;
+      const position = readingPositionRef.current;
+      if (!el || !position || readingPositionStale(el, position)) return;
+      if (selectionIn(el) || (position.selected && letsGo)) {
+        readingPositionRef.current = readReadingPosition(el, PANE_TOP_FADE) ?? position;
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  }, []);
   const cancelDisclosureRef = useRef<(() => void) | null>(null);
   const beginDisclosure = useCallback((el: HTMLElement, toggle: Element, controlled: HTMLElement | null) => {
     // A message clips its paint to its frame. Keep the room there so the sliding
@@ -3309,7 +3341,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             return;
           }
           if (readingBlockRedrawn(readingPositionRef.current)) keepReadingPosition();
-          else readingPositionRef.current = readReadingPosition(el) ?? readingPositionRef.current;
+          else readingPositionRef.current = readReadingPosition(el, PANE_TOP_FADE, readingPositionRef.current) ?? readingPositionRef.current;
           const prev = prevScrollTopRef.current;
           const cur = el.scrollTop;
           const distFromBottom = el.scrollHeight - cur - el.clientHeight;
@@ -3346,7 +3378,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           // above the card instead of being trapped behind it.
           // The top also clears the pane-top fade overlay, so the first
           // message is not drawn under it while the pane is scrolled to top.
-          paddingTop: `calc(${PANE_TOP_FADE}px + var(--pane-pad-top))`,
+          ['--pane-top-fade' as string]: `${PANE_TOP_FADE}px`,
+          paddingTop: 'calc(var(--pane-top-fade) + var(--pane-pad-top))',
           paddingLeft: 'var(--pane-gutter)',
           paddingRight: 'var(--pane-gutter)',
           // Reserve clearance equal to the measured composer height + the

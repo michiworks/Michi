@@ -29,7 +29,7 @@ describe('MarkdownContent literalHtml (a user message)', () => {
     expect(block.innerHTML).toBe('&lt;div&gt;<br>\nkept<br>\n&lt;/div&gt;');
   });
 
-  it('keeps the mention chips highlightMentions writes, code, and autolinks as they render elsewhere', () => {
+  it('keeps the mention chips createMentionHighlighter writes, code, and autolinks as they render elsewhere', () => {
     const chip = '<span class="mention-chip" data-mention="Notes" data-mention-kind="node" data-node-id="n-1">@Notes</span>';
     const { container } = render(
       <MarkdownContent text={`Ask ${chip} about \`<T>\` and <https://example.com></span>`} features={LITERAL} />,

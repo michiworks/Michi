@@ -17,7 +17,7 @@
 .settings-backup__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-backup__count, .settings-backup__size { color: var(--term-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: right; }
 .settings-backup__size { color: var(--term-mid); }
-.settings-backup__bar, .settings-backup__meter { display: flex; height: 6px; overflow: hidden; border-radius: var(--ui-radius-pill); background: var(--term-alt); }
+.settings-backup__bar, .settings-backup__meter { display: flex; height: 6px; overflow: hidden; border-radius: var(--ui-radius-pill); background: var(--settings-control); }
 .settings-backup__bar i, .settings-backup__meter i { display: block; height: 100%; background: var(--backup-tone); }
 .settings-backup__meter { --backup-tone: var(--term-accent); }
 
@@ -30,11 +30,11 @@
 .settings-backup__chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .settings-backup__chip {
   display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 1px 10px 1px 8px;
-  border: 1px solid var(--term-line); border-radius: var(--ui-radius-sm); background: var(--term-surface);
+  border: 0; border-radius: var(--ui-radius); background: var(--settings-control);
   color: var(--term-muted); font: var(--fs-sm) var(--ui-font); cursor: pointer;
   transition: background var(--t-soft) var(--t-ease), border-color var(--t-soft) var(--t-ease), color var(--t-soft) var(--t-ease);
 }
-.settings-backup__chip:is([aria-pressed='true'], [data-fixed]) { border-color: color-mix(in srgb, var(--term-accent) 60%, var(--term-line)); background: var(--term-accent-f); color: var(--term-fg); }
+.settings-backup__chip:is([aria-pressed='true'], [data-fixed]) { background: var(--term-accent-f); color: var(--term-fg); }
 .settings-backup__chip[data-fixed] { cursor: default; }
 .settings-backup__chip[aria-disabled] { opacity: 0.5; cursor: not-allowed; }
 .settings-backup__chip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
@@ -43,7 +43,7 @@
 .settings-backup__chip:is([aria-pressed='true'], [data-fixed]) .settings-backup__dot { border-color: transparent; background: var(--backup-tone); }
 .settings-backup__chip-value { color: var(--term-muted); font-variant-numeric: tabular-nums; }
 
-.settings-backup__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--term-line); }
+.settings-backup__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
 .settings-backup__total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
 .settings-backup__total strong { color: var(--term-fg); font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
 .settings-backup__total span { color: var(--term-muted); font-size: var(--fs-sm); }
@@ -65,3 +65,6 @@
 }
 @media (prefers-reduced-motion: reduce) { .settings-backup__meter i { transition: none; } }
 :root[data-reduce-motion='on'] .settings-backup__meter i { transition: none; }
+
+/* Finger-sized on a phone. */
+.terminal-settings--drawer[data-stacked] :is(.settings-backup__chip, .settings-backup__head .t-text-btn) { min-height: 44px; }

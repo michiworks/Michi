@@ -17,14 +17,14 @@
     "id": "concepts-and-context",
     "title": "Understand workspaces, branches and context",
     "summary": "Mental model, inheritance, @ references and thread links, workspace instructions, summaries, Artifacts, Michi Memory, Crew Memory, and your agent (⌘J) with what it watches, its check-ins and Today.",
-    "keywords": "context branch inherit fork tree pane overview weave digest memory remember memory_search memory_save topic instructions update_workspace_instructions @ copy-link agent check-in today needs-you check-now watching rules slack channel email-rules auth start_conversation brief ⌘J 忘了 失忆 上下文 继承 分支 工作区 摘要 引用 没读 历史 记忆 助手 签到 今日 简报 规则 邮件 频道 assistant companion",
+    "keywords": "context branch inherit fork tree pane overview weave memory remember memory_search memory_save topic instructions update_workspace_instructions @ copy-link agent check-in today needs-you check-now watching rules slack channel email-rules auth start_conversation brief ⌘J 忘了 失忆 上下文 继承 分支 工作区 摘要 引用 没读 历史 记忆 助手 签到 今日 简报 规则 邮件 频道 assistant companion",
     "source": "docs/concepts-and-context.md"
   },
   {
     "id": "common-workflows",
     "title": "Complete common tasks with Michi",
     "summary": "End-to-end research, multi-model comparison, script workflows, implementation, reviewing changes and CRs (Review pane, CR follow), delegation to Agent Runs, scheduled jobs and handoff recipes.",
-    "keywords": "workflow research implementation review handoff merge weave digest compare parallel multi-model propose_multi_model_plan list_ready_models /compare scheduled schedule cron recurring job create_scheduled_job remote machine subagent agent-runs spawn_agent unattended list_workflows propose_workflow run_workflow trust worktree CR remote publish send drafts follow review-pane delegation access send_to_thread wake show_to_user 多模型 对比 工作流 调研 实现 审查 评审 汇总 交接 并行 定时任务 定时 计划任务 子代理 委派 跟进 发布 代码审查",
+    "keywords": "workflow research implementation review handoff merge weave compare parallel multi-model propose_multi_model_plan list_ready_models /compare scheduled schedule cron recurring job create_scheduled_job remote machine subagent agent-runs spawn_agent unattended list_workflows propose_workflow run_workflow trust worktree CR remote publish send drafts follow review-pane delegation access send_to_thread wake show_to_user 多模型 对比 工作流 调研 实现 审查 评审 汇总 交接 并行 定时任务 定时 计划任务 子代理 委派 跟进 发布 代码审查",
     "source": "docs/common-workflows.md"
   },
   {
@@ -58,8 +58,8 @@
   {
     "id": "pages-maintenance",
     "title": "Pages automatic updates and Pages upkeep",
-    "summary": "Local Pages upkeep configuration (Settings › Michi › Check-ins and Pages upkeep), initial Home generation, the Pages Home summary, the editor pass and page text budgets, conversation maintenance, stops and retries per workspace, check-in page writes, workspace instructions, watches, catch-up, evidence, protected proposals, task tidying and durable progress.",
-    "keywords": "pages maintenance pages upkeep meta agent check-in check-ins companion automatic updates first run home conversation completion cursor catch-up reconsider paused stopped retry runtime kiro claude pi codex crew antigravity 后台 自动更新 页面维护 初次生成 补读 追赶 maintenance_list_tasks task database tasks 任务库 watch watches monitor tickets interval workspace instructions 监控 定时检查 工单 工作区指令 editor pass tidy topic page budget maintenance_move_blocks maintenance_preview_page lanes topic-map workspace-data out of step 整理 预算 主题页",
+    "summary": "Local Pages upkeep configuration (Settings › Michi › Check-ins and Pages upkeep), initial Home generation, the Pages Home summary, the editor pass and page text budgets, conversation maintenance, stops and retries per workspace, check-in page writes, workspace instructions, catch-up, evidence, protected proposals, task tidying and durable progress.",
+    "keywords": "pages maintenance pages upkeep meta agent check-in check-ins companion automatic updates first run home conversation completion cursor catch-up reconsider paused stopped retry runtime kiro claude pi codex crew antigravity 后台 自动更新 页面维护 初次生成 补读 追赶 maintenance_list_tasks task database tasks 任务库 workspace instructions 工作区指令 editor pass tidy topic page budget maintenance_move_blocks maintenance_preview_page lanes topic-map workspace-data out of step 整理 预算 主题页",
     "source": "docs/pages-maintenance.md"
   },
   {

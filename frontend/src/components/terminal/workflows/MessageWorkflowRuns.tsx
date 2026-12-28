@@ -34,7 +34,7 @@ const ConnectedWorkflowRunCard = React.memo(function ConnectedWorkflowRunCard({ 
   const { resource, error } = useWorkflowRun(workflowRunKey(identity));
   return (
     <RevealOnShow show={!!resource} enter={enter}>
-      {resource && <WorkflowRunCard run={resource.value} error={error} onOpen={onOpen ? () => onOpen(identity, resource.value.name) : undefined} />}
+      {resource && <WorkflowRunCard run={resource.value} identity={identity} error={error} onOpen={onOpen ? () => onOpen(identity, resource.value.name) : undefined} />}
     </RevealOnShow>
   );
 });
@@ -71,7 +71,7 @@ export function FinishedRunLine({ run, identity, pending, error, onOpen }: {
         foldKey={`workflow ${run.id}`}
         mark={FOLD_MARK[status]}
         find={find}
-        end={<RowTime ms={workflowElapsedMs(run)} live={false} />}
+        end={<>{changes && <span data-testid="workflow-changes-line">{worktreeChangesLine(changes)}</span>}<RowTime ms={workflowElapsedMs(run)} live={false} /></>}
         body={(
           <div className="wf-open">
             {why && <p className="wf-open__text" data-tone={status === 'failed' ? 'failed' : undefined}>{why}</p>}
@@ -84,7 +84,7 @@ export function FinishedRunLine({ run, identity, pending, error, onOpen }: {
           </div>
         )}
       >
-        {workflowDisplayName(run.name)}{changes && <>{' '}<span data-testid="workflow-changes-line" className="wf-quiet">{worktreeChangesLine(changes)}</span></>}
+        {workflowDisplayName(run.name)}
       </WorkFold>
       {error && <p role="alert" className="wf-line" data-tone="failed">{error}</p>}
     </section>

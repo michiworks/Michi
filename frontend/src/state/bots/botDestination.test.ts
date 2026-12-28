@@ -26,7 +26,7 @@ let areas: string[] = [];
 const ordinary = vi.fn();
 async function readWork() {
   release = openWork();
-  await vi.waitFor(() => expect(getWorkStore().status).toBe('ready'));
+  await vi.waitFor(() => expect(getWorkStore().machines.local).toBe('ready'));
 }
 const onScreen = () => { unregister = registerBotNodeParents((nodeId) => PARENTS[nodeId]); };
 
@@ -149,9 +149,16 @@ describe('revealBotConversation: from a notification, Today, a link or search', 
     expect(api.fetchConversationPlace).not.toHaveBeenCalled();
   });
 
-  it('leaves a conversation with no Bot, and another machine’s, to the caller without asking the backend', () => {
+  it('opens a remote Bot’s conversation in the Bots area as well', async () => {
+    const remote = (id: string) => backendEntityId('remote-1', id);
+    expect(await reveal(remote('n-flights'), { botId: remote('travel'), at: 'task', taskId: remote('home'), stepId: remote('flights') })).toBe(true);
+    expect(api.fetchConversationPlace).toHaveBeenCalledWith(remote('n-flights'));
+    expect(getBotRoute()).toMatchObject({ botId: remote('travel'), side: [{ kind: 'task', taskId: remote('home'), stepId: remote('flights') }] });
+    expect(ordinary).not.toHaveBeenCalled();
+  });
+
+  it('leaves a conversation with no Bot to the caller without asking the backend', () => {
     expect(revealBotConversation('ordinary', { botId: null, ordinary })).toBe(false);
-    expect(revealBotConversation(backendEntityId('remote-1', 'n-flights'), { botId: 'travel', ordinary })).toBe(false);
     expect(api.fetchConversationPlace).not.toHaveBeenCalled();
     expect(ordinary).not.toHaveBeenCalled();
     expect(areas).toEqual([]);

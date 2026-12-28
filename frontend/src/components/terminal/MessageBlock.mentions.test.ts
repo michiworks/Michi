@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { highlightMentions } from './MessageBlock';
+import { createMentionHighlighter } from './MessageBlock';
 
 // Pre-optimization implementation: the output, including ordered chip rewrites, is the contract.
 function mentionPattern(label: string): RegExp {
@@ -75,7 +75,7 @@ describe('mention highlighting equivalence', () => {
     const names = new Set(contexts);
     const nodeMentions = nodes.map((label, i) => ({ label, nodeId: id ?? `node-&"-${i}` }));
     const pageMentions = pages.map((label, i) => ({ label, pageId: `page-&"-${i}` }));
-    expect(highlightMentions(text, names, nodeMentions, pageMentions))
+    expect(createMentionHighlighter(names, nodeMentions, pageMentions)(text))
       .toBe(legacyHighlightMentions(text, names, nodeMentions, pageMentions));
   });
 
@@ -83,7 +83,7 @@ describe('mention highlighting equivalence', () => {
     const names = new Set(Array.from({ length: 300 }, (_, i) => `Artifact ${i}`));
     const replace = vi.spyOn(String.prototype, 'replace');
     try {
-      const html = highlightMentions('Read @Artifact 299, then @Plan B', names, [{ label: 'Plan B', nodeId: 'n1' }]);
+      const html = createMentionHighlighter(names, [{ label: 'Plan B', nodeId: 'n1' }])('Read @Artifact 299, then @Plan B');
       expect(html).toContain('data-node-id="n1"');
       const passes = replace.mock.calls.filter(([pattern]) => pattern instanceof RegExp && pattern.flags === 'giu');
       expect(passes).toHaveLength(1);

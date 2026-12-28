@@ -12,7 +12,7 @@ Applies to: bundled product documentation served by the current backend. Source 
 | `runtime-capabilities` | Comparing supported integration behavior and limits |
 | `skills` | Keeping skills in the Michi library, using runtime skills and running skills with / |
 | `pages-and-components` | Pages navigation, asking your agent about a page, blocks, tasks and task boards, grids, Sources, layout preferences, database views, component APIs and chat Home customization |
-| `pages-maintenance` | Pages upkeep runtime, initial Home generation, automatic updates, the editor pass and text budget, stops in each workspace, workspace instructions, watches, catch-up and proposals |
+| `pages-maintenance` | Pages upkeep runtime, initial Home generation, automatic updates, the editor pass and text budget, stops in each workspace, workspace instructions, catch-up and proposals |
 | `page-component-design` | Generated-component design conventions, theme tokens, sandbox limits and preview workflow |
 | `page-interactions` | Optional named views, text links, metric actions and block entries that open content inline, in drawers or dialogs |
 | `permissions` | Choosing Ask/Approve for me/Trust/YOLO, understanding approval grants and cards, the Needs you queue, requests from another machine, Agent Run access tiers and script workflows |

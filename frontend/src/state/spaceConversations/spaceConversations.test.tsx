@@ -1,84 +1,37 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProgressCardDto } from 'michi-shared';
-import type { ChatNodeState } from '../chatTypes';
 
 const mocks = vi.hoisted(() => ({
   activeProjectId: 'w1' as string | null,
-  focusedPane: null as string | null,
-  openPanes: [] as string[],
-  nodes: {} as Record<string, unknown>,
-  cards: [] as unknown[],
-  refresh: vi.fn(),
   selectProject: vi.fn(),
   createThread: vi.fn(),
   sendMessage: vi.fn(),
-  createProgressCard: vi.fn(),
-  markProgressCardSeen: vi.fn(),
-  toastSuccess: vi.fn(),
+  recordStartedConversation: vi.fn(),
   toastError: vi.fn(),
-  presentAttention: vi.fn(),
 }));
 
 vi.mock('../chatStore', () => ({
   useChatProjects: () => ({ activeProjectId: mocks.activeProjectId, activeProject: mocks.activeProjectId ? { id: mocks.activeProjectId } : null }),
-  useChatPanes: () => ({ focusedPane: mocks.focusedPane, openPanes: mocks.openPanes }),
   useChatActions: () => ({ selectProject: mocks.selectProject, createThread: mocks.createThread, sendMessage: mocks.sendMessage }),
-  useStructuralSelector: (selector: (nodes: Record<string, unknown>) => unknown) => selector(mocks.nodes),
-  useChatNodesSnapshot: () => mocks.nodes,
 }));
-vi.mock('../pages/useSpacesHome', () => ({
-  useProgressCards: () => ({ data: mocks.cards, status: 'ready', error: null, stale: false, refresh: mocks.refresh }),
-}));
-vi.mock('../../services/api/spacesHome', () => ({
-  createProgressCard: mocks.createProgressCard,
-  markProgressCardSeen: mocks.markProgressCardSeen,
-}));
-vi.mock('sonner', () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError } }));
-vi.mock('../../services/attention/policy', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../services/attention/policy')>(),
-  presentAttention: mocks.presentAttention,
-}));
-
-import type { AttentionIntent } from '../../services/attention/policy';
-import { setPanePresenceDashboardVisible } from '../panePresenceVisibility';
-import { showInBotMode } from '../bots/botModeShown';
+vi.mock('../../services/api/spacesHome', () => ({ recordStartedConversation: mocks.recordStartedConversation }));
+vi.mock('sonner', () => ({ toast: { error: mocks.toastError } }));
 import { useSpaceConversationRunner } from './runner';
-import { resetSpaceConversationBadgesForTests, useSpaceConversationBadges, useSpaceConversationWatcher } from './watcher';
 import {
   closeNewChatSheet, currentScope, openNewChatSheet, readSpaceConversations, registerSpaceScope,
   requestSpaceConversation, resetSpaceConversationsForTests, lastUsedWorkspaceId,
 } from './store';
 
 const scope = { backendConnectionId: 'local', pageId: 'p1', workspaceId: 'w1', workspaceName: 'rabbitholes', pageTitle: 'Michi 0.9 发布' };
-const start = { text: '把 Intel 机器手测的步骤写出来', workspaceId: 'w2', workspaceName: 'agent-desk', backendConnectionId: 'local', startedFromPageId: 'p1' };
-
-const card = (patch: Partial<ProgressCardDto> = {}): ProgressCardDto => ({
-  threadNodeId: 'n1', startedFromPageId: 'p1', workspaceId: 'w1', workspaceName: 'rabbitholes', treeId: 't1',
-  title: 'Intel 手测', runtimeId: 'kiro', status: 'running', summary: null, createdAt: 1, seenAt: null, dismissedAt: null, expiresAt: null,
-  ...patch,
-});
-const node = (patch: Partial<ChatNodeState> = {}) => ({
-  nodeId: 'n1', kind: 'chat', projectId: 'w1', followUps: [], status: 'streaming',
-  messages: [{ id: 'u', role: 'user', text: 'q', toolCalls: [] }, { id: 'a', role: 'assistant', text: '', toolCalls: [] }],
-  ...patch,
-});
-const finished = () => node({ status: 'idle', messages: [{ id: 'u', role: 'user', text: 'q', toolCalls: [] }, { id: 'a', role: 'assistant', text: 'All six steps.', toolCalls: [] }] });
+const start = { text: '把 Intel 机器手测的步骤写出来', workspaceId: 'w2', backendConnectionId: 'local', startedFromPageId: 'p1' };
 
 beforeEach(() => {
   resetSpaceConversationsForTests();
-  resetSpaceConversationBadgesForTests();
   mocks.activeProjectId = 'w1';
-  mocks.focusedPane = null;
-  mocks.openPanes = [];
-  mocks.nodes = {};
-  mocks.cards = [];
-  for (const fn of [mocks.refresh, mocks.selectProject, mocks.createThread, mocks.sendMessage, mocks.createProgressCard, mocks.markProgressCardSeen, mocks.toastSuccess, mocks.toastError, mocks.presentAttention]) fn.mockReset();
-  mocks.markProgressCardSeen.mockResolvedValue({});
+  for (const fn of [mocks.selectProject, mocks.createThread, mocks.sendMessage, mocks.recordStartedConversation, mocks.toastError]) fn.mockReset();
 });
 afterEach(() => {
   vi.useRealTimers();
-  setPanePresenceDashboardVisible(false);
 });
 
 describe('the new-chat sheet store', () => {
@@ -104,11 +57,10 @@ describe('the new-chat sheet store', () => {
 });
 
 describe('starting a conversation from a Space', () => {
-  it('switches to its workspace, creates an ordinary thread, sends the message, then records the card', async () => {
+  it('switches to its workspace, creates an ordinary thread, sends the message, then records the page it started from', async () => {
     mocks.createThread.mockReturnValue('n-new');
-    mocks.createProgressCard.mockRejectedValueOnce(Object.assign(new Error('not yet'), { status: 404 })).mockResolvedValue({});
-    const onRegistered = vi.fn();
-    const { rerender } = renderHook(() => useSpaceConversationRunner(onRegistered));
+    mocks.recordStartedConversation.mockRejectedValueOnce(Object.assign(new Error('not yet'), { status: 404 })).mockResolvedValue(undefined);
+    const { rerender } = renderHook(() => useSpaceConversationRunner());
     act(() => { requestSpaceConversation(start); });
     expect(mocks.selectProject).toHaveBeenCalledWith('w2');
     expect(mocks.createThread).not.toHaveBeenCalled();
@@ -118,82 +70,34 @@ describe('starting a conversation from a Space', () => {
     expect(mocks.createThread).toHaveBeenCalledTimes(1);
     expect(mocks.createThread).toHaveBeenCalledWith();
     expect(mocks.sendMessage).toHaveBeenCalledWith('n-new', start.text);
-    expect(readSpaceConversations().pending[0]).toMatchObject({ nodeId: 'n-new', startedFromPageId: 'p1' });
-    await waitFor(() => expect(onRegistered).toHaveBeenCalled(), { timeout: 3000 });
-    expect(mocks.createProgressCard).toHaveBeenCalledTimes(2);
-    expect(mocks.createProgressCard).toHaveBeenLastCalledWith('n-new', 'p1', 'local');
+    expect(readSpaceConversations().pending).toEqual([]);
+    // Space activity lists it once the backend has the conversation.
+    await waitFor(() => expect(mocks.recordStartedConversation).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(mocks.recordStartedConversation).toHaveBeenLastCalledWith('n-new', 'p1', 'local');
     rerender();
     expect(mocks.createThread).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the chat when its start cannot be recorded, without a toast', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.createThread.mockReturnValue('n-new');
+    mocks.recordStartedConversation.mockRejectedValue(Object.assign(new Error('page gone'), { status: 400 }));
+    renderHook(() => useSpaceConversationRunner());
+    act(() => { requestSpaceConversation({ ...start, workspaceId: 'w1' }); });
+    expect(mocks.sendMessage).toHaveBeenCalledWith('n-new', start.text);
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(mocks.recordStartedConversation).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('gives up when the workspace never becomes active', () => {
     vi.useFakeTimers();
-    renderHook(() => useSpaceConversationRunner(vi.fn()));
+    renderHook(() => useSpaceConversationRunner());
     act(() => { requestSpaceConversation(start); });
     act(() => { vi.advanceTimersByTime(5_001); });
     expect(readSpaceConversations().pending).toHaveLength(0);
     expect(mocks.toastError).toHaveBeenCalled();
     expect(mocks.createThread).not.toHaveBeenCalled();
-  });
-});
-
-describe('the shell watcher', () => {
-  const onOpen = vi.fn();
-  const finishedIntent = (): AttentionIntent => mocks.presentAttention.mock.calls.at(-1)![0];
-  const watch = (page: 'space' | 'dashboard' = 'space') => renderHook(({ p }) => {
-    useSpaceConversationWatcher({ page: p, onOpen });
-    return useSpaceConversationBadges();
-  }, { initialProps: { p: page } });
-
-  it('shows the Scheduled dot while one runs, then the notice and the Conversations dot when it finishes elsewhere', () => {
-    mocks.cards = [card()];
-    mocks.nodes = { n1: node() };
-    const { result, rerender } = watch();
-    expect(result.current).toEqual({ scheduledRunning: true, conversationsDone: false });
-
-    mocks.nodes = { n1: finished() };
-    rerender({ p: 'space' });
-    // Through the attention policy, keyed like the thread's own "finished" notice.
-    expect(mocks.presentAttention).toHaveBeenCalledTimes(1);
-    expect(finishedIntent()).toMatchObject({
-      key: 'node:n1', kind: 'finished', title: 'New chat “Intel 手测” finished',
-      target: { type: 'node', nodeId: 'n1', backendConnectionId: 'local' },
-    });
-    expect(finishedIntent().isTargetVisible!()).toBe(false);
-    // Bot mode showing the conversation counts as this window showing it.
-    const leave = showInBotMode('n1');
-    expect(finishedIntent().isTargetVisible!()).toBe(true);
-    leave();
-    expect(finishedIntent().isTargetVisible!()).toBe(false);
-    expect(mocks.refresh).toHaveBeenCalled();
-    expect(result.current).toEqual({ scheduledRunning: false, conversationsDone: true });
-    finishedIntent().onOpen!();
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ threadNodeId: 'n1' }));
-  });
-
-  it('marks a finished one seen once its conversation is on screen, which keeps the notice quiet', async () => {
-    mocks.cards = [card()];
-    mocks.nodes = { n1: node() };
-    mocks.focusedPane = 'n1';
-    mocks.openPanes = ['n1'];
-    setPanePresenceDashboardVisible(true);
-    const { result, rerender } = watch('dashboard');
-    mocks.nodes = { n1: finished() };
-    rerender({ p: 'dashboard' });
-    expect(finishedIntent().isTargetVisible!()).toBe(true);
-    expect(mocks.markProgressCardSeen).toHaveBeenCalledWith('n1', 'local');
-    expect(result.current.conversationsDone).toBe(false);
-    await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
-  });
-
-  it('does not toast for cards that were already finished, nor mark them seen until opened', () => {
-    mocks.cards = [card({ status: 'done' })];
-    const { result, rerender } = watch('dashboard');
-    expect(mocks.presentAttention).not.toHaveBeenCalled();
-    expect(mocks.markProgressCardSeen).not.toHaveBeenCalled();
-    expect(result.current.conversationsDone).toBe(true);
-    mocks.focusedPane = 'n1';
-    rerender({ p: 'dashboard' });
-    expect(mocks.markProgressCardSeen).toHaveBeenCalledTimes(1);
   });
 });

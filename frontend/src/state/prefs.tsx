@@ -132,10 +132,6 @@ export interface Prefs {
   /** Browser-style single page: the active tree's panes open as topbar tabs
    *  and only the focused one is shown. Browser panes stay in the dock. */
   singlePageMode: boolean;
-  /** Digest feature switch. Off hides every Digest entry point (thread Digest
-   *  page, ⌘D / ⇧⌘D, Map and sidebar actions, the Manage tab); existing digest
-   *  nodes and their data are kept and come back when it is turned on. */
-  digestEnabled: boolean;
   /** How many lines of quoted text to show in the composer's quote bar before clamping. 1 = single-line ellipsis. */
   quoteMaxLines: number;
   /** When true, run a separate Kiro prompt to title untitled chats while the main turn is active. */
@@ -279,7 +275,6 @@ export const PREF_STORAGE = {
   singlePaneContentWidth: 'server',
   // Changes which panes a window shows, and the phone hides its switch.
   singlePageMode: 'local',
-  digestEnabled: 'server',
   quoteMaxLines: 'local',
   enableKiroSidecarTitles: 'server',
   enableFollowUps: 'server',
@@ -424,6 +419,8 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   delete (merged as { paneTopFadeHeight?: unknown }).paneTopFadeHeight;
   // Drop the retired Unified pages switch: a backend that has them keeps them on (since 2026-11-30).
   delete (merged as { enableUnifiedPages?: unknown }).enableUnifiedPages;
+  // Drop the retired Digest switch: the feature is gone (since 2026-12-24).
+  delete (merged as { digestEnabled?: unknown }).digestEnabled;
   // Drop the retired Code blocks, Code wrap, Corner radius and Sidebar row style settings
   // (2026-12-09): code blocks keep the header bar and scroll sideways, radii stay 4px
   // (index.css :root), and sidebar rows stay full-width square rows.
@@ -472,7 +469,6 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   if (typeof merged.singlePageMode !== 'boolean') {
     merged.singlePageMode = DEFAULT_PREFS.singlePageMode;
   }
-  if (typeof merged.digestEnabled !== 'boolean') merged.digestEnabled = DEFAULT_PREFS.digestEnabled;
   if (typeof merged.enableAgentRuns !== 'boolean') merged.enableAgentRuns = DEFAULT_PREFS.enableAgentRuns;
   if (typeof merged.enableScriptWorkflows !== 'boolean') merged.enableScriptWorkflows = DEFAULT_PREFS.enableScriptWorkflows;
   if (typeof merged.workflowsNeedApproval !== 'boolean') merged.workflowsNeedApproval = DEFAULT_PREFS.workflowsNeedApproval;
@@ -1118,12 +1114,6 @@ export function useDiffViewPrefs(): DiffViewPrefs & { set(patch: Partial<DiffVie
 /** Home also supports isolated previews outside the app provider. */
 export function useHomeRecommendations(): boolean {
   return usePrefsContext()?.prefs.homeRecommendations ?? DEFAULT_PREFS.homeRecommendations;
-}
-
-/** Digest entry points render only when the Settings switch is on; isolated
- *  renders outside the provider follow the default (off). */
-export function useDigestEnabled(): boolean {
-  return usePrefsContext()?.prefs.digestEnabled ?? DEFAULT_PREFS.digestEnabled;
 }
 
 /** Page components follow the active palette, including standalone previews. */

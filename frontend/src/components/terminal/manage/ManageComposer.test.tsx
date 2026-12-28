@@ -21,7 +21,6 @@ afterEach(() => {
 });
 
 const createThread = vi.fn(async () => 'new-node-id');
-const createChildChat = vi.fn(async (..._args: unknown[]) => 'child-node-id');
 const sendMessage = vi.fn();
 const setChatUltracode = vi.fn(async (_nodeId: string, _enabled: boolean) => {});
 const setChatServiceTier = vi.fn(async (_nodeId: string, _tier: string | null) => {});
@@ -31,7 +30,6 @@ const createContext = vi.fn();
 // Mutable so individual tests can vary the agent list / status.
 const storeState: Record<string, unknown> = {
   createThread,
-  createChildChat,
   sendMessage,
   setChatUltracode,
   setChatServiceTier,
@@ -94,7 +92,6 @@ describe('ManageComposer', () => {
   beforeEach(() => {
     __resetManageComposerSessionStateForTests();
     createThread.mockClear();
-    createChildChat.mockReset().mockResolvedValue('child-node-id');
     sendMessage.mockClear();
     selectProject.mockClear();
     storeState.availableModes = [];
@@ -167,39 +164,24 @@ describe('ManageComposer', () => {
     expect(screen.getByTitle('Switch agent — Planner')).toBeTruthy();
   });
 
-  it('sends the visible runtime, model and reasoning with a digest follow-up', async () => {
-    storeState.agentStatus = {
-      runtime: 'codex', model: 'test-model', reasoning: 'high',
-      capabilities: { models: true, reasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh'] },
-    };
-    render(<ManageComposer workspaceId="ws1" parentNodeId="digest-1" enableAgentSelect onSubmitted={vi.fn()} />);
-    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Explain this' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
-    await waitFor(() => expect(createChildChat).toHaveBeenCalledWith(
-      'digest-1', 'Explain this', expect.objectContaining({
-        runtimeId: 'codex', modelId: 'test-model', reasoning: 'high', displayText: 'Explain this',
-      }), expect.any(Object),
-    ));
-  });
-
   it('prevents duplicate sends, retains a failed draft and allows retry', async () => {
     let rejectSend!: (error: Error) => void;
-    createChildChat.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSend = reject; }));
+    createThread.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSend = reject; }));
     const onSubmitted = vi.fn();
-    render(<ManageComposer workspaceId="ws1" parentNodeId="digest-1" onSubmitted={onSubmitted} />);
+    render(<ManageComposer workspaceId="ws1" onSubmitted={onSubmitted} />);
     fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Keep this draft' } });
     const send = screen.getByRole('button', { name: /send/i });
     fireEvent.click(send);
     fireEvent.click(send);
-    expect(createChildChat).toHaveBeenCalledOnce();
+    expect(createThread).toHaveBeenCalledOnce();
 
     await act(async () => rejectSend(new Error('Allocation failed')));
     expect(onSubmitted).not.toHaveBeenCalled();
     expect(composerTextarea().value).toBe('Keep this draft');
-    expect(toast.error).toHaveBeenCalledWith('Could not start digest follow-up', { description: 'Allocation failed' });
+    expect(toast.error).toHaveBeenCalledWith('Could not start thread', { description: 'Allocation failed' });
     fireEvent.click(send);
     await waitFor(() => expect(onSubmitted).toHaveBeenCalledOnce());
-    expect(createChildChat).toHaveBeenCalledTimes(2);
+    expect(createThread).toHaveBeenCalledTimes(2);
   });
 
   it('removes a pending attachment with a named button the keyboard reaches', async () => {
@@ -230,18 +212,18 @@ describe('ManageComposer', () => {
     expect(composerTextarea().value).toBe('Keep this draft');
   });
 
-  it('uploads and sends attachment-only follow-ups and removes the file picker on unmount', async () => {
-    const view = render(<ManageComposer workspaceId="ws1" parentNodeId="digest-1" onSubmitted={vi.fn()} />);
+  it('uploads and sends attachment-only messages and removes the file picker on unmount', async () => {
+    const view = render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
     await screen.findByRole('textbox');
     fireEvent.click(screen.getByRole('button', { name: 'Attach file' }));
     const picker = document.querySelector('input[type="file"]')!;
     fireEvent.change(picker, { target: { files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] } });
     await screen.findByText('notes.txt');
     fireEvent.click(screen.getByRole('button', { name: /send/i }));
-    await waitFor(() => expect(createChildChat).toHaveBeenCalledWith(
-      'digest-1', expect.stringContaining('[Attached files:'), expect.objectContaining({
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith(
+      'new-node-id', expect.stringContaining('[Attached files:'), expect.objectContaining({
         displayText: '', attachments: [{ name: 'notes.txt', absPath: '/tmp/.attachments/notes.txt', relPath: '.attachments/notes.txt' }],
-      }), expect.any(Object),
+      }),
     ));
     view.unmount();
     expect(document.querySelector('input[type="file"]')).toBeNull();
@@ -312,7 +294,7 @@ describe('ManageComposer', () => {
     vi.mocked(importWorkspaceFileUpload).mockResolvedValue({
       name: '__', filePath: '.attachments/__.pdf', displayName: '报告.pdf', size: 5,
     });
-    render(<ManageComposer workspaceId="ws1" parentNodeId="digest-1" onSubmitted={vi.fn()} />);
+    render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
     const file = new File(['%PDF'], '报告.pdf', { type: 'application/pdf' });
     const editor = await screen.findByRole('textbox');
     await act(async () => {
@@ -320,10 +302,10 @@ describe('ManageComposer', () => {
     });
     await screen.findByText('报告.pdf');
     fireEvent.click(screen.getByRole('button', { name: /send/i }));
-    await waitFor(() => expect(createChildChat).toHaveBeenCalledWith(
-      'digest-1', expect.stringContaining('[Attached files: 报告.pdf — /tmp/.attachments/__.pdf]'), expect.objectContaining({
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith(
+      'new-node-id', expect.stringContaining('[Attached files: 报告.pdf — /tmp/.attachments/__.pdf]'), expect.objectContaining({
         attachments: [{ name: '报告.pdf', absPath: '/tmp/.attachments/__.pdf', relPath: '.attachments/__.pdf' }],
-      }), expect.any(Object),
+      }),
     ));
   });
 });
@@ -477,16 +459,6 @@ describe('ManageComposer Home speed', () => {
     await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
     expect(setChatServiceTier).not.toHaveBeenCalled();
   });
-
-  it('keeps Home speed out of a digest follow-up picker', async () => {
-    const home = render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
-    await chooseUltrafast();
-    home.unmount();
-    render(<ManageComposer workspaceId="ws1" parentNodeId="digest-1" onSubmitted={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
-    await screen.findByRole('menuitemradio', { name: 'Fast' });
-    expect(screen.queryByRole('switch', { name: 'Ultrafast' })).toBeNull();
-  });
 });
 
 // The Home picker edits the backend's global defaults. Each save names the
@@ -544,8 +516,8 @@ describe('ManageComposer Home model defaults', () => {
   });
 
   // A runtime pick shows at once and saves behind it.
-  function openRuntimes(parentNodeId?: string) {
-    const view = render(<ManageComposer workspaceId="ws1" parentNodeId={parentNodeId} onSubmitted={vi.fn()} />);
+  function openRuntimes() {
+    const view = render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
     return view;
   }
@@ -637,35 +609,33 @@ describe('ManageComposer Home model defaults', () => {
     expect(trigger()).toMatch(/^Model settings: Kiro/);
   });
 
-  it('sends a digest follow-up on the picked runtime once its save lands', async () => {
-    createChildChat.mockClear();
+  it('starts the thread once the save of the picked runtime lands', async () => {
+    createThread.mockClear();
     withClaudeDefaults();
     const saves = pendingSaves();
-    openRuntimes('digest-1');
+    openRuntimes();
     await pickIn('Claude', 'Sonnet 5.5');
     await waitFor(() => expect(trigger()).toBe('Model settings: Claude, Sonnet 5.5, High effort'));
     fireEvent.change(composerTextarea(), { target: { value: 'Explain this' } });
     fireEvent.click(screen.getByRole('button', { name: /send/i }));
     await waitFor(() => expect(saves).toHaveLength(1));
-    expect(createChildChat).not.toHaveBeenCalled();
+    expect(createThread).not.toHaveBeenCalled();
     await act(async () => saves[0]({ ok: true }));
-    await waitFor(() => expect(createChildChat).toHaveBeenCalledWith('digest-1', 'Explain this', expect.objectContaining({
-      runtimeId: 'claude', providerId: 'anthropic', modelId: 'sonnet-5.5', reasoning: 'high',
-    }), expect.any(Object)));
+    await waitFor(() => expect(createThread).toHaveBeenCalledOnce());
   });
 
   it('keeps the draft when the runtime pick it waited for does not save', async () => {
-    createChildChat.mockClear();
+    createThread.mockClear();
     vi.mocked(toast.error).mockClear();
     const saves = pendingSaves();
-    openRuntimes('digest-1');
+    openRuntimes();
     await pickIn('Claude', 'Sonnet 5.5');
     fireEvent.change(composerTextarea(), { target: { value: 'Explain this' } });
     fireEvent.click(screen.getByRole('button', { name: /send/i }));
     await waitFor(() => expect(saves).toHaveLength(1));
     await act(async () => saves[0]({ ok: false, error: 'Unknown runtime: claude' }));
     expect(toast.error).toHaveBeenCalledExactlyOnceWith('Couldn’t switch runtime', { description: 'Unknown runtime: claude' });
-    expect(createChildChat).not.toHaveBeenCalled();
+    expect(createThread).not.toHaveBeenCalled();
     expect(composerTextarea().value).toBe('Explain this');
     expect(trigger()).toMatch(/^Model settings: Kiro/);
   });

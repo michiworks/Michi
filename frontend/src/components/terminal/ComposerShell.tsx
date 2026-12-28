@@ -307,7 +307,7 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
     const canCollapse = collapsible && phone;
     // The page stays still at focus; the card and its transcript clearance
     // rise together onto the keyboard and its bar.
-    const { keyboard, liftForKeyboard } = useKeyboardLift(phone && isFocused && position === 'absolute');
+    const { keyboard, liftForKeyboard } = useKeyboardLift(phone && isFocused && position === 'absolute', rootRef);
     const keyboardLift = keyboard?.bottom ?? 0;
     const onKeyboardLiftRef = useRef(onKeyboardLift);
     onKeyboardLiftRef.current = onKeyboardLift;

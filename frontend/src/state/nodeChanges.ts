@@ -58,15 +58,6 @@ export function touchedNodeIds(action: ChatAction): readonly string[] | null {
     case 'retry-trim':
     case 'heartbeat':
     case 'consume-links':
-    case 'create-digest':
-    case 'digest-started':
-    case 'digest-chunk':
-    case 'digest-thought':
-    case 'digest-status':
-    case 'digest-generated':
-    case 'digest-error':
-    case 'digest-set-prompt':
-    case 'digest-viewed':
     case 'node-viewed':
     case 'unread-on-open-shown':
     case 'set-title':

@@ -279,7 +279,7 @@ describe('structure changes recorded by writes', () => {
     ]);
   });
 
-  test('a workspace save reports a change to its Instructions and no other settings change', () => {
+  test('a workspace save reports changes to Instructions and AI global context', () => {
     seed();
     delivered();
     const save = (operationId: string, settings: Record<string, unknown>) => applyWorkspaceCommands('ws-1', {
@@ -289,7 +289,7 @@ describe('structure changes recorded by writes', () => {
     save('set', { instructions: 'Reply in Japanese.' });
     assert.deepEqual(delivered(), ['workspace updated ws-1 - - -']);
     save('toggle', { instructions: 'Reply in Japanese.', aiGlobalContext: false });
-    assert.deepEqual(delivered(), []);
+    assert.deepEqual(delivered(), ['workspace updated ws-1 - - -']);
     save('clear', { aiGlobalContext: false });
     assert.deepEqual(delivered(), ['workspace updated ws-1 - - -']);
   });
@@ -325,9 +325,9 @@ describe('structure changes recorded by writes', () => {
     delivered();
 
     trimNode('ws-1', 'child', 20, 'arch-1');
-    assert.deepEqual(delivered(), ['node archived ws-1 - child -']);
+    assert.deepEqual(delivered(), ['node archived ws-1 tree-1 child -']);
     restoreTrimmedNode('ws-1', 'child');
-    assert.deepEqual(delivered(), ['node restored ws-1 - child -']);
+    assert.deepEqual(delivered(), ['node restored ws-1 tree-1 child -']);
 
     moveTreeToWorkspace('tree-1', 'ws-1', 'ws-2');
     assert.deepEqual(delivered(), ['tree moved ws-2 tree-1 - ws-1']);

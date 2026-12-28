@@ -50,6 +50,6 @@ export type ConversationOrigin =
 
 /** What a tree upsert hands recordTreeRowChange: the stored row (null: none) and the row written. */
 export interface TreeRowChange {
-  before: { workspace_id: string; name: string | null; archived_at: number | null } | null;
-  after: { id: string; workspace_id: string; name: string | null; archived_at: number | null };
+  before: { workspace_id: string; name: string | null; archived_at: number | null; pinned_at?: number | null; root_node_id?: string } | null;
+  after: { id: string; workspace_id: string; name: string | null; archived_at: number | null; pinned_at?: number | null; root_node_id?: string };
 }

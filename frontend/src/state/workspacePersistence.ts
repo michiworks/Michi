@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import {
   fetchAllWorkspacesMeta,
   fetchPersistenceCapabilities,
-  fetchWorkspaces,
   applyWorkspaceCommands,
   listBackendConnections,
 } from '../services/api';
@@ -20,7 +19,10 @@ import {
   type HydratedState,
   type SavedState,
 } from './chatHydration';
-import { serializeBranchOverviewEntries } from 'michi-shared';
+import {
+  serializeBranchOverviewEntries, WORKSPACE_SETTINGS_PATCH_FIELDS, type ArtifactEditField,
+  type TrashOperation, type TrashPlan, type TREE_PATCH_FIELDS, type WORKSPACE_PATCH_FIELDS,
+} from 'michi-shared';
 import { noteServerAttentionCapabilities } from '../services/serverAttentionStore';
 import type { ChatNodeState, Project, ProjectEdge } from './chatTypes';
 import {
@@ -32,9 +34,9 @@ import {
   type NodeGuardField,
   type StructureAdoption,
   type TreeGuardField,
-  type WorkspaceGuardField,
 } from './structureAdoption';
 import type { StructureEditGuards } from './structureMerge';
+import { sameTrashOperation, trashAdoption, type AppliedTrashOperation } from './trashOperations';
 import { sleep } from '../utils/sleep';
 import { serializedEdgeId } from './edgeIds';
 import { firstLiveUserWorkspaceId, isSystemWorkspace } from './assistant/systemWorkspace';
@@ -57,7 +59,8 @@ import {
 import type { WorkspaceStructureChange } from 'michi-shared';
 import { backendEntityId, namesRemoteEntity, remoteEntityIdentity, serverEntityId } from '../config/backendIdentity';
 import { backendRequestOptions } from '../services/api/backendRequest';
-import { supportsArtifactWriteAnswers, workspaceCommandsBody } from '../services/api/persistence';
+import { supportsArtifactWriteAnswers, supportsTrashOperations, supportsWorkspaceWrites, workspaceCommandsBody, type WorkspaceCommandsAnswer } from '../services/api/persistence';
+import { assertNever } from '../utils/assertNever';
 import {
   BACKEND_CONNECTION_UNAVAILABLE,
   backendConnectionProvisional,
@@ -458,7 +461,7 @@ export function serializeNodeRow(
     spawned_by_agent: n.spawnedByAgent ? 1 : 0,
     current_mode_id: n.currentModeId ?? null,
     pane_width: n.paneWidth ?? null,
-    digest: n.digest ? JSON.stringify({ ...n.digest, status: 'idle', error: undefined, generation: undefined }) : null,
+    digest: n.digest ?? null,
     ...(isNodeFieldDeferred(n, 'follow_ups') ? {} : {
       follow_ups: n.followUps.length > 0 ? JSON.stringify(n.followUps) : null,
       follow_ups_source_message_id: n.followUpsSourceMessageId ?? null,
@@ -586,14 +589,39 @@ export function serializeContextRow(project: Project, c: NonNullable<Project['ar
 // fresh objects for unchanged rows; comparing these keys (not identities)
 // keeps those out of the dirty delta.
 
+/** What a window writes of a workspace, the settings keys each on its own. */
+type WorkspaceField = Exclude<(typeof WORKSPACE_PATCH_FIELDS)[number], 'settings'> | (typeof WORKSPACE_SETTINGS_PATCH_FIELDS)[number];
+type TreeField = (typeof TREE_PATCH_FIELDS)[number];
+
+/** Settings keys as a patch writes them: no Instructions and the default aiGlobalContext (on) are both null. */
+function settingsFieldValues(settings: Record<string, unknown> | null): Record<(typeof WORKSPACE_SETTINGS_PATCH_FIELDS)[number], unknown> {
+  return {
+    instructions: settings?.instructions || null,
+    aiGlobalContext: settings?.aiGlobalContext === false ? false : null,
+  };
+}
+
+/** Every field a window writes of a workspace, as its row holds it: what the confirmed values are compared with. */
+function workspaceFieldValues(project: Project): Record<WorkspaceField, unknown> {
+  const { name, cwd, folders, active_tree_id, pinned_at, archived_at, deleted_at } = serializeWorkspaceRow(project);
+  return { name, cwd, folders, active_tree_id, pinned_at, archived_at, deleted_at, ...settingsFieldValues(workspaceSettings(project)) };
+}
+
+/** As workspaceFieldValues, for a tree. Its last active time is not one of them: the backend keeps it. */
+function treeFieldValues(project: Project, tree: Project['trees'][number]): Record<TreeField, unknown> {
+  const { name, archived_at, pinned_at, root_node_id } = serializeTreeRow(project, tree);
+  return { name, archived_at, pinned_at, root_node_id };
+}
+
 function workspaceRowKey(project: Project): string {
   const { updated_at: _updatedAt, created_at: _createdAt, ...row } = serializeWorkspaceRow(project);
   return JSON.stringify({ ...row, created_at: project.createdAt || 0 });
 }
 
-function treeRowKey(tree: Project['trees'][number]): string {
+/** `withActivity` false (the backend keeps the last active time itself): activity alone is no change. */
+function treeRowKey(tree: Project['trees'][number], withActivity = true): string {
   return JSON.stringify([tree.rootNodeId, tree.name || null, tree.archivedAt || null, tree.pinnedAt || null,
-    tree.lastActiveAt || 0, tree.createdAt || 0]);
+    withActivity ? tree.lastActiveAt || 0 : null, tree.createdAt || 0]);
 }
 
 /** The serialized edge id carries kind, source and target. */
@@ -607,14 +635,35 @@ function contextRowKey(context: NonNullable<Project['artifacts']>[number]): stri
     context.kind ?? null, context.pinnedAt ?? null, context.createdAt || 0, context.updatedAt || 0]);
 }
 
+/** The fields a window edits (ARTIFACT_EDIT_FIELDS) that differ between two states of an artifact. */
+function artifactEdits(before: NonNullable<Project['artifacts']>[number], after: NonNullable<Project['artifacts']>[number]): ArtifactEditField[] {
+  return [
+    ...(before.name !== after.name ? ['name' as const] : []),
+    ...((before.pinnedAt ?? null) !== (after.pinnedAt ?? null) ? ['pinned_at' as const] : []),
+  ];
+}
+
+/** The artifact edits of `deltas` together, of the artifacts each still writes. */
+function mergedContextEdits(...deltas: WorkspaceDirtyDelta[]): WorkspaceDirtyDelta['contextEdits'] {
+  const merged: WorkspaceDirtyDelta['contextEdits'] = new Map();
+  for (const { contextEdits, contextUpsertIds } of deltas) {
+    for (const [id, edits] of contextEdits) if (contextUpsertIds.has(id)) merged.set(id, new Set([...merged.get(id) ?? [], ...edits]));
+  }
+  return merged;
+}
+
 /** The delta (serialized ids) a command list writes. */
 export function commandsDelta(commands: readonly WorkspaceCommand[]): WorkspaceDirtyDelta {
   const delta = emptyWorkspaceDirtyDelta();
   for (const command of commands) {
     const id = typeof command.payload.id === 'string' ? command.payload.id : '';
     switch (command.type) {
-      case 'workspace.upsert': delta.workspaceChanged = true; break;
-      case 'tree.upsert': delta.treeUpsertIds.add(id); break;
+      case 'workspace.upsert':
+      case 'workspace.create':
+      case 'workspace.patch': delta.workspaceChanged = true; break;
+      case 'tree.upsert':
+      case 'tree.create':
+      case 'tree.patch': delta.treeUpsertIds.add(id); break;
       case 'tree.delete': delta.treeDeleteIds.add(id); break;
       case 'node.upsert':
       case 'node.patch': delta.nodeIds.add(id); break;
@@ -622,6 +671,11 @@ export function commandsDelta(commands: readonly WorkspaceCommand[]): WorkspaceD
       case 'edge.delete': delta.edgeDeleteIds.add(id); break;
       case 'context.upsert': delta.contextUpsertIds.add(id); break;
       case 'context.delete': delta.contextDeleteIds.add(id); break;
+      case 'node.trim':
+      case 'node.trash':
+      case 'trash.restore':
+      case 'trash.relabel': delta.trashOperations.push({ ...command.payload, type: command.type } as TrashOperation); break;
+      default: assertNever(command.type);
     }
   }
   return delta;
@@ -632,7 +686,8 @@ function deltaIsEmpty(delta: WorkspaceDirtyDelta): boolean {
     && delta.nodeIds.size === 0 && delta.draftNodeIds.size === 0
     && delta.edgeUpsertIds.size === 0 && delta.edgeDeleteIds.size === 0
     && delta.treeUpsertIds.size === 0 && delta.treeDeleteIds.size === 0
-    && delta.contextUpsertIds.size === 0 && delta.contextDeleteIds.size === 0;
+    && delta.contextUpsertIds.size === 0 && delta.contextDeleteIds.size === 0
+    && delta.trashOperations.length === 0;
 }
 
 /**
@@ -651,8 +706,10 @@ export function pendingThatWrites(pending: WorkspaceDirtyDelta, commands: readon
     treeUpsertIds: keep(pending.treeUpsertIds, written.treeUpsertIds),
     treeDeleteIds: keep(pending.treeDeleteIds, written.treeDeleteIds),
     contextUpsertIds: keep(pending.contextUpsertIds, written.contextUpsertIds),
+    contextEdits: pending.contextEdits,
     contextDeleteIds: keep(pending.contextDeleteIds, written.contextDeleteIds),
     workspaceChanged: pending.workspaceChanged && written.workspaceChanged,
+    trashOperations: pending.trashOperations,
   };
 }
 
@@ -704,19 +761,68 @@ function nodeCommandPatch(
  * The part of `patch` that differs from `known` (the projection the backend
  * holds): node.patch writes only the keys it carries, so a field this window
  * did not change keeps whatever another window wrote since. A draft carries
- * the window it was typed in.
+ * the window it was typed in. An edited draft is always written: draft-only
+ * writes leave `known` behind, so it can match a draft the backend no longer holds.
  */
-function changedNodeFields(patch: Record<string, unknown>, known: string): Record<string, unknown> {
+function changedNodeFields(patch: Record<string, unknown>, known: string, draftEdited = false): Record<string, unknown> {
   const held = JSON.parse(known) as Record<string, unknown>;
   const changed: Record<string, unknown> = { id: patch.id };
   for (const [key, value] of Object.entries(patch)) {
     if (key === 'composer_draft_window_id') continue;
     if (!(key in held) || JSON.stringify(held[key]) !== JSON.stringify(value)) changed[key] = value;
   }
+  if (draftEdited && 'composer_draft' in patch) changed.composer_draft = patch.composer_draft;
   if ('composer_draft' in changed && 'composer_draft_window_id' in patch) {
     changed.composer_draft_window_id = patch.composer_draft_window_id;
   }
   return changed;
+}
+
+/**
+ * What the backend confirmed of the workspace and tree rows, for one that
+ * takes creates and patches (workspaceWrites): see confirmFields and noteHeld.
+ */
+export interface ConfirmedRows {
+  /** `workspace:<id>` and `tree:<id>` of the rows it holds. */
+  held: { has(key: string): boolean };
+  workspaces: ReadonlyMap<string, FieldConfirmations>;
+  trees: ReadonlyMap<string, FieldConfirmations>;
+}
+
+/** The part of `values` that differs from what the backend confirmed, or that it never confirmed. */
+function changedFields<F extends string>(values: Partial<Record<F, unknown>>, confirmed: FieldConfirmations | undefined): Partial<Record<F, unknown>> {
+  const changed: Partial<Record<F, unknown>> = {};
+  for (const [field, value] of Object.entries(values) as Array<[F, unknown]>) {
+    const known = confirmed?.get(field);
+    if (!known || known.value !== value) changed[field] = value;
+  }
+  return changed;
+}
+
+function workspaceWrite(project: Project, rows: ConfirmedRows | undefined): WorkspaceCommand | null {
+  if (!rows) return { type: 'workspace.upsert', payload: serializeWorkspaceRow(project) };
+  if (!rows.held.has(`workspace:${project.id}`)) return { type: 'workspace.create', payload: serializeWorkspaceRow(project) };
+  const values = workspaceFieldValues(project);
+  const changed: Record<string, unknown> = changedFields(values, rows.workspaces.get(project.id));
+  // The backend refuses a blank name (and kept its own when a whole row carried one).
+  if (typeof changed.name === 'string' && !changed.name.trim()) delete changed.name;
+  // The first folder is the cwd: one without the other could disagree with it.
+  if ('cwd' in changed || 'folders' in changed) Object.assign(changed, { cwd: values.cwd, folders: values.folders });
+  const settings: Record<string, unknown> = {};
+  for (const key of WORKSPACE_SETTINGS_PATCH_FIELDS) {
+    if (!(key in changed)) continue;
+    settings[key] = changed[key];
+    delete changed[key];
+  }
+  if (Object.keys(settings).length > 0) changed.settings = settings;
+  return Object.keys(changed).length > 0 ? { type: 'workspace.patch', payload: { id: project.id, ...changed } } : null;
+}
+
+function treeWrite(project: Project, tree: Project['trees'][number], rows: ConfirmedRows | undefined): WorkspaceCommand | null {
+  if (!rows) return { type: 'tree.upsert', payload: serializeTreeRow(project, tree) };
+  if (!rows.held.has(`tree:${tree.id}`)) return { type: 'tree.create', payload: serializeTreeRow(project, tree) };
+  const changed = changedFields(treeFieldValues(project, tree), rows.trees.get(tree.id));
+  return Object.keys(changed).length > 0 ? { type: 'tree.patch', payload: { id: tree.id, ...changed } } : null;
 }
 
 function noteDurableViewedAt(known: Map<string, number>, nodeId: string, node: ChatNodeState | undefined): void {
@@ -741,7 +847,9 @@ function hasReply(node: ChatNodeState): boolean {
  * it, so a view never replays this window's pane or graph fields. A node with
  * no reply yet gets none, unless its last turn failed. With `knownSeenCompletion` too, the mark also carries
  * a seen completion count newer than the backend's (`seen_completion_seq`),
- * only for nodes whose backend sent completion facts.
+ * only for nodes whose backend sent completion facts. With `rows` (a backend
+ * that takes them) a workspace or tree row it holds gets a patch of what
+ * changed, or nothing, and one it does not a create; else each goes whole.
  */
 export function buildExplicitWorkspaceCommands(
   project: Project,
@@ -751,18 +859,23 @@ export function buildExplicitWorkspaceCommands(
   windowId?: string,
   knownViewedAt?: ReadonlyMap<string, number>,
   knownSeenCompletion?: ReadonlyMap<string, number>,
+  rows?: ConfirmedRows,
 ): ExplicitCommandBatch {
   const commands: WorkspaceCommand[] = [];
   const nodeProjectionUpdates = new Map<string, string>();
   const viewedAtUpdates = new Map<string, number>();
   const seenCompletionUpdates = new Map<string, number>();
+  // First, in the order they were made: every other write below is of the store after them.
+  for (const { type, ...payload } of delta.trashOperations) commands.push({ type, payload });
   if (delta.workspaceChanged) {
-    commands.push({ type: 'workspace.upsert', payload: serializeWorkspaceRow(project) });
+    const write = workspaceWrite(project, rows);
+    if (write) commands.push(write);
   }
 
   for (const treeId of delta.treeUpsertIds) {
     const tree = project.trees.find((candidate) => candidate.id === treeId);
-    if (tree) commands.push({ type: 'tree.upsert', payload: serializeTreeRow(project, tree) });
+    const write = tree && treeWrite(project, tree, rows);
+    if (write) commands.push(write);
   }
   // A node marked here that has since left (a thread moved to another
   // workspace) is not this workspace's to write: the backend refuses it.
@@ -783,7 +896,7 @@ export function buildExplicitWorkspaceCommands(
       && known === JSON.stringify(nodeCommandPatch(row, nodes[nodeId], windowId, true))) continue;
     const draftWindow = 'composer_draft' in row && windowId;
     commands.push({ type: 'node.upsert', payload: { ...row, ...(draftWindow ? { composer_draft_window_id: windowId } : {}) } });
-    commands.push({ type: 'node.patch', payload: known === undefined ? patch : changedNodeFields(patch, known) });
+    commands.push({ type: 'node.patch', payload: known === undefined ? patch : changedNodeFields(patch, known, delta.draftNodeIds.has(nodeId)) });
     nodeProjectionUpdates.set(nodeId, projection);
   }
   // Draft-only writes must not replay stale pane/graph fields from this window.
@@ -836,7 +949,7 @@ export function buildExplicitWorkspaceCommands(
     : null;
   for (const contextId of delta.contextUpsertIds) {
     const context = contextById?.get(contextId);
-    if (context) commands.push({ type: 'context.upsert', payload: serializeContextRow(project, context) });
+    if (context) commands.push({ type: 'context.upsert', payload: { ...serializeContextRow(project, context), edited: [...delta.contextEdits.get(contextId) ?? []] } });
   }
   for (const edgeId of delta.edgeDeleteIds) {
     commands.push({ type: 'edge.delete', payload: { id: edgeId } });
@@ -874,7 +987,9 @@ export function mergeWorkspaceDirtyDelta(
   for (const id of merged.treeUpsertIds) merged.treeDeleteIds.delete(id);
   for (const id of incoming.contextDeleteIds) if (!incoming.contextUpsertIds.has(id)) merged.contextUpsertIds.delete(id);
   for (const id of merged.contextUpsertIds) merged.contextDeleteIds.delete(id);
+  merged.contextEdits = mergedContextEdits(base, incoming);
   merged.workspaceChanged = base.workspaceChanged || incoming.workspaceChanged;
+  merged.trashOperations.push(...base.trashOperations, ...incoming.trashOperations);
   return merged;
 }
 
@@ -897,9 +1012,13 @@ export interface WorkspaceDirtyDelta {
   treeUpsertIds: Set<string>;
   treeDeleteIds: Set<string>;
   contextUpsertIds: Set<string>;
+  /** What this window changed of those (artifactEdits); one with none is only made where it is missing. */
+  contextEdits: Map<string, Set<ArtifactEditField>>;
   contextDeleteIds: Set<string>;
   /** The workspace row (workspaceRowKey) changed. */
   workspaceChanged: boolean;
+  /** Trims, deletions and restores made here (trashOperations.ts), oldest first. */
+  trashOperations: TrashOperation[];
 }
 
 /** A fresh, empty dirty delta. */
@@ -912,8 +1031,10 @@ export function emptyWorkspaceDirtyDelta(): WorkspaceDirtyDelta {
     treeUpsertIds: new Set<string>(),
     treeDeleteIds: new Set<string>(),
     contextUpsertIds: new Set<string>(),
+    contextEdits: new Map<string, Set<ArtifactEditField>>(),
     contextDeleteIds: new Set<string>(),
     workspaceChanged: false,
+    trashOperations: [],
   };
 }
 
@@ -948,6 +1069,9 @@ function backendInstallLanded(project: Project, installed: BackendInstalledEntit
 
 /** A noted install that still hasn't landed after this many scans is let go. */
 const BACKEND_INSTALL_MAX_MISSES = 20;
+
+/** A structure read takes well under this: how long a committed trash operation is applied to one begun before it. */
+const TRASH_OPERATION_REPLAY_MS = 60_000;
 
 /**
  * Trees, edges and artifacts this window removed from a workspace that the
@@ -1022,7 +1146,8 @@ export function withoutBackendInstalled(
     && rest.nodeIds.size === 0 && rest.draftNodeIds.size === 0
     && rest.edgeUpsertIds.size === 0 && rest.edgeDeleteIds.size === 0
     && rest.treeUpsertIds.size === 0 && rest.treeDeleteIds.size === 0
-    && rest.contextUpsertIds.size === 0 && rest.contextDeleteIds.size === 0;
+    && rest.contextUpsertIds.size === 0 && rest.contextDeleteIds.size === 0
+    && rest.trashOperations.length === 0;
   return empty ? null : rest;
 }
 
@@ -1034,24 +1159,41 @@ export function withoutBackendInstalled(
 
 type FieldConfirmations = Map<string, { value: unknown; at: number }>;
 
-const WORKSPACE_FIELD_COLUMNS = new Map<string, WorkspaceGuardField>(WORKSPACE_ADOPTED_FIELDS);
+/**
+ * A field sent in a batch that got no answer: the backend may hold what was
+ * sent or what it had before. Equal to no value, so the field counts as this
+ * window's edit and its next write carries it, even back to the old value.
+ */
+const UNANSWERED = Symbol('unanswered');
+/** UNANSWERED in a node projection, which is JSON: an object, as no column value is. */
+const UNANSWERED_COLUMN = { unanswered: true };
+
+// (The active tree is adopted only where this window's own is gone.)
+const WORKSPACE_FIELD_COLUMNS = new Map<string, WorkspaceField>([...WORKSPACE_ADOPTED_FIELDS, ['activeTreeId', 'active_tree_id']]);
 const TREE_FIELD_COLUMNS = new Map<string, TreeGuardField>(TREE_ADOPTED_FIELDS);
 const NODE_FIELD_COLUMNS = new Map<string, NodeGuardField>(NODE_ADOPTED_FIELDS);
-const WORKSPACE_GUARD_FIELDS: readonly WorkspaceGuardField[] = [...WORKSPACE_FIELD_COLUMNS.values()];
-const TREE_GUARD_FIELDS: readonly TreeGuardField[] = [...TREE_FIELD_COLUMNS.values()];
 /** Node projection columns a structure re-read may adopt. */
 const NODE_STRUCTURE_COLUMNS = ['tree_id', 'parent_node_id', 'title', 'deleted_at', 'deletion_group_id', 'trim_snapshot', 'pinned_at'] as const;
 
 function confirmFields(
   into: Map<string, FieldConfirmations>,
   id: string,
-  row: Record<string, unknown>,
-  fields: readonly string[],
+  values: Partial<Record<WorkspaceField | TreeField, unknown>>,
   at: number,
+  fields: readonly string[] = Object.keys(values),
 ): void {
   const confirmations = into.get(id) ?? new Map<string, { value: unknown; at: number }>();
-  for (const field of fields) if (field in row) confirmations.set(field, { value: row[field], at });
+  for (const [field, value] of Object.entries(values)) if (fields.includes(field)) confirmations.set(field, { value, at });
   into.set(id, confirmations);
+}
+
+/** The fields a workspace or tree command carries, by the names their confirmations go by. */
+function carriedFields({ payload }: WorkspaceCommand): Partial<Record<WorkspaceField | TreeField, unknown>> {
+  const { id: _id, workspace_id: _workspaceId, created_at: _createdAt, updated_at: _updatedAt, last_active_at: _lastActiveAt, settings, ...columns } = payload;
+  // A whole row carries the settings blob as stored, a patch the keys it changes.
+  if (settings && typeof settings === 'object') return { ...columns, ...settings };
+  if (!('settings' in payload)) return columns;
+  return { ...columns, ...settingsFieldValues(typeof settings === 'string' ? JSON.parse(settings) as Record<string, unknown> : null) };
 }
 
 function fieldEdited(confirmations: FieldConfirmations | undefined, field: string, value: unknown, readStartedAt: number): boolean {
@@ -1102,6 +1244,8 @@ export function accumulateWorkspaceDirtyDelta(
   prevNodes: Record<string, ChatNodeState>,
   curNodes: Record<string, ChatNodeState>,
   existing: WorkspaceDirtyDelta,
+  /** False when the backend keeps trees' last active time: activity alone is then nothing to save. */
+  treeActivity = true,
 ): WorkspaceDirtyDelta {
   // Clone the existing sets so we return a new object (pure function).
   const d: WorkspaceDirtyDelta = {
@@ -1112,8 +1256,10 @@ export function accumulateWorkspaceDirtyDelta(
     treeUpsertIds: new Set(existing.treeUpsertIds),
     treeDeleteIds: new Set(existing.treeDeleteIds),
     contextUpsertIds: new Set(existing.contextUpsertIds),
+    contextEdits: mergedContextEdits(existing),
     contextDeleteIds: new Set(existing.contextDeleteIds),
     workspaceChanged: existing.workspaceChanged,
+    trashOperations: [...existing.trashOperations],
   };
 
   if (!prev) {
@@ -1174,7 +1320,7 @@ export function accumulateWorkspaceDirtyDelta(
     const curTrees = new Map((cur.trees || []).map((t) => [t.id, t] as const));
     for (const [id, t] of curTrees) {
       const pt = prevTrees.get(id);
-      if (!pt || (pt !== t && treeRowKey(pt) !== treeRowKey(t))) {
+      if (!pt || (pt !== t && treeRowKey(pt, treeActivity) !== treeRowKey(t, treeActivity))) {
         d.treeUpsertIds.add(id);
         d.treeDeleteIds.delete(id);
       }
@@ -1196,6 +1342,8 @@ export function accumulateWorkspaceDirtyDelta(
       if (!pc || (pc !== c && contextRowKey(pc) !== contextRowKey(c))) {
         d.contextUpsertIds.add(id);
         d.contextDeleteIds.delete(id);
+        const edits = pc ? artifactEdits(pc, c) : [];
+        if (edits.length > 0) d.contextEdits.set(id, new Set([...d.contextEdits.get(id) ?? [], ...edits]));
       }
     }
     for (const id of prevCtx.keys()) {
@@ -1219,11 +1367,21 @@ export function accumulateWorkspaceDirtyDelta(
   return d;
 }
 
-/** The artifacts whose upserts a committed batch skipped (applyWorkspaceCommands); none from an older backend. */
-interface SkippedArtifactWrites {
-  goneContextIds: readonly string[];
-  nameTakenContextIds: readonly string[];
+/** Rows a committed batch named that it did not write (WorkspaceWritesAnswer). */
+interface UnwrittenRows {
+  existing: { workspace: boolean; treeIds: ReadonlySet<string> };
+  skipped: { workspace: boolean; treeIds: ReadonlySet<string> };
 }
+
+function writeRefs(projectId: string, refs: WorkspaceCommandsAnswer['existing'] = []): UnwrittenRows['existing'] {
+  return {
+    workspace: refs.some((ref) => 'workspaceId' in ref && ref.workspaceId === projectId),
+    treeIds: new Set(refs.flatMap((ref) => ('treeId' in ref ? [ref.treeId] : []))),
+  };
+}
+
+/** Keys of a node.patch that are no column of the node's projection. */
+const NODE_PATCH_NOT_PROJECTED = { id: true, composer_draft_window_id: true, viewed_at: true, seen_completion_seq: true };
 
 /** Why a workspace's pending writes are not being sent right now. */
 interface WorkspaceSyncState {
@@ -1293,15 +1451,18 @@ function advertisedBatchLimit(capabilities: unknown): number | undefined {
 
 /**
  * What `connectionId` advertises (GET /persistence/capabilities), into the
- * window's maps: its batch size, and whether it answers skipped artifact writes.
+ * window's maps: its batch size, whether it answers skipped artifact writes,
+ * and whether it takes creates and patches of workspaces and trees, and trash operations.
  */
 function learnCapabilities(
-  batchLimits: Map<string, number>, artifactWriteAnswers: Map<string, boolean>,
-  connectionId: string, capabilities: PersistenceCapabilities,
+  batchLimits: Map<string, number>, artifactWriteAnswers: Map<string, boolean>, workspaceWrites: Map<string, boolean | 'ask'>,
+  trashOperations: Map<string, boolean>, connectionId: string, capabilities: PersistenceCapabilities,
 ): void {
   const limit = advertisedBatchLimit(capabilities);
   if (limit !== undefined) batchLimits.set(connectionId, limit);
   artifactWriteAnswers.set(connectionId, supportsArtifactWriteAnswers(capabilities));
+  workspaceWrites.set(connectionId, supportsWorkspaceWrites(capabilities));
+  trashOperations.set(connectionId, supportsTrashOperations(capabilities));
 }
 
 /**
@@ -1460,6 +1621,15 @@ export function useWorkspacePersistence({
   // Per connection: whether it answers the artifact writes it skips
   // (capabilities artifactWriteAnswers), and a read of its capabilities in flight.
   const artifactWriteAnswersRef = useRef(new Map<string, boolean>());
+  // Likewise whether it takes workspace and tree creates and patches (capabilities
+  // workspaceWrites); 'ask' when it did before a reconnect (forgetCapabilities).
+  const workspaceWritesRef = useRef(new Map<string, boolean | 'ask'>());
+  // Whether it takes trash operations; after a reconnect it gets their rows until it says so again.
+  const takesTrashOperationsRef = useRef(new Map<string, boolean>());
+  // Operations that committed, by workspace: a read begun before may not show them (trashOperationsSince).
+  const doneTrashOperationsRef = useRef(new Map<string, Array<{ operation: TrashOperation; at: number }>>());
+  // What a pending one put into the store, for the re-read after it.
+  const trashPlansRef = useRef(new WeakMap<TrashOperation, TrashPlan>());
   const capabilityReadsRef = useRef(new Map<string, Promise<PersistenceCapabilities | undefined>>());
   // Workspaces whose notice this hook raised (its actions close over this hook).
   const raisedNoticesRef = useRef(new Set<string>());
@@ -1554,22 +1724,49 @@ export function useWorkspacePersistence({
     commands: readonly WorkspaceCommand[],
     delta: WorkspaceDirtyDelta,
     nodeProjectionUpdates: ReadonlyMap<string, string>,
+    unwritten: UnwrittenRows,
   ) => {
     const at = Date.now();
     for (const command of commands) {
       const id = command.payload.id;
       if (typeof id !== 'string') continue;
-      if (command.type === 'workspace.upsert') {
-        confirmFields(confirmedWorkspaceFieldsRef.current, id, command.payload, WORKSPACE_GUARD_FIELDS, at);
-        noteHeld(heldSinceRef.current, 'workspace', id, at);
-      } else if (command.type === 'tree.upsert') {
-        confirmFields(confirmedTreeFieldsRef.current, id, command.payload, TREE_GUARD_FIELDS, at);
-        noteHeld(heldSinceRef.current, 'tree', id, at);
-      } else if (command.type === 'node.upsert') {
-        // (A patch alone proves nothing: a view mark for a missing node is ignored.)
-        noteHeld(heldSinceRef.current, 'node', id, at);
-      } else if (command.type === 'node.patch' && 'title' in command.payload) {
-        confirmedNodeTitlesRef.current.set(id, { value: command.payload.title ?? null, at });
+      switch (command.type) {
+        case 'workspace.upsert':
+        case 'workspace.create':
+        case 'workspace.patch':
+          if (unwritten.skipped.workspace) break;
+          noteHeld(heldSinceRef.current, 'workspace', id, at);
+          if (!unwritten.existing.workspace) confirmFields(confirmedWorkspaceFieldsRef.current, id, carriedFields(command), at);
+          break;
+        case 'tree.upsert':
+        case 'tree.create':
+        case 'tree.patch':
+          if (unwritten.skipped.treeIds.has(id)) break;
+          noteHeld(heldSinceRef.current, 'tree', id, at);
+          if (!unwritten.existing.treeIds.has(id)) confirmFields(confirmedTreeFieldsRef.current, id, carriedFields(command), at);
+          break;
+        case 'tree.delete':
+          // Back (an undo), it is a new row there.
+          heldSinceRef.current.delete(`tree:${id}`);
+          confirmedTreeFieldsRef.current.delete(id);
+          break;
+        case 'node.upsert':
+          // (A patch alone proves nothing: a view mark for a missing node is ignored.)
+          noteHeld(heldSinceRef.current, 'node', id, at);
+          break;
+        case 'node.patch':
+          if ('title' in command.payload) confirmedNodeTitlesRef.current.set(id, { value: command.payload.title ?? null, at });
+          break;
+        case 'edge.upsert':
+        case 'edge.delete':
+        case 'context.upsert':
+        case 'context.delete':
+        // Confirmed when they were applied here (recordTrashOperation).
+        case 'node.trim':
+        case 'node.trash':
+        case 'trash.restore':
+        case 'trash.relabel': break;
+        default: assertNever(command.type);
       }
     }
     for (const nodeId of nodeProjectionUpdates.keys()) nodeProjectionAtRef.current.set(nodeId, at);
@@ -1580,14 +1777,85 @@ export function useWorkspacePersistence({
       confirmedEdgeUpsertsRef.current.set(projectId, edges);
     }
   }, []);
-  /** The rendered workspace's rows as the backend holds them (hydration, installs). */
-  const confirmProjectRows = (project: Project, at: number, treeIds?: readonly string[]) => {
-    if (!treeIds) confirmFields(confirmedWorkspaceFieldsRef.current, project.id, serializeWorkspaceRow(project), WORKSPACE_GUARD_FIELDS, at);
-    for (const tree of project.trees) {
-      if (treeIds && !treeIds.includes(tree.id)) continue;
-      confirmFields(confirmedTreeFieldsRef.current, tree.id, serializeTreeRow(project, tree), TREE_GUARD_FIELDS, at);
+  /**
+   * `commands` got no answer: what they changed may have been written, so
+   * those fields are no longer confirmed as they were (UNANSWERED).
+   */
+  const noteUnanswered = (commands: readonly WorkspaceCommand[]) => {
+    const at = Date.now();
+    const doubt = (into: Map<string, FieldConfirmations>, id: string, command: WorkspaceCommand) => {
+      const changed = changedFields(carriedFields(command), into.get(id));
+      confirmFields(into, id, Object.fromEntries(Object.keys(changed).map((field) => [field, UNANSWERED])), at);
+    };
+    for (const command of commands) {
+      const id = command.payload.id;
+      if (typeof id !== 'string') continue;
+      switch (command.type) {
+        case 'workspace.upsert':
+        case 'workspace.create':
+        case 'workspace.patch': doubt(confirmedWorkspaceFieldsRef.current, id, command); break;
+        case 'tree.upsert':
+        case 'tree.create':
+        case 'tree.patch': doubt(confirmedTreeFieldsRef.current, id, command); break;
+        case 'tree.delete':
+          // Back before it is known deleted, it is created again if it was.
+          heldSinceRef.current.delete(`tree:${id}`);
+          break;
+        case 'node.patch': {
+          if ('title' in command.payload) confirmedNodeTitlesRef.current.set(id, { value: UNANSWERED, at });
+          // One never confirmed goes whole again.
+          const known = nodeCommandProjectionRef.current.get(id);
+          if (!known) break;
+          const projection = JSON.parse(known) as Record<string, unknown>;
+          for (const column of Object.keys(changedNodeFields(command.payload, known))) {
+            if (column in NODE_PATCH_NOT_PROJECTED) continue;
+            projection[column] = UNANSWERED_COLUMN;
+          }
+          nodeCommandProjectionRef.current.set(id, JSON.stringify(projection));
+          break;
+        }
+        // A node upsert writes only a node that does not exist; the others carry their whole row.
+        case 'node.upsert':
+        case 'edge.upsert':
+        case 'edge.delete':
+        case 'context.upsert':
+        case 'context.delete':
+        // Sent again until answered: a second time changes nothing there.
+        case 'node.trim':
+        case 'node.trash':
+        case 'trash.restore':
+        case 'trash.relabel': break;
+        default: assertNever(command.type);
+      }
     }
   };
+  /** The workspace's rows as the backend holds them (hydration, installs, a remote's answer). */
+  const confirmProjectRows = (project: Project, at: number, treeIds?: readonly string[]) => {
+    if (!treeIds) confirmFields(confirmedWorkspaceFieldsRef.current, project.id, workspaceFieldValues(project), at);
+    for (const tree of project.trees) {
+      if (treeIds && !treeIds.includes(tree.id)) continue;
+      confirmFields(confirmedTreeFieldsRef.current, tree.id, treeFieldValues(project, tree), at);
+    }
+  };
+  /**
+   * Rows made here, as first seen: until the backend confirms them, only what
+   * changed since is this window's edit. A send can create the row before the
+   * window does, and its create is then answered `existing`.
+   */
+  const noteNewRows = (project: Project) => {
+    if (!confirmedWorkspaceFieldsRef.current.has(project.id)) {
+      confirmFields(confirmedWorkspaceFieldsRef.current, project.id, workspaceFieldValues(project), 0);
+    }
+    for (const tree of project.trees) {
+      if (!confirmedTreeFieldsRef.current.has(tree.id)) confirmFields(confirmedTreeFieldsRef.current, tree.id, treeFieldValues(project, tree), 0);
+    }
+  };
+  const rowsConfirmed: ConfirmedRows = {
+    held: heldSinceRef.current, workspaces: confirmedWorkspaceFieldsRef.current, trees: confirmedTreeFieldsRef.current,
+  };
+  /** What the backend confirmed of the rows, when `connectionId`'s is known to take creates and patches; else undefined. */
+  const confirmedRows = (connectionId: string): ConfirmedRows | undefined =>
+    (workspaceWritesRef.current.get(connectionId) === true ? rowsConfirmed : undefined);
   /** A node row the backend holds as rendered: what the flush compares with, and its title, view and seen marks. */
   const noteNodeBaseline = (project: Project, nodes: Record<string, ChatNodeState>, nodeId: string, at: number) => {
     const row = serializeNodeRow(project, nodes, nodeId);
@@ -1609,12 +1877,12 @@ export function useWorkspacePersistence({
     noteHeld(heldSinceRef.current, 'workspace', cur.id, at);
     const workspaceColumns = landed.workspaceFields.flatMap((field) => WORKSPACE_FIELD_COLUMNS.get(field) ?? []);
     if (workspaceColumns.length > 0) {
-      confirmFields(confirmedWorkspaceFieldsRef.current, cur.id, serializeWorkspaceRow(cur), workspaceColumns, at);
+      confirmFields(confirmedWorkspaceFieldsRef.current, cur.id, workspaceFieldValues(cur), at, workspaceColumns);
     }
     for (const { tree, fields, isNew } of landed.trees) {
       noteHeld(heldSinceRef.current, 'tree', tree.id, at);
-      const columns = isNew ? TREE_GUARD_FIELDS : fields.flatMap((field) => TREE_FIELD_COLUMNS.get(field) ?? []);
-      confirmFields(confirmedTreeFieldsRef.current, tree.id, serializeTreeRow(cur, tree), columns, at);
+      const columns = isNew ? undefined : fields.flatMap((field) => TREE_FIELD_COLUMNS.get(field) ?? []);
+      confirmFields(confirmedTreeFieldsRef.current, tree.id, treeFieldValues(cur, tree), at, columns);
     }
     for (const { node, fields, isNew } of landed.nodes) {
       noteHeld(heldSinceRef.current, 'node', node.nodeId, at);
@@ -1704,10 +1972,12 @@ export function useWorkspacePersistence({
       // all fields, so calling it on unchanged projects is safe but skipped
       // here for efficiency via the `changed` guard).
       if (changed.has(p.id)) {
+        noteNewRows(p);
         const existing = dirtyDeltaByProjectRef.current.get(p.id) ?? emptyWorkspaceDirtyDelta();
         dirtyDeltaByProjectRef.current.set(
           p.id,
-          accumulateWorkspaceDirtyDelta(prev, p, prevNodesRef.current, nodes, existing),
+          accumulateWorkspaceDirtyDelta(prev, p, prevNodesRef.current, nodes, existing,
+            !confirmedRows(projectConnectionId(p))),
         );
       }
     }
@@ -1718,6 +1988,9 @@ export function useWorkspacePersistence({
         // workspace deletion goes through dedicated DELETE endpoints. Drop any
         // pending commands for it so we don't write a gone project.
         dirtyDeltaByProjectRef.current.delete(pp.id);
+        // One of the same id made later (the Chats workspace) is a new row.
+        heldSinceRef.current.delete(`workspace:${pp.id}`);
+        confirmedWorkspaceFieldsRef.current.delete(pp.id);
         syncStateRef.current.delete(pp.id);
         goneContextsRef.current.delete(pp.id);
         ownArtifactNamesRef.current.delete(pp.id);
@@ -1838,11 +2111,15 @@ export function useWorkspacePersistence({
    * revert): its feed came back after a disconnect (noteConnectionRecovered),
    * or it failed a probe like an older backend (dropFailedProbes). Whether it
    * answers skipped artifact writes is asked again before the next probe, and
-   * its batch size with its next write (batchLimitFor); a read in flight is
-   * not learned. A removed one also forgets the sizes it advertised and refused.
+   * its batch size and whether it takes creates and patches with its next
+   * write (batchLimitFor, whenRowsKnown); a read in flight is not learned.
+   * A removed one also forgets the sizes it advertised and refused.
    */
   const forgetCapabilities = (connectionId: string, removed = false): void => {
     artifactWriteAnswersRef.current.delete(connectionId);
+    takesTrashOperationsRef.current.delete(connectionId);
+    if (removed || !workspaceWritesRef.current.get(connectionId)) workspaceWritesRef.current.delete(connectionId);
+    else workspaceWritesRef.current.set(connectionId, 'ask');
     capabilityReadsRef.current.delete(connectionId);
     batchLimitProbesRef.current.delete(connectionId);
     if (!removed) return;
@@ -1850,19 +2127,29 @@ export function useWorkspacePersistence({
     learnedBatchLimitRef.current.delete(connectionId);
   };
 
-  /** The background feed of `connectionId` came back after a disconnect: another backend may answer there now. */
+  /**
+   * The background feed of `connectionId` came back after a disconnect: another
+   * backend may answer there now. Asked at once: a trim is made before any
+   * write could ask (recordTrashOperation).
+   */
   const noteConnectionRecovered = useCallback((connectionId: string): void => {
     forgetCapabilities(connectionId);
+    void askCapabilities(connectionId);
   }, []);
+
+  const askCapabilities = (connectionId: string): Promise<PersistenceCapabilities | undefined> => {
+    batchLimitProbesRef.current.add(connectionId);
+    return readCapabilities(capabilityReadsRef.current, connectionId, (capabilities) => learnCapabilities(
+      advertisedBatchLimitRef.current, artifactWriteAnswersRef.current, workspaceWritesRef.current, takesTrashOperationsRef.current,
+      connectionId, capabilities));
+  };
 
   /** The batch size for `connectionId`: what it advertises or last refused, else the default. */
   const batchLimitFor = (connectionId: string, probe = true): number => {
     if (probe && !batchLimitProbesRef.current.has(connectionId)) {
-      // Hydration reads the local backend's; a remote's are read when first
-      // written, and any connection's again after forgetCapabilities.
-      batchLimitProbesRef.current.add(connectionId);
-      void readCapabilities(capabilityReadsRef.current, connectionId, (capabilities) =>
-        learnCapabilities(advertisedBatchLimitRef.current, artifactWriteAnswersRef.current, connectionId, capabilities));
+      // Hydration reads the local backend's; a remote's are read when it first
+      // answers, and any connection's again after forgetCapabilities.
+      void askCapabilities(connectionId);
     }
     return Math.min(
       advertisedBatchLimitRef.current.get(connectionId) ?? DEFAULT_MAX_COMMANDS_PER_BATCH,
@@ -1879,9 +2166,17 @@ export function useWorkspacePersistence({
   const whenArtifactWriteAnswers = (connectionId: string): Promise<boolean> => {
     const known = artifactWriteAnswersRef.current.get(connectionId);
     if (known !== undefined) return Promise.resolve(known);
-    return readCapabilities(capabilityReadsRef.current, connectionId, (capabilities) =>
-      learnCapabilities(advertisedBatchLimitRef.current, artifactWriteAnswersRef.current, connectionId, capabilities))
-      .then(() => artifactWriteAnswersRef.current.get(connectionId) === true);
+    return askCapabilities(connectionId).then(() => artifactWriteAnswersRef.current.get(connectionId) === true);
+  };
+
+  /**
+   * confirmedRows for a write. A backend that took patches before a reconnect
+   * is asked first whether it still does: a whole row would put back what
+   * others changed meanwhile. Not known otherwise (or no answer): whole rows.
+   */
+  const whenRowsKnown = async (connectionId: string): Promise<ConfirmedRows | undefined> => {
+    if (workspaceWritesRef.current.get(connectionId) === 'ask') await askCapabilities(connectionId);
+    return confirmedRows(connectionId);
   };
 
   /**
@@ -2036,6 +2331,41 @@ export function useWorkspacePersistence({
   };
 
   /**
+   * The backend did these, or refused them. It planned them over what it
+   * holds, which can be more than this window saw: the workspace is read again.
+   */
+  const commitTrashOperations = (projectId: string, sentFrom: Project, operations: readonly TrashOperation[]) => {
+    if (operations.length === 0) return;
+    const at = Date.now();
+    const committed = (operation: TrashOperation) => operations.some((each) => sameTrashOperation(each, operation));
+    const pending = pendingCommandDeltaByProjectRef.current.get(projectId);
+    const changes: WorkspaceStructureChange[] = [{ entity: 'workspace', op: 'updated', workspaceId: projectId }];
+    if (pending) {
+      for (const operation of pending.trashOperations.filter(committed)) changes.push(...trashOperationRemovals(projectId, operation));
+      pendingCommandDeltaByProjectRef.current.set(projectId, {
+        ...pending, trashOperations: pending.trashOperations.filter((operation) => !committed(operation)),
+      });
+    }
+    doneTrashOperationsRef.current.set(projectId, [
+      ...(doneTrashOperationsRef.current.get(projectId) ?? []).filter((done) => at - done.at < TRASH_OPERATION_REPLAY_MS),
+      ...operations.map((operation) => ({ operation, at })),
+    ]);
+    requestWorkspaceStructureRead({ connectionId: projectConnectionId(sentFrom), changes });
+  };
+
+  /**
+   * Rows this window brought back or made for an operation, as removals: the
+   * re-read drops them only where the backend lacks them.
+   */
+  const trashOperationRemovals = (projectId: string, operation: TrashOperation): WorkspaceStructureChange[] => {
+    const plan = trashPlansRef.current.get(operation);
+    return [
+      ...(plan?.nodes ?? []).map((node): WorkspaceStructureChange => ({ entity: 'node', op: 'purged', workspaceId: projectId, nodeId: node.id })),
+      ...(plan?.treesCreated ?? []).map((tree): WorkspaceStructureChange => ({ entity: 'tree', op: 'deleted', workspaceId: projectId, treeId: tree.id })),
+    ];
+  };
+
+  /**
    * `chunk` (from `batch`, built from `sentFrom`) committed: the backend
    * holds what it wrote, and it leaves the pending delta, except what changed
    * again since the batch was built (that change still waits). An artifact
@@ -2045,19 +2375,36 @@ export function useWorkspacePersistence({
    * holds there) is alive: it stays in the store, and only the write sent
    * leaves the delta, as a committed one does. A change made since is a
    * write of its own and still goes (a rename to a free name lands).
+   *
+   * A row a create found `existing`, or a patch `skipped` because it is gone,
+   * was not written: the workspace is read again, once. What this window
+   * changed of an existing one since it made it goes next, as a patch.
    */
   const commitChunk = (
     projectId: string, sentFrom: Project, batch: ExplicitCommandBatch, chunk: readonly WorkspaceCommand[],
-    skipped: SkippedArtifactWrites,
+    skipped: WorkspaceCommandsAnswer,
   ) => {
     const written = commandsDelta(chunk);
+    const unwritten: UnwrittenRows = { existing: writeRefs(projectId, skipped.existing), skipped: writeRefs(projectId, skipped.skipped) };
     const ofChunk = <T,>(updates: ReadonlyMap<string, T>) => new Map([...updates].filter(([nodeId]) => written.nodeIds.has(nodeId)));
     const projections = ofChunk(batch.nodeProjectionUpdates);
     noteConfirmedDeletes(projectId, written);
-    noteConfirmedWrites(projectId, chunk, written, projections);
+    noteConfirmedWrites(projectId, chunk, written, projections, unwritten);
     for (const [nodeId, projection] of projections) nodeCommandProjectionRef.current.set(nodeId, projection);
     for (const [nodeId, viewedAt] of ofChunk(batch.viewedAtUpdates)) nodeViewedAtRef.current.set(nodeId, viewedAt);
     for (const [nodeId, seen] of ofChunk(batch.seenCompletionUpdates)) nodeSeenCompletionRef.current.set(nodeId, seen);
+    if (skipped.existing?.length || skipped.skipped?.length) {
+      const changes: WorkspaceStructureChange[] = [{ entity: 'workspace', op: 'updated', workspaceId: projectId }];
+      // A row it held is gone there: dropped here once the read confirms it.
+      for (const { type, payload } of chunk) {
+        if (type === 'workspace.patch' && unwritten.skipped.workspace) changes.push({ entity: 'workspace', op: 'purged', workspaceId: projectId });
+        if (type === 'tree.patch' && unwritten.skipped.treeIds.has(String(payload.id))) {
+          changes.push({ entity: 'tree', op: 'deleted', workspaceId: projectId, treeId: String(payload.id) });
+        }
+      }
+      requestWorkspaceStructureRead({ connectionId: projectConnectionId(sentFrom), changes });
+    }
+    commitTrashOperations(projectId, sentFrom, written.trashOperations);
     // Only an artifact this chunk upserted can have been answered gone or name-taken.
     const gone = new Set(skipped.goneContextIds.filter((id) => written.contextUpsertIds.has(id)));
     if (gone.size > 0) dropGoneArtifacts(projectId, gone);
@@ -2109,8 +2456,17 @@ export function useWorkspacePersistence({
     const nowEdges = byId(now?.edges, serializedEdgeId);
     const sentContexts = byId(sentFrom.artifacts, (context) => context.id);
     const nowContexts = byId(now?.artifacts, (context) => context.id);
-    if (written.workspaceChanged && now && workspaceRowKey(now) === workspaceRowKey(sentFrom)) rest.workspaceChanged = false;
-    for (const id of written.treeUpsertIds) if (same(sentTrees.get(id), nowTrees.get(id), treeRowKey)) rest.treeUpsertIds.delete(id);
+    if (chunk.some(({ type }) => type === 'workspace.upsert' || type === 'tree.upsert')) {
+      if (written.workspaceChanged && now && workspaceRowKey(now) === workspaceRowKey(sentFrom)) rest.workspaceChanged = false;
+      for (const id of written.treeUpsertIds) if (same(sentTrees.get(id), nowTrees.get(id), treeRowKey)) rest.treeUpsertIds.delete(id);
+    } else if (now) {
+      // A row still differing from what the backend now holds waits; one that is gone has nothing to wait for.
+      if (written.workspaceChanged && (unwritten.skipped.workspace || !workspaceWrite(now, rowsConfirmed))) rest.workspaceChanged = false;
+      for (const id of written.treeUpsertIds) {
+        const tree = nowTrees.get(id);
+        if (!tree || unwritten.skipped.treeIds.has(id) || !treeWrite(now, tree, rowsConfirmed)) rest.treeUpsertIds.delete(id);
+      }
+    }
     for (const id of written.treeDeleteIds) if (!nowTrees.has(id)) rest.treeDeleteIds.delete(id);
     for (const id of written.edgeUpsertIds) if (same(sentEdges.get(id), nowEdges.get(id), edgeRowKey)) rest.edgeUpsertIds.delete(id);
     for (const id of written.edgeDeleteIds) if (!nowEdges.has(id)) rest.edgeDeleteIds.delete(id);
@@ -2210,14 +2566,15 @@ export function useWorkspacePersistence({
           ? last.operationId
           : `cmd-${projectId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         lastSentRef.current.set(projectId, { operationId, body });
-        let skipped: SkippedArtifactWrites;
+        let skipped: WorkspaceCommandsAnswer;
         try {
           const answer = await applyWorkspaceCommands(projectId, operationId, chunk);
-          skipped = { goneContextIds: answer?.goneContextIds ?? [], nameTakenContextIds: answer?.nameTakenContextIds ?? [] };
+          skipped = { ...answer, goneContextIds: answer?.goneContextIds ?? [], nameTakenContextIds: answer?.nameTakenContextIds ?? [] };
         } catch (error) {
           const failure = classifyCommandFailure(error);
           // Only a transient failure may have committed unanswered; anything else was not applied.
           if (failure.kind !== 'retry' && failure.kind !== 'conflict') lastSentRef.current.delete(projectId);
+          if (failure.kind === 'retry') noteUnanswered(chunk);
           const dropped = failure.kind === 'too_many' ? undefined : dropFailedProbes(projectId, sentFrom, chunk, error);
           if (dropped?.size) {
             remaining = chunks.slice(index).flat()
@@ -2292,6 +2649,7 @@ export function useWorkspacePersistence({
     const changes: WorkspaceStructureChange[] = [{ entity: 'workspace', op: 'renamed', workspaceId: projectId }];
     for (const treeId of discarded.treeUpsertIds) changes.push({ entity: 'tree', op: 'deleted', workspaceId: projectId, treeId });
     for (const nodeId of discarded.nodeIds) changes.push({ entity: 'node', op: 'purged', workspaceId: projectId, nodeId });
+    for (const operation of discarded.trashOperations) changes.push(...trashOperationRemovals(projectId, operation));
     requestWorkspaceStructureRead({ connectionId: projectConnectionId(project), changes });
   };
 
@@ -2362,6 +2720,7 @@ export function useWorkspacePersistence({
     syncPausedRef.current = true;
     try {
       await workspaceSyncQueueRef.current!.whenIdle(projectId);
+      const rows = await whenRowsKnown(connectionId);
       const project = projectsRef.current.find(p => p.id === projectId);
       if (!project) throw new Error('Workspace not found');
       const pendingDelta = pendingCommandDeltaByProjectRef.current.get(projectId);
@@ -2371,10 +2730,10 @@ export function useWorkspacePersistence({
         dirtyDelta ?? emptyWorkspaceDirtyDelta(),
       );
       delta = accumulateWorkspaceDirtyDelta(prevProjectsRef.current.find(p => p.id === projectId), project,
-        prevNodesRef.current, nodesRef.current, delta);
+        prevNodesRef.current, nodesRef.current, delta, !rows);
       dropGoneContextDeletes(projectId, delta);
       const batch = buildExplicitWorkspaceCommands(project, nodesRef.current, delta, nodeCommandProjectionRef.current, windowId,
-        nodeViewedAtRef.current, nodeSeenCompletionRef.current);
+        nodeViewedAtRef.current, nodeSeenCompletionRef.current, rows);
       // Every unsaved change goes ahead of the mutation; what does not commit stays pending.
       const writing = pendingThatWrites(delta, batch.commands);
       if (deltaIsEmpty(writing)) pendingCommandDeltaByProjectRef.current.delete(projectId);
@@ -2445,6 +2804,8 @@ export function useWorkspacePersistence({
           queue.enqueue(projectId, async () => {
             // A task queued behind one that failed waits out the same backoff.
             if (syncPausedRef?.current || held(projectId)) return;
+            const rows = await whenRowsKnown(projectConnectionId(project));
+            if (syncPausedRef?.current) return;
             const latestProject = projectsRef.current.find((candidate) => candidate.id === projectId);
             const pending = pendingCommandDeltaByProjectRef.current.get(projectId);
             if (!latestProject || !pending) return;
@@ -2456,6 +2817,7 @@ export function useWorkspacePersistence({
               windowId,
               nodeViewedAtRef.current,
               nodeSeenCompletionRef.current,
+              rows,
             );
             // What builds to nothing has nothing left to wait for.
             const writing = pendingThatWrites(pending, batch.commands);
@@ -2516,6 +2878,7 @@ export function useWorkspacePersistence({
           windowId,
           nodeViewedAtRef.current,
           nodeSeenCompletionRef.current,
+          confirmedRows(projectConnectionId(project)),
         );
         if (batch.commands.length === 0) continue;
         const url = `${workspaceBackendApiBase(projectId)}/workspaces/${encodeURIComponent(serverEntityId(projectId))}/commands`;
@@ -2960,7 +3323,8 @@ export function useWorkspacePersistence({
               resolveLocalReachable();
               // Server attention (and with it completion facts, completionFacts.ts).
               noteServerAttentionCapabilities(LOCAL_BACKEND_CONNECTION_ID, capabilities);
-              learnCapabilities(advertisedBatchLimitRef.current, artifactWriteAnswersRef.current, LOCAL_BACKEND_CONNECTION_ID, capabilities);
+              learnCapabilities(advertisedBatchLimitRef.current, artifactWriteAnswersRef.current, workspaceWritesRef.current,
+                takesTrashOperationsRef.current, LOCAL_BACKEND_CONNECTION_ID, capabilities);
               const v2Available =
                 capabilities.protocolVersion >= 2
                 && capabilities.authoritativeTurnPersistence
@@ -3038,6 +3402,8 @@ export function useWorkspacePersistence({
       if (!isCurrentConnection(connection)) return;
       markBackendConnectionReady(connection.id);
       confirmBackendConnection(connection.id);
+      // Asks what it takes, once, ahead of its first write.
+      batchLimitFor(connection.id);
       const projectsBefore = new Map(projectsRef.current.map((project) => [project.id, project] as const));
       const nodesBefore = nodesRef.current;
       const nextState: HydratedState = {
@@ -3063,6 +3429,8 @@ export function useWorkspacePersistence({
         // workspace already in the store keeps its nodes' live state (and
         // with it any unsaved edit, which the node projections still see);
         // its trees and edges are the snapshot's now.
+        const answered = merge ? merge.fresh.projects : hydrateBackendWorkspaces(snapshot.workspaces, null, connection.id).projects;
+        const answeredTreeIds = new Set(answered.flatMap((project) => project.trees.map((tree) => tree.id)));
         const freshById = merge ? new Map(merge.fresh.projects.map((project) => [project.id, project] as const)) : null;
         for (const project of nextState.projects) {
           if (projectConnectionId(project) !== connection.id) continue;
@@ -3098,7 +3466,8 @@ export function useWorkspacePersistence({
             projectId: project.id,
             newProject: !before,
             nodeIds: before ? project.chatIds.filter((nodeId) => !nodesBefore[nodeId]) : project.chatIds,
-            treeIds: project.trees.map((tree) => tree.id),
+            // Not one a first screen left out: it is as this window holds it.
+            treeIds: project.trees.map((tree) => tree.id).filter((id) => answeredTreeIds.has(id)),
             edgeIds: project.edges.map(serializedEdgeId),
           });
         }
@@ -3130,16 +3499,11 @@ export function useWorkspacePersistence({
         setActiveProjectId(nextState.activeProjectId);
         installNodes(nextState.nodes);
         if (visibleSettled) markRemoteFirstPaint(connection.id);
-        // Its workspace and tree rows are the backend's again.
+        // Exactly what the remote answered: what the store keeps beside it (a
+        // kept edit, this window's own open tree, local work) is not its yet.
         const loadedAt = Date.now();
-        for (const project of nextState.projects) {
-          if (projectConnectionId(project) !== connection.id) continue;
-          // A kept edit is not the backend's yet: confirm what the remote answered.
-          const confirmed = freshById ? freshById.get(project.id) : project;
-          if (confirmed) confirmProjectRows(confirmed, loadedAt);
-        }
-        // Exactly what the snapshot holds (an appended snapshot keeps local work beside it).
-        for (const project of merge ? merge.fresh.projects : hydrateBackendWorkspaces(snapshot.workspaces, null, connection.id).projects) {
+        for (const project of answered) {
+          confirmProjectRows(project, loadedAt);
           noteProjectHeld(heldSinceRef.current, project, loadedAt);
         }
       } else {
@@ -3551,19 +3915,43 @@ export function useWorkspacePersistence({
     structureAdoptionsRef.current.push({ adoption, misses: 0 });
   }, []);
 
+  /**
+   * A trim, deletion or restore this window just applied to its store
+   * (trashOperations.ts) goes to the backend as that operation, and its rows
+   * are not written. Not taken (its rows are, as any change) when the backend
+   * predates operations, or does not hold every row it changed yet.
+   */
+  const recordTrashOperation = useCallback((
+    operation: TrashOperation, applied: AppliedTrashOperation<ChatNodeState>,
+  ): void => {
+    const projectId = applied.project.id;
+    if (takesTrashOperationsRef.current.get(projectConnectionId(applied.project)) !== true
+      || !applied.plan.nodes.every((node) => heldSinceRef.current.has(`node:${node.id}`))) return;
+    structureAdoptionsRef.current.push({ adoption: trashAdoption(applied, Date.now()), misses: 0 });
+    trashPlansRef.current.set(operation, applied.plan);
+    const delta = dirtyDeltaByProjectRef.current.get(projectId) ?? emptyWorkspaceDirtyDelta();
+    delta.trashOperations.push(operation);
+    dirtyDeltaByProjectRef.current.set(projectId, delta);
+    dirtyProjectIdsRef.current.add(projectId);
+    dirtyRef.current = true;
+  }, []);
+
   /** What a structure re-read may overwrite (see StructureEditGuards). */
   const structureGuards = useMemo<StructureEditGuards>(() => ({
-    workspaceFieldEdited: (project, field, readStartedAt) => fieldEdited(
-      confirmedWorkspaceFieldsRef.current.get(project.id), field, serializeWorkspaceRow(project)[field], readStartedAt,
-    ),
+    workspaceFieldEdited: (project, field, readStartedAt) => {
+      const values = workspaceFieldValues(project);
+      // Written together (workspaceWrite), so an edit of either holds both.
+      const fields = field === 'cwd' || field === 'folders' ? ['cwd', 'folders'] as const : [field];
+      return fields.some((each) => fieldEdited(confirmedWorkspaceFieldsRef.current.get(project.id), each, values[each], readStartedAt));
+    },
     treeFieldEdited: (project, tree, field, readStartedAt) => fieldEdited(
-      confirmedTreeFieldsRef.current.get(tree.id), field, serializeTreeRow(project, tree)[field], readStartedAt,
+      confirmedTreeFieldsRef.current.get(tree.id), field, treeFieldValues(project, tree)[field], readStartedAt,
     ),
     nodeFieldEdited: (project, nodes, nodeId, field, readStartedAt) => {
       const row = serializeNodeRow(project, nodes, nodeId);
       if (!row) return false;
       const value = (row as Record<string, unknown>)[field];
-      // A title this window set (a rename, a derived or digest title) is its
+      // A title this window set (a rename, a derived title) is its
       // edit until the backend confirms that value, as in a replay-gap
       // reconcile; saves trail the edit by seconds, a re-read by 150ms.
       if (field === 'title' && nodes[nodeId]?.titleNeedsPersistence) {
@@ -3596,6 +3984,11 @@ export function useWorkspacePersistence({
       for (const [id, at] of confirmedEdgeUpsertsRef.current.get(project.id) ?? []) if (at >= readStartedAt) ids.add(id);
       return ids;
     },
+    trashOperationsSince: (projectId, readStartedAt) => [
+      ...(doneTrashOperationsRef.current.get(projectId) ?? []).filter((done) => done.at >= readStartedAt).map((done) => done.operation),
+      ...(pendingCommandDeltaByProjectRef.current.get(projectId)?.trashOperations ?? []),
+      ...(dirtyDeltaByProjectRef.current.get(projectId)?.trashOperations ?? []),
+    ],
     heldByBackendBefore: (entity, id, readStartedAt) => {
       const since = heldSinceRef.current.get(`${entity}:${id}`);
       return since !== undefined && since <= readStartedAt;
@@ -3632,6 +4025,7 @@ export function useWorkspacePersistence({
     probeArtifacts,
     noteConnectionRecovered,
     adoptBackendStructure,
+    recordTrashOperation,
     structureGuards,
     workspacesBusy,
     whenWorkspacesSettled,

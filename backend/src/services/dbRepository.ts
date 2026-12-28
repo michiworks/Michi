@@ -73,6 +73,7 @@ export const purgeWorkspaceNodes = nodeTrash.purgeWorkspaceNodes;
 export const discardBlankBranches = nodeTrash.discardBlankBranches;
 export const trimNode = nodeTrash.trimNode;
 export const restoreTrimmedNode = nodeTrash.restoreTrimmedNode;
+export const runTrashOperation = nodeTrash.runTrashOperation;
 
 export type { EdgeRow } from './repository/edges';
 export const listEdges = edges.listEdges;

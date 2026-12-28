@@ -6,7 +6,7 @@ import { SettingsNavRow, SettingsRow, SettingsSection } from './SettingsSection'
 const repeats = (name: string) => screen.getByRole('region', { name }).hasAttribute('data-title-repeats');
 
 describe('SettingsSection', () => {
-  it('does not show a title that repeats the page’s, or its one row’s, and keeps it as the group’s name', () => {
+  it('does not show a title that repeats the page’s, or its first row’s, and keeps it as the group’s name', () => {
     render(
       <SettingsPageLabelContext.Provider value="Notifications">
         <SettingsSection title="Notifications"><SettingsRow label="Sounds" /></SettingsSection>
@@ -17,8 +17,8 @@ describe('SettingsSection', () => {
     );
     expect(repeats('Notifications')).toBe(true);
     expect(repeats('Name')).toBe(true);
-    // Two rows: the title names the group, not the first of them.
-    expect(repeats('Check-ins')).toBe(false);
+    // More rows after it: the name would still be read twice in a row.
+    expect(repeats('Check-ins')).toBe(true);
     expect(repeats('Watching')).toBe(false);
   });
 

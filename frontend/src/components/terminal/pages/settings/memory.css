@@ -7,7 +7,6 @@
   width: 100%;
   padding: 11px var(--settings-inset) 11px 52px;
   border: 0;
-  border-top: 1px solid var(--term-line);
   background: transparent;
   color: var(--term-accent-text);
   font: inherit;
@@ -39,11 +38,11 @@
 
 /* One memory: its text while edited, and its fields. */
 .memory-editor, .memory-add { display: flex; flex-direction: column; gap: 8px; margin: 0 0 18px; }
-.memory-add { margin-top: 14px; padding: 12px; border: 1px solid var(--term-line); background: var(--settings-card); }
+.memory-add { margin-top: 14px; padding: 12px var(--settings-inset); border-radius: var(--ui-radius); background: var(--settings-card); }
 .memory-editor__text.ui-input { resize: vertical; min-height: 64px; font-size: var(--fs-lg); line-height: 1.5; }
 .memory-editor__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .memory-field.ui-select, .memory-field.ui-input { width: auto; min-width: 0; max-width: 240px; }
-.memory-field.ui-input { height: 30px; }
+.memory-field.ui-input { height: 32px; }
 input.memory-field.ui-input { width: 200px; }
 .memory-notice { margin: 0 0 14px; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; }
 .memory-notice.is-error { color: var(--term-danger-text); }
@@ -51,11 +50,11 @@ input.memory-field.ui-input { width: 200px; }
 .memory-from code { overflow-wrap: anywhere; }
 .memory-from small { color: var(--term-muted); font-size: var(--fs-md); }
 .memory-words { display: flex; flex-wrap: wrap; gap: 4px; }
-.memory-words span { padding: 1px 8px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-mid); font-size: var(--fs-md); }
+.memory-words span { padding: 2px 8px; border-radius: var(--ui-radius); background: var(--settings-control); color: var(--term-mid); font-size: var(--fs-md); }
 
 /* A phone: finger-sized targets, and the fields full width. */
 .terminal-settings--drawer[data-stacked] .memory-more button { min-height: 48px; padding-left: 56px; }
-.terminal-settings[data-stacked] :is(.memory-field.ui-select, input.memory-field.ui-input) { flex: 1 1 100%; width: 100%; max-width: none; height: 40px; }
+.terminal-settings[data-stacked] :is(.memory-field.ui-select, input.memory-field.ui-input) { flex: 1 1 100%; width: 100%; max-width: none; height: 44px; }
 
 /* Guesses: collapsed; each guess, the memories it rests on, and the two answers (always shown, never on hover). */
 .memory-guesses__toggle {
@@ -76,7 +75,6 @@ input.memory-field.ui-input { width: 200px; }
 .memory-guesses__toggle:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .memory-guesses__list { list-style: none; margin: 8px 0 0; padding: 0; }
 .memory-guesses__item { padding: 10px 0; min-width: 0; }
-.memory-guesses__item + .memory-guesses__item { border-top: 1px solid var(--term-line); }
 .memory-guesses__item[aria-busy='true'] { opacity: 0.7; }
 .memory-guesses__text { margin: 0; color: var(--term-fg); font-size: var(--fs-md); line-height: 1.55; overflow-wrap: anywhere; }
 .memory-guesses__cites { display: flex; flex-direction: column; gap: 2px; list-style: none; margin: 4px 0 0; padding: 0 0 0 16px;
@@ -86,6 +84,8 @@ input.memory-field.ui-input { width: 200px; }
 @media (prefers-reduced-motion: reduce) { .memory-guesses__toggle svg { transition: none; } }
 
 .memory-stopped { color: var(--term-waiting-text); }
+.memory-why { margin-bottom: 6px; }
+.terminal-settings[data-stacked] .memory-why > summary { display: list-item; min-height: 44px; line-height: 44px; }
 .memory-add input.memory-field { flex: 1; max-width: none; }
 .memory-add__buttons { justify-content: flex-end; }
 .terminal-settings[data-stacked] .memory-settings .settings-history__details .settings-row:has(.memory-field) { grid-template-columns: minmax(0,1fr); }

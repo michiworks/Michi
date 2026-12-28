@@ -11,7 +11,7 @@ const state = vi.hoisted(() => {
   return {
     TerminalApiError,
     phone: true,
-    terminals: [] as Array<{ written: string[]; inputListener?: (data: string) => void; providers: unknown[] }>,
+    terminals: [] as Array<{ textarea: HTMLTextAreaElement; written: string[]; inputListener?: (data: string) => void; providers: unknown[] }>,
     links: [] as Array<{ handlers: { onEvent(e: TerminalStreamEvent): void; onStatus(s: string): void; onEnd(e: Error): void }; writes: string[]; start: ReturnType<typeof import('vitest').vi.fn> }>,
     create: vi.fn(),
     restart: vi.fn(),
@@ -26,6 +26,7 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   options: Record<string, unknown>;
   cols = 48; rows = 30;
   modes = { applicationCursorKeysMode: false };
+  textarea = document.createElement('textarea');
   written: string[] = [];
   inputListener?: (data: string) => void;
   constructor(options: Record<string, unknown>) { this.options = options; state.terminals.push(this); }
@@ -130,6 +131,20 @@ describe('BackendTerminalPane', () => {
     act(() => terminal.inputListener!('c'));
     terminal.inputListener!('c');
     expect(link.writes).toEqual(['\x1b[A', '\x03', 'c']);
+  });
+
+  it('keeps its key row on the keyboard when WebKit has scrolled the page', async () => {
+    vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), { height: window.innerHeight - 336, offsetTop: 0, scale: 1 }));
+    render(<BackendTerminalPane item={item} connectionId="local" />);
+    await act(async () => {});
+    const pane = document.querySelector<HTMLElement>('[data-pane-kind="terminal"]')!;
+    let scrolled = 0;
+    pane.getBoundingClientRect = () => new DOMRect(0, -scrolled, 390, window.innerHeight);
+    fireEvent.focus(state.terminals[0].textarea);
+    expect(pane.style.paddingBottom).toBe('336px');
+    scrolled = 207;
+    act(() => { window.dispatchEvent(new Event('scroll')); });
+    expect(pane.style.paddingBottom).toBe('129px');
   });
 
   it('offers a restart after the shell exits', async () => {

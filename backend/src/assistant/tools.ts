@@ -603,7 +603,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: 'list_panes',
     label: 'List panes',
-    description: 'List one workspace\'s panes (chat threads, digests, artifacts, Agent Runs and open UI surfaces); workspaceId is a workspace id from list_workspaces, never a thread ("t-...") or node id. '
+    description: 'List one workspace\'s panes (chat threads, artifacts, Agent Runs and open UI surfaces); workspaceId is a workspace id from list_workspaces, never a thread ("t-...") or node id. '
       + 'scope=\'open\' (default) lists only panes a window reports as open; scope=\'all\' lists every pane. Returns compact summaries (title, activity, latest execution outcome, how many views have it open), not output; use inspect_pane / read_pane_output for that. '
       + 'includeArchived defaults false. Use cursor from a prior call\'s nextCursor to page.',
     parameters: { object: { workspaceId: f('string', { description: 'From list_workspaces.' }), ...listPanesSpec.parameters.object } },
@@ -704,7 +704,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       workspaceId: WORKSPACE_ARG,
       text: f('string', { description: 'The first message. Self-contained: the new conversation cannot see this one.' }),
       title: f('string', { optional: true, description: 'A short title; defaults to the first line of text.' }),
-      pageId: f('string', { optional: true, description: 'The page the user is on (from the Spaces context), so the conversation\'s progress card shows there.' }),
+      pageId: f('string', { optional: true, description: 'The page the user is on (from the Spaces context), recorded as the conversation\'s page of origin.' }),
     } },
     sequential: true,
     execute: async (ctx, args) => {

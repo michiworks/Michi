@@ -67,7 +67,7 @@ export function mapGraphNodeIds(
     const id = queue.shift()!;
     if (reachable.has(id)) continue;
     const node = nodes[id];
-    if (!node || node.deletedAt || !isSidebarConversationNode(node) || node.kind === 'digest') continue;
+    if (!node || node.deletedAt || !isSidebarConversationNode(node)) continue;
     reachable.add(id);
     for (const childId of children.get(id) ?? []) queue.push(childId);
   }

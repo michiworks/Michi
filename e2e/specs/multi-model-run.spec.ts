@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import type { MultiModelRunView, MultiModelThreadView, RunSummaryV1, WorkflowRunDtoV1 } from '../../shared/src';
 import { installMockApi } from '../fixtures/mockApi';
 import { openThreadFromSidebar } from '../fixtures/shell';
@@ -8,10 +8,10 @@ import { approvalArmed } from '../fixtures/approvalArm';
  * A multi-model plan in the chat that proposed it, browser-side: the agent's
  * propose_multi_model_plan call renders the plan card from its result; Start
  * posts to the run, and the card turns into progress in place. A branch's
- * approval is answered on its row, a row opens the Background work drawer,
- * once every branch has ended the answers sit side by side, a column each
- * with the Runs its branch spawned, and Side by side opens the chat and its
- * branches as panes. The backend is
+ * approval is answered on its seat; a seat opens in place, and from there the
+ * Background work drawer; once every branch has ended the answers sit side by
+ * side, each with the Runs its branch spawned; and Side by side opens the
+ * chat and its branches as panes. The backend is
  * mocked: workflow-run frames come from the subscribe stream, which hands
  * out the run's current state on every (re)connect.
  */
@@ -218,11 +218,24 @@ async function openChat(page: Page, opts: { runs?: RunSummaryV1[] } = {}) {
   return { message, posts, answers, errors, push: (run: WorkflowRunDtoV1) => { current = run; } };
 }
 
-test('the plan card starts the run and turns into progress; a branch approval is answered on its row', async ({ page }, info) => {
+/** The end of a branch's seat: the controls and Runs beside its button. */
+const footOf = (card: Locator, key: string) => card.locator(`[data-testid="mm-seat-foot"][data-key="${key}"]`);
+
+/** A click opens the seat where it is, not the drawer; the last link in it opens the drawer on its step. */
+async function openInDrawer(page: Page, card: Locator, key: string): Promise<void> {
+  const seat = card.locator(`button.seat[data-key="${key}"]`);
+  await seat.click();
+  await expect(seat).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('dialog', { name: 'Background work' })).toHaveCount(0);
+  await card.getByRole('button', { name: 'Open in Background work' }).click();
+}
+
+test('the plan card starts the run and turns into progress; a branch approval is answered on its seat', async ({ page }, info) => {
   const { message, posts, answers, errors, push } = await openChat(page);
   const card = message.getByTestId('multi-model-card');
   await expect(card).toHaveAttribute('data-phase', 'proposed');
-  await expect(card).toContainText('Needs you');
+  await expect(card).toHaveAttribute('aria-label', 'Multi-model plan Memory extraction timing, needs you');
+  await expect(card.locator('.seat-ground__head [data-mark="waiting"]')).toBeVisible();
   await expect(card.getByTestId('mm-plan-row')).toHaveCount(2);
   await expect(card.getByRole('button', { name: 'Fresh' })).toHaveAttribute('title', 'Fresh: only the prompt the agent wrote');
   // A plan waiting for Start is not background work: no badge, no top bar count.
@@ -263,13 +276,13 @@ test.describe('the ready-models picker', () => {
   // Short enough that the chat scrolls under the card.
   test.use({ viewport: { width: 1280, height: 560 } });
 
-  test('hangs under its row in a portal, follows the chat as it scrolls, and picks without opening anything', async ({ page }, info) => {
+  test('hangs under its seat in a portal, follows the chat as it scrolls, and picks without opening anything', async ({ page }, info) => {
     const { message, posts, errors } = await openChat(page);
     const card = message.getByTestId('multi-model-card');
     const row = card.getByTestId('mm-plan-row').first();
-    const toggle = row.getByRole('button', { name: 'Replace Codex · GPT-6.1 Sol' });
-    // Replace shows on the row's hover (or focus): a pointer reaches it through the row.
-    await row.hover();
+    // The seat itself is the toggle; its other controls stand in the end of its tile.
+    const toggle = card.getByRole('button', { name: 'Replace Codex · GPT-6.1 Sol' });
+    const end = footOf(card, 't1');
     await toggle.click();
     const picker = page.getByRole('dialog', { name: 'Replace Codex · GPT-6.1 Sol · ready models only' });
     await expect(picker).toBeVisible();
@@ -279,11 +292,11 @@ test.describe('the ready-models picker', () => {
     await expect(picker.getByRole('button', { name: /Gemini 4 Argon/ })).toBeDisabled();
     await page.screenshot({ path: info.outputPath('replace-picker.png'), animations: 'disabled' });
 
-    // Under its row (or over it, where the window runs out below), its left edge on the row's.
+    // Under its tile (or over it, where the window runs out below), its left edge on the tile's.
     const attached = async () => {
-      const [rowBox, box] = await Promise.all([row.boundingBox(), picker.boundingBox()]);
-      if (!rowBox || !box) return null;
-      const below = Math.abs(box.y - (rowBox.y + rowBox.height + 4)) < 1.5;
+      const [rowBox, endBox, box] = await Promise.all([row.boundingBox(), end.boundingBox(), picker.boundingBox()]);
+      if (!rowBox || !endBox || !box) return null;
+      const below = Math.abs(box.y - (endBox.y + endBox.height + 4)) < 1.5;
       const above = Math.abs(box.y + box.height - (rowBox.y - 4)) < 1.5;
       return (below || above) && Math.abs(box.x - rowBox.x) < 1.5 ? rowBox.y : null;
     };
@@ -318,7 +331,7 @@ test.describe('the ready-models picker', () => {
     push(failedRow());
     const card = message.getByTestId('multi-model-card');
     await expect(card).toHaveAttribute('data-phase', 'running', { timeout: 10_000 });
-    await card.getByTestId('mm-row').nth(1).click();
+    await openInDrawer(page, card, 't2');
     const drawer = page.getByRole('dialog', { name: 'Background work' });
     await expect(drawer).toBeVisible();
     const failed = drawer.getByTestId('multi-model-failed');
@@ -353,16 +366,16 @@ test.describe('the ready-models picker', () => {
   });
 });
 
-test('a row opens the Background work drawer, and Side by side opens the branches next to the chat', async ({ page }) => {
+test('an opened seat leads to the Background work drawer, and Side by side opens the branches next to the chat', async ({ page }) => {
   const { message, errors, push } = await openChat(page);
   push(started());
   const card = message.getByTestId('multi-model-card');
   await expect(card).toHaveAttribute('data-phase', 'running', { timeout: 10_000 });
 
-  await card.getByTestId('mm-row').first().click();
+  await openInDrawer(page, card, 't1');
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   await expect(drawer).toBeVisible();
-  // The drawer opens inside the run, with the clicked row expanded.
+  // The drawer opens inside the run, with that branch's row expanded.
   const drawerCard = drawer.getByTestId('background-work-multi');
   await expect(drawerCard).toHaveCount(1);
   await expect(drawerCard.locator('[data-testid="multi-model-row"][data-thread-key="t1"][data-step="0"] > button')).toHaveAttribute('aria-expanded', 'true');
@@ -400,7 +413,7 @@ test('a step number keeps its 15px circle, and a two-digit number widens the mar
   push(started());
   const card = message.getByTestId('multi-model-card');
   await expect(card).toHaveAttribute('data-phase', 'running', { timeout: 10_000 });
-  await card.getByTestId('mm-row').first().click();
+  await openInDrawer(page, card, 't1');
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   const numbered = drawer.getByTestId('multi-model-step-mark').filter({ hasText: /^\d$/ }).first();
   await expect(numbered).toBeVisible();
@@ -435,7 +448,7 @@ test('a step number keeps its 15px circle, and a two-digit number widens the mar
   expect(errors).toEqual([]);
 });
 
-test('once every branch has ended, the answers sit side by side, a branch\'s spawned Run in its column', async ({ page }, info) => {
+test('once every branch has ended, the answers sit side by side, a branch\'s spawned Run at the end of its seat', async ({ page }, info) => {
   const branch = runSummary('mm-branch-1', { nodeId: 'mm-c1' });
   const title = 'Check the cursor writes';
   const { message, errors, push } = await openChat(page, {
@@ -444,27 +457,35 @@ test('once every branch has ended, the answers sit side by side, a branch\'s spa
   push(completed());
   const card = message.getByTestId('multi-model-card');
   await expect(card).toHaveAttribute('data-phase', 'completed', { timeout: 10_000 });
-  // A column per branch, side by side; no row until the Answer step is opened.
+  // A seat per branch, side by side, each on its last step.
   const columns = card.getByTestId('mm-col');
   await expect(columns).toHaveCount(2);
   await expect(card.getByTestId('mm-row')).toHaveCount(0);
   await expect(columns.nth(1)).toContainText('Idle batching, with a five minute ceiling.');
   const tops = await columns.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(1);
-  // Codex's branch keeps the Run it spawned, in its own column.
-  const column = card.locator('[data-testid="mm-col"][data-key="t1"]');
+  // Codex's branch keeps the Run it spawned, in its own tile.
+  const column = footOf(card, 't1');
   const child = column.getByTestId('background-run-child');
   await expect(child).toHaveText(`${title}Done`);
   const [columnBox, childBox] = await Promise.all([column.boundingBox(), child.boundingBox()]);
   expect(childBox!.x).toBeGreaterThanOrEqual(columnBox!.x);
   expect(childBox!.x + childBox!.width).toBeLessThanOrEqual(columnBox!.x + columnBox!.width + 0.5);
-  await expect(card.locator('[data-testid="mm-col"][data-key="t2"]').getByTestId('background-run-child')).toHaveCount(0);
+  await expect(footOf(card, 't2').getByTestId('background-run-child')).toHaveCount(0);
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('completed-columns.png'), animations: 'disabled' });
-  // A click on the Run's row is its own; the column's button opens the drawer on the branch's latest step.
+  // A click on the Run's row is its own: neither the drawer nor the seat opens.
+  // The seat opens to both its texts, and from there the drawer on its latest step.
   await child.click();
   await expect(page.getByRole('dialog', { name: 'Background work' })).toHaveCount(0);
-  await column.getByRole('button', { name: 'Codex · GPT-6.1 Sol, Revised' }).click();
+  await expect(columns.first()).toHaveAttribute('aria-expanded', 'false');
+  const beside = await columns.nth(1).boundingBox();
+  await openInDrawer(page, card, 't1');
+  await expect(card).toContainText('Per turn: a cursor per turn keeps recovery simple.');
+  await expect(card).toContainText('Still per turn, with the writes batched.');
+  // The seat beside it keeps its place.
+  const after = await columns.nth(1).boundingBox();
+  expect([Math.round(after!.x), Math.round(after!.width)]).toEqual([Math.round(beside!.x), Math.round(beside!.width)]);
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   await expect(drawer).toBeVisible();
   await expect(drawer.locator('[data-testid="multi-model-row"][data-thread-key="t1"][data-step="1"] > button')).toHaveAttribute('aria-expanded', 'true');
@@ -474,26 +495,26 @@ test('once every branch has ended, the answers sit side by side, a branch\'s spa
 test.describe('phone', () => {
   test.use({ viewport: { width: 400, height: 800 }, hasTouch: true, isMobile: true });
 
-  test('the Fork/Fresh pill keeps a 40px touch target, and Side by side shows the first branch', async ({ page }, info) => {
+  test('a plan seat, its context tag and its Remove each take a finger, and Side by side shows the first branch', async ({ page }, info) => {
     const { message, errors, push } = await openChat(page);
     const card = message.getByTestId('multi-model-card');
-    // The tag is a bordered pill on the row: its border stays tag-sized and an ::after grows its touch hit area to 40px.
-    const tag = card.getByRole('button', { name: 'Fresh' });
-    expect(await tag.evaluate((el) => {
-      const style = getComputedStyle(el);
-      const rect = el.getBoundingClientRect();
-      const x = rect.left + rect.width / 2;
-      const hit = (y: number) => el.contains(document.elementFromPoint(x, y));
-      return [style.borderBottomStyle, style.textDecorationLine, rect.height <= 30, hit(rect.top - 5), hit(rect.bottom + 5)];
-    })).toEqual(['solid', 'none', true, true, true]);
-    // A narrow card's row (owner pick A2, 2026-12-02): the name with Replace and Remove on the first line, the tag and the prompt on the second.
-    const row = card.getByTestId('mm-plan-row').filter({ has: page.getByRole('button', { name: 'Fresh' }) }).first();
-    const [who, remove, rowTag, prompt] = await Promise.all(['.who', 'button[aria-label^="Remove"]', '.ctxq', '.prompt'].map((sel) => row.locator(sel).first().boundingBox()));
-    expect(rowTag!.y).toBeGreaterThanOrEqual(who!.y + who!.height - 1);
-    expect(Math.abs((remove!.y + remove!.height / 2) - (who!.y + who!.height / 2))).toBeLessThanOrEqual(4);
-    expect(Math.abs((prompt!.y + prompt!.height / 2) - (rowTag!.y + rowTag!.height / 2))).toBeLessThanOrEqual(4);
-    // Replace and Remove always show on touch.
-    expect(await card.getByTestId('mm-plan-row').first().getByRole('button', { name: /^Remove/ }).evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
+    const seat = card.locator('button.seat[data-key="t2"]');
+    const tag = footOf(card, 't2').getByRole('button', { name: 'Fresh' });
+    const remove = footOf(card, 't2').getByRole('button', { name: /^Remove/ });
+    // Each is at least 40px tall, shown without a hover, and takes a press from its top edge to its bottom one.
+    for (const control of [seat, tag, remove]) {
+      await control.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      expect(await control.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const hit = (y: number) => el.contains(document.elementFromPoint(x, y));
+        return [rect.height >= 40, getComputedStyle(el).opacity, hit(rect.top + 3), hit(rect.bottom - 3)];
+      })).toEqual([true, '1', true, true]);
+    }
+    // The model on the seat; its tag and Remove on one line under it.
+    const [who, tagBox, removeBox] = await Promise.all([seat.locator('.seat__name'), tag, remove].map((part) => part.boundingBox()));
+    expect(tagBox!.y).toBeGreaterThanOrEqual(who!.y + who!.height - 1);
+    expect(Math.abs((removeBox!.y + removeBox!.height / 2) - (tagBox!.y + tagBox!.height / 2))).toBeLessThanOrEqual(4);
     push(started());
     await expect(card).toHaveAttribute('data-phase', 'running', { timeout: 10_000 });
     await card.scrollIntoViewIfNeeded();
@@ -508,7 +529,7 @@ test.describe('phone', () => {
     const card = message.getByTestId('multi-model-card');
     push(started());
     await expect(card).toHaveAttribute('data-phase', 'running', { timeout: 10_000 });
-    await card.getByTestId('mm-row').first().click();
+    await openInDrawer(page, card, 't1');
     const drawer = page.getByRole('dialog', { name: 'Background work' });
     await expect(drawer).toBeVisible();
     const box = await drawer.boundingBox();

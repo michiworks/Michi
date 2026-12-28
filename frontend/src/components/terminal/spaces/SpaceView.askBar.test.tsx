@@ -32,7 +32,7 @@ vi.mock('../../../services/api/pages', async (importOriginal) => ({
   createWorkspaceDatabase: vi.fn(), listWorkspaceDatabases: vi.fn(), createPage: vi.fn(), deletePage: vi.fn(), fetchPage: vi.fn(), patchPage: vi.fn(),
 }));
 vi.mock('./MaintenanceStatus', () => ({ MaintenanceStatus: () => null }));
-vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null, PageProgressCards: () => null }));
+vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null }));
 
 const local = { type: 'space' as const, pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'local' };
 const renderPage = (route = local) => render(<SpaceView route={route} onBack={vi.fn()} onOpenPage={vi.fn()} />);

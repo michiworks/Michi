@@ -29,7 +29,6 @@ vi.mock('../../state/chatStore', () => ({
     selection: new Set<string>(),
     clearSelection: vi.fn(),
     openPane: vi.fn(),
-    createDigest: vi.fn(),
     createMergedChat: vi.fn(),
     createThread: vi.fn(),
     activateTree: vi.fn(),
@@ -62,7 +61,6 @@ vi.mock('../../state/prefs', () => ({
   }),
 }));
 
-vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 
 const messageSearch = vi.hoisted(() => ({
   status: 'ready' as 'idle' | 'loading' | 'ready' | 'error',
@@ -138,8 +136,8 @@ describe('CommandPalette quick number shortcuts', () => {
     const first = () => document.querySelector('[data-menu="palette"] .ui-menu-item')!;
     const number = () => first().querySelector('.michi-menu-keys')?.textContent ?? null;
     expect(number()).toBeNull();
-    // Chats lead the list (owner 2026-12-24): Workspace B's chat, then the workspace.
-    expect(first().querySelector('.michi-menu-where')?.textContent).toBe('Workspace B');
+    // Workspaces lead the list (owner 2026-12-26): Workspace B, then its chat.
+    expect(first().querySelector('.michi-menu-where')?.textContent).toBe('workspace');
     fireEvent.keyDown(input, { key: 'Meta', metaKey: true });
     expect(number()).toMatch(/1$/);
     expect(first().querySelector('.michi-menu-where')).toBeNull();
@@ -158,7 +156,7 @@ describe('CommandPalette quick number shortcuts', () => {
     });
 
     expect(selectProject).toHaveBeenCalledWith('workspace-2');
-    expect(revealNode).toHaveBeenCalledWith('chat-2');
+    expect(revealNode).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
   });
 });
@@ -340,7 +338,7 @@ describe('CommandPalette message search', () => {
   });
 });
 
-describe('CommandPalette chats and messages first (owner 2026-12-24)', () => {
+describe('CommandPalette workspaces, chats and messages first (owner 2026-12-24, 2026-12-26)', () => {
   const draftHit: NodeGroupedResult = {
     nodeId: 'n1', nodeTitle: 'Launch', workspaceId: 'workspace-1', workspaceName: 'Workspace A', treeId: null,
     lastMessageAt: 1, totalMatches: 1, breadcrumb: ['Launch'],
@@ -389,8 +387,52 @@ describe('CommandPalette chats and messages first (owner 2026-12-24)', () => {
     extraChats.push({ id: 'chat-b', title: 'Workspace B notes', projectId: 'workspace-2', projectName: 'Workspace B' });
     render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
     fireEvent.change(screen.getByPlaceholderText('Find or do anything'), { target: { value: 'workspace b' } });
-    expect(sections()[0]).toBe('Chats');
+    expect(sections().slice(0, 2)).toEqual(['Workspaces', 'Chats']);
     expect(activeRow()?.closest('ul')?.getAttribute('aria-label')).toBe('Workspaces');
+  });
+
+  it('lists Workspaces above Chats and Messages, with the highlight on the first workspace', () => {
+    extraChats.push({ id: 'chat-b', title: 'Workspace B notes', projectId: 'workspace-2', projectName: 'Workspace B' });
+    messageSearch.nodes = [draftHit];
+    try {
+      render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
+      const input = screen.getByPlaceholderText('Find or do anything');
+      fireEvent.change(input, { target: { value: 'worksp' } });
+      expect(sections().slice(0, 3)).toEqual(['Workspaces', 'Chats', 'Messages']);
+      // A chat's name holds the words too: the workspace still has the highlight (owner 2026-12-26).
+      expect(activeRow()?.closest('ul')?.getAttribute('aria-label')).toBe('Workspaces');
+      // ↑ and ↓ follow the order the rows show.
+      const section = () => activeRow()?.closest('ul')?.getAttribute('aria-label');
+      const walk = (key: string) => [0, 1, 2].map(() => { fireEvent.keyDown(input, { key }); return section(); });
+      // The workspace, then two chats (the other one is in Workspace B).
+      expect(walk('ArrowDown')).toEqual(['Chats', 'Chats', 'Messages']);
+      expect(activeRow()?.querySelector('.palette-hit__name')?.textContent).toBe('Launch');
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(revealNode).toHaveBeenCalledWith('n1', { workspaceId: 'workspace-1', messageId: 'm1' });
+    } finally {
+      messageSearch.nodes = [];
+    }
+  });
+});
+
+describe('CommandPalette row icons (owner 2026-12-26)', () => {
+  it('starts every row with one icon: Recent, commands, workspaces, chats, messages and Start', () => {
+    messageSearch.nodes = [{
+      nodeId: 'n1', nodeTitle: 'Launch', workspaceId: 'workspace-1', workspaceName: 'Workspace A', treeId: null,
+      lastMessageAt: 1, totalMatches: 1, breadcrumb: ['Launch'], snippets: [],
+    }];
+    const bare = () => [...document.querySelectorAll('.ui-menu-item')]
+      .filter((row) => !row.firstElementChild?.matches('.michi-menu-glyph[aria-hidden="true"]') || row.querySelectorAll('.michi-menu-glyph svg').length !== 1)
+      .map((row) => row.textContent);
+    try {
+      render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
+      expect(bare()).toEqual([]);
+      fireEvent.change(screen.getByPlaceholderText('Find or do anything'), { target: { value: 'work' } });
+      expect(document.querySelectorAll('.palette-hit')).toHaveLength(1);
+      expect(bare()).toEqual([]);
+    } finally {
+      messageSearch.nodes = [];
+    }
   });
 });
 

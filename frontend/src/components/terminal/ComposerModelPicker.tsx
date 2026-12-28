@@ -83,8 +83,8 @@ function EffortSlider({ ref, levels, value, disabled, onSelect }: {
 export interface ComposerModelPickerProps {
   anchor: PaneMenuAnchor;
   zIndex?: React.CSSProperties['zIndex'];
-  /** Backend owning this composer; defaults to the active backend. */
-  connectionId?: string;
+  /** The backend `agentStatus` is of, which the catalogs and favorites are read from too; undefined is the active one. */
+  connectionId: string | undefined;
   /** The model producing the current reply, separate from the next-message choice. */
   runningModel?: ModelPickerIdentity;
   /** The chat's own model and effort, without a queued change; picking it again keeps that effort. */

@@ -8,7 +8,7 @@
 
 - **P1 试探无损。** 可撤销的立即执行并给 Undo；改写过去（编辑重发、Retry）在原节点截断，owner 2026-11-24 定（§4）。→ UX-RV-01、UX-IN-05
 - **P2 一个森林，一套词，一种交互。** 侧栏、Map、pane 标题讲同一个概念模型，名词以 §2.4 为准。→ UX-IA-02、UX-CT-04、UX-PD-02
-- **P3 用户是审核者。** 回执、权限卡、Ask 卡、Digest 是主界面，不是附属品。→ UX-AG-02、UX-AG-08
+- **P3 用户是审核者。** 回执、权限卡、Ask 卡是主界面，不是附属品。→ UX-AG-02、UX-AG-08
 - **P4 外围优先，平静。** 正常运转不出声，只有需要人时才进注意中心。→ UX-ST-01、UX-AT-01、UX-AT-04
 - **P5 少字，但不丢意符和决策信息。** 先用字形、计数、颜色表达；文字只留会改变决定的那一句。→ UX-CT-01、UX-SE-02、UX-A11Y-06
 - **P6 专家的速度，可发现的加速器。** 高频路径按 KLM 优化，chord 在菜单、HoverTip、⌘K 显示同一个键。→ UX-IN-06、UX-LR-02
@@ -32,7 +32,7 @@
 | 开新研究 | Home composer 或 ⌘N → 选 workspace（最近优先）→ 发送 | 一个动作一个名字（UX-CT-04）；各选单排序一致（UX-IA-06） |
 | 分支探索 | composer ⌘↩ / follow-up 行 B / 选中文本 Branch / agent 扇出 / Map | 新分支在侧栏与 Map 同步出现（UX-IA-02） |
 | 对比多模型 | `/compare` → 直接开跑 → 并排 → 原对话里综合 | 要批准时才出计划卡（UX-AG-05）；并排同尺度（UX-VS-05） |
-| 合并结论 | Merge / Digest / 存 Artifact / Page | 按 §2.5 选路；结论回链来源（UX-AG-08） |
+| 合并结论 | Merge / 存 Artifact / Page | 按 §2.5 选路；结论回链来源（UX-AG-08） |
 | 找回旧内容 | ⌘K 全文 / Recent / Map Timeline / Trash | 结果带路径（UX-IA-05）；Trash、Archived 直达（UX-IA-01） |
 | 处理审批与提问 | pane 槽位 / 回复内的 Ask 卡 / Today / 角落卡 / 通知 | 一个队列（UX-AT-07）；答一处、处处收起（UX-AG-04） |
 | 后台完成后回来 | 通知 → pane 首条未读 | 一处主信号（UX-AT-04）；落点可定位（UX-IA-03） |
@@ -46,7 +46,6 @@ workspace（指向一个本地或远程项目文件夹；workspace 是森林）
 └─ thread（一棵树，侧栏一行）
    ├─ chat（树里的一个节点：一段对话）
    │  └─ branch（从某条消息分出的 chat）
-   └─ digest（总结若干 chat 的节点）
 weave：同一 workspace 内选 ≥2 个 chat，生成一个新 thread，其根 chat 用 merge 连线指回各来源
 artifact：可复用上下文，用 @ 引用        page：块文档、数据库、看板，可由 Pages upkeep 在后台维护
 ```
@@ -60,11 +59,10 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 | 概念 | 一行定义 | 界面用词（建议） | 不说 | 现状不一致 |
 |---|---|---|---|---|
 | Workspace | 森林的根，指向一个项目文件夹 | Workspace | project, Projects | 侧栏分区叫 "Projects" |
-| Thread | 一棵对话树：根 chat 及其分支和 digest | Thread；新建 New thread | conversation, tree | New chat / New thread / New conversation / Start a task |
+| Thread | 一棵对话树：根 chat 及其分支 | Thread；新建 New thread | conversation, tree | New chat / New thread / New conversation / Start a task |
 | Chat | 树里的一个节点 | chat（计数：3 chats） | node | "Merge selected nodes…"、"Archived nodes" |
 | Branch | 从某条消息分出的 chat | Branch / Branched | fork | 多模型 Fork/Fresh 与原生 fork 同词 → With context / Fresh |
 | Merge | 把同一 thread 的多个 chat 合成一个新 thread | Merge（§4）；HoverTip 按 §2.5 | Weave | 已统一，跨 thread 不再合并（`61f359e8d`） |
-| Digest | 总结若干 chat 的节点 | Digest | summary node | 文档写在 Appearance › Features，代码在 Experimental |
 | Artifact | 可复用上下文，用 @ 引用 | Artifact；Pages 里的 Sources 是"这一页引用的 artifact 列表"，是视图名，不是另一种对象 | context, material | 两个名字，边界未写明 |
 | Page | 块文档、数据库或看板 | Page / Pages | space, Spaces | 注释和类型残留 spaces |
 | Home | 问候 + composer 的入口页 | Home | — | 一词三义：Pages Home → Pages；workspace home → Overview |
@@ -82,14 +80,13 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 | Follow-ups | 回复后的建议追问 | Explore further（标签与 aria-label 同） | Suggested follow-ups | 两个名字 |
 | Turn | agent 的一次完整回应 | turn（只在 Resume、Retry 等处） | session, turn_active | — |
 
-### 2.5 收敛的四条路
+### 2.5 收敛的三条路
 
-四个入口的 HoverTip 写"产出"列那一句。
+三个入口的 HoverTip 写"产出"列那一句。
 
 | 路 | 产出 | 用在 |
 |---|---|---|
 | Merge | 一个新 thread，可以继续对话 | 几条线的结论要接着往下聊 |
-| Digest | 树里一个只读的总结节点 | 回头看一棵树讲了什么 |
 | Artifact | 一份可复用上下文 | 以后用 @ 引用 |
 | Page | 长期维护的文档、数据库或看板 | 要持续更新、给自己或 Michi 反复读 |
 
@@ -105,7 +102,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 - 检查：新 surface 的 PR 填三栏：家（唯一可编辑处）/ 链接入口 / ⌘K 分组名。
 
 **UX-IA-02** 森林按森林呈现：多个根并列，同一关系在三处同形。[DOET][MESS]
-- Michi：侧栏、Map、pane 标题用同一套图形表示父子、weave、digest，色相按 TK-05；树归属用 `activeTreeRootNodeId(project)`，不用 `chatIds[0]`（AGENTS.md）。
+- Michi：侧栏、Map、pane 标题用同一套图形表示父子、weave，色相按 TK-05；树归属用 `activeTreeRootNodeId(project)`，不用 `chatIds[0]`（AGENTS.md）。
 - 不要：把其他树藏进二级菜单；Map 与侧栏对同一关系用不同连线或图标。
 - 检查：一次 weave 在侧栏、Map、caption 三处的图形一致；状态 glyph 只用 ST-19 的家族。
 
@@ -135,7 +132,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-IA-07** ⌘K 是全局扁平命令空间：每个按钮命令都在里面，同名，带别名。[CG][SUI]
 - 已定（owner 2026-11-26）：不加别名。
-- Michi：命令名与按钮文案一致；自造词配别名（summarize → Digest，compare → 多模型对比）；结果保持声明顺序，历史只在同一匹配类内排序。
+- Michi：命令名与按钮文案一致；自造词配别名（compare → 多模型对比）；结果保持声明顺序，历史只在同一匹配类内排序。
 - 不要：面板叫 Fork conversation、按钮叫 Branch；首项随时间无规律变化。
 - 检查：输入 merge、summarize 都有命令结果；`frontend/src/state/commands.ts` 的匹配覆盖别名。
 
@@ -163,6 +160,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 - 已定（owner 2026-12-07）：⌘K 选 workspace 后，侧栏把该 workspace 的标题滚到列表顶部，下面是它的对话；列表顺序不变（UX-IA-06）。靠近列表末尾的 workspace 滚到列表尽头为止（`e2e/specs/palette-workspace-reveal.spec.ts`）。
 - 已定（owner 2026-12-11）：Recent 没有 workspace 标题，⌘K 选 workspace 后列表停在原来的滚动位置，不滚到那个 workspace 上次开着的对话。Home 和其他页面上焦点变化都不滚侧栏，只有聊天视图里的焦点才滚（`useSidebarTreeController.ts` 的 reveal，`e2e/specs/palette-workspace-reveal.spec.ts`）。
 - 已定（owner 2026-12-10）：侧栏点 workspace 标题（或按 Enter / Space）只展开、收起，不切换 workspace，主区不换页；打开它的对话、⌘K 或行上的 + 才切换（`e2e/specs/sidebar-navigation.spec.ts`）。
+- 已定（owner 2026-12-26）：1 个 pane 变成 2 个（开分支、退出放大、拖分隔线）时对话里正在看的内容不动：选中了文字就保住选中的那行，没有选中就保住最上面那行，下面的被挤出去，读到末尾时也一样。只有正在输出并且跟着底部走的回答仍停在底部（`frontend/src/components/terminal/readingPosition.ts`，`e2e/specs/pane-reading-position.spec.ts`）。
 - 不要：同一入口这次替换、下次新开。
 - 检查：连点同一个 artifact 两次，pane 数不变。
 
@@ -269,7 +267,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-AG-08** "完成"要可核对：区分已验证、未验证、部分完成、等你。[HALL][LS]
 - 已定（owner 2026-11-26）：不做未验证标记。
-- Michi：回执行尾用"未验证"字形标出缺口，悬停或聚焦时显示原因（`Tests not run`、`Read 3/12 files`）。信号只从工具调用派生：最后一次文件编辑之后没有匹配测试命令的工具调用，就是 `Tests not run`；读取比例取 read 调用涉及的文件数与回答引用的文件数之比；不采信 agent 的自然语言声明（这是 Michi 的判断，LS 没有讨论自动化的自我报告）。分支标签显示实际作答的 runtime 和模型，回退时写明；Digest 写明覆盖了哪些源分支，每个结论块回链原消息。
+- Michi：回执行尾用"未验证"字形标出缺口，悬停或聚焦时显示原因（`Tests not run`、`Read 3/12 files`）。信号只从工具调用派生：最后一次文件编辑之后没有匹配测试命令的工具调用，就是 `Tests not run`；读取比例取 read 调用涉及的文件数与回答引用的文件数之比；不采信 agent 的自然语言声明（这是 Michi 的判断，LS 没有讨论自动化的自我报告）。分支标签显示实际作答的 runtime 和模型，回退时写明。
 - 不要：同一个 ✓ 同时表示"agent 说完成"和"检查已通过"；靠流畅的语气和精致的排版提高可信度。
 - 检查：未跑测试的改动回执与跑过的看起来不同；agent 在回答里说"测试已通过"而没有测试调用时，仍显示未验证字形。
 
@@ -317,7 +315,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 - 检查：编辑重发后 Map 的节点数不变。
 
 **UX-IN-06** 一个命令一个认知单元：助记、一个 chord、带参数时有好默认。[CMN][AF]
-- Michi：Branch 是 composer 的 ⌘↩（follow-up 行上的 B 只作用于聚焦行）；切 pane ⌃Tab；Digest ⇧⌘D（Experimental 打开时）；"用某模型分支"默认上次所选，回车即可；一个命令只有一个快捷键。不可逆命令不配快捷键（AF-08）；可撤销的（移到 Trash、⌘W 关闭 pane）可以配带修饰键的 chord。
+- Michi：Branch 是 composer 的 ⌘↩（follow-up 行上的 B 只作用于聚焦行）；切 pane ⌃Tab；"用某模型分支"默认上次所选，回车即可；一个命令只有一个快捷键。不可逆命令不配快捷键（AF-08）；可撤销的（移到 Trash、⌘W 关闭 pane）可以配带修饰键的 chord。
 - 已定：Merge 和"跳到等得最久"不配 chord（§4）。
 - 不要："前缀键 + 选模式 + 确认"的多段链；高频命令每次都要输入可变参数。
 - 检查：用 KLM 估算高频流程，chord 路径快于菜单路径。
@@ -427,7 +425,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 **UX-CT-04** 自造词在第一次出现处用常用词锚定。[MESS][SWUX]
 - 已定（owner 2026-11-26）：不做。
-- Michi：Merge、Digest、check-in 的 HoverTip 用一句常用词解释（§2.5）；"开新研究"只叫一个名字（现有四种）。
+- Michi：Merge、check-in 的 HoverTip 用一句常用词解释（§2.5）；"开新研究"只叫一个名字（现有四种）。
 - 不要：为了少字让自造词只剩一个图标，哪里都找不到解释。
 - 检查：§2.4 "不说"列在新代码中零新增。
 
@@ -481,7 +479,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 - 检查：同一指标在各列的条长可直接比较。
 
 **UX-VS-06** 图只服务拓扑任务；找东西用列表。[VAD][TUF]
-- Michi：Map Graph 看分支、weave、digest 关系；按名字找 thread、按词找消息交给侧栏和 ⌘K；通读用 Map Doc；父子、weave、digest 来源三种连线可区分。
+- Michi：Map Graph 看分支、weave 关系；按名字找 thread、按词找消息交给侧栏和 ⌘K；通读用 Map Doc；父子、weave 两种连线可区分。
 - 不要：把搜索结果或 Artifacts 画成图；边线上加不传信息的箭头和网格。
 - 检查：Map 上每条边都对应一种数据关系。
 
@@ -505,7 +503,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 级别 | 现有信号 | 何时用 | Settings › Notifications |
 |---|---|---|---|
 | ① 外围 | 未读点、rail 点、attention chip、侧栏等待点 | 默认 | 不受档位影响 |
-| ② 同窗口 | toast（多为可撤销的结果，TR-15）；角落卡（AskUserNotice、InterruptedTurnsNotice）；持续状况的横幅（WarmFailedBanner、WorkspaceSyncNotice，ST-17） | 用户在场 | 不受档位影响 |
+| ② 同窗口 | toast（多为可撤销的结果，TR-15）；角落卡（AskUserNotice、InterruptedTurnsNotice、FailedTurnsNotice）；持续状况的横幅（WarmFailedBanner、WorkspaceSyncNotice，ST-17） | 用户在场 | 不受档位影响 |
 | ③ 离开时 | 桌面通知 | 不在场时：需要处理的审批和 Ask、长任务完成、阻塞性失败 | All：全部；Only when something needs me：只发审批、提问、Today 里等你的事和你的任务失败；Off：不发 |
 | ④ 阻断 | 模态 | 只用于不可逆确认（ST-35） | — |
 
@@ -530,6 +528,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 - Michi：未读点和 rail 是外围痕迹；Today 只收需要你的事；通知只在你离开时；Home 卡只在打开 Home 时看到。
 - 不要：每个运行中的侧栏行都在 pulse；运行、完成、未读、等待全用高饱和色。
 - 检查：一个不需要你的后台 turn 完成：在场时只有外围痕迹，离开时多一条通知，Today 不新增条目。
+- 已定（owner 2026-12-26）：两个以上没看过的对话失败时，角落卡 Failed 列出它们，Retry all 原地全部重试，不打开对话（`frontend/src/components/terminal/FailedTurnsNotice.tsx`）；只有一个时仍只靠侧栏的 Failed。手机先收成小标签。Dismiss 等于看过。级别 ②，不受 Notifications 档位影响。
 
 **UX-AT-05** Home 问候实时但安静：有新内容才原地替换。[IFT] [OWNER 2026-11-12 m:6pv1]
 - Michi：问候是 Michi 最近写的 headline，过了新鲜窗口就用时段问候（`frontend/src/state/home/homeGreeting.ts`）；一帧原地替换（TR-41），不挪布局；问候里不放计数，等你的数在问候下面「N need you」那一行（Michi's work 条 2026-12-23 去掉了）。
@@ -638,7 +637,8 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 **UX-SE-05** Experimental 有入口也有出口。[EUX][DOET]
 - 已定（owner 2026-11-26）：不做。
-- Michi：每个实验开关在 [docs/features](../features/README.md) 有状态页，写清默认值、毕业条件或删除条件；Digest 这类核心概念不长期藏在 Experimental；文档写的入口路径与界面一致。
+- 已定（owner 2026-12-24）：删掉 Digest（Pages 代替；原话「按勾选的删下一批」，勾了 Digest）。
+- Michi：每个实验开关在 [docs/features](../features/README.md) 有状态页，写清默认值、毕业条件或删除条件；核心概念不长期藏在 Experimental；文档写的入口路径与界面一致。
 - 不要：每个想法都落成一个用户可见开关；文档指向已经搬走的设置位置。
 - 检查：每个 Experimental 开关都能在 docs/features 索引里找到。
 
@@ -673,9 +673,9 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 **UX-LR-04** 在相关时刻露出低频能力，露出的是命令名本身，不是推荐语。[CG][IFT]
 - 已定（owner 2026-11-26）：不做。
-- Michi：⌘K 空查询时，在 recents 外另列一组与当前上下文相关的命令（多分支的树里列 Merge、Digest），固定命令位置不动；节点菜单完整列出可用操作；24 小时内第 2 次把同一首条消息发到新 thread 时，在已有反馈位置露出一次多模型对比的命令名，此后不再出现。
+- Michi：⌘K 空查询时，在 recents 外另列一组与当前上下文相关的命令（多分支的树里列 Merge），固定命令位置不动；节点菜单完整列出可用操作；24 小时内第 2 次把同一首条消息发到新 thread 时，在已有反馈位置露出一次多模型对比的命令名，此后不再出现。
 - 不要：常驻横幅推荐功能；把低频能力只放在 Settings 或文档里。
-- 检查：不读文档能发现 Merge、Digest 和多模型对比。
+- 检查：不读文档能发现 Merge 和多模型对比。
 
 ## 4. Owner 决定
 
@@ -777,7 +777,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 左上角的标志 | 去掉方块，小字：不再用 `/favicon.png` 的 26px 方块，改成没有底的兔子标记（就是 `CompanionGlyph`），颜色 `--term-fg`，占原来 26px 的位置；「Michi」18px/700 → 15px/600（`--fs-brand`，像首页问候一样是它自己的一档），字距 0，平时不透明度 1。悬停和按下抬起和旁边收起侧栏按钮一样的底。点它回首页不变。手机布局本来就不显示这个标志 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
 | 右上角 Michi 按钮上的数字 | 桌面不显示，也不换成点；读屏标签仍报「Michi, N new」，有事等你时点开仍落在 Today，计数的逻辑保留。手机也不显示（见首页和 Michi 面板一表里「右上角 Michi 按钮上的数字（手机）」）。取代 2026-11-29「徽章只在有数时出现」和 2026-12-08「Michi 铃铛也显示」在桌面的部分 | UX-AT-03、UX-LR-01 | 已定（owner 2026-12-23）、已实现 |
 | 侧栏的行距 | 默认档（Comfortable）里相邻两条对话从 37 变成 34：上 6、一行 21、下 7，行与行之间不留 1px 外边距，所以悬停的底和当前行的底紧挨着。Recent 的两行式条目跟着用同样的内边距（一条 57.5 → 55.5，相邻 67.5 → 65.5），里面的 Scheduled 任务行 34。分支行（27 + 1）、workspace 之间的距离、Pages 和 Scheduled 侧栏的行、Compact（31）和 Airy（39）不变；手机抽屉不变（行高是手机的触摸高度，第 9 步的例外） | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
-| 列表的标题和加号 | 桌面去掉「Workspaces … All N ›」那一行，列表直接从第一个 workspace 开始；Workspaces 页仍用 ⌘O 和 ⌘K 打开。Pinned 的小标题留着（不再带 All N ›），没置顶的那组不再有小标题，两组之间只靠 workspace 名上方的 14px 分开。New thread 的 + 从顶栏挪到「By workspace / Recent」那一行的右边，26 × 26，离侧栏右边 12，平时 `--term-faint`（和顶栏其它图标一样），悬停和按下照旧；提示、快捷键、读屏标签照旧。看不到对话列表时（侧栏收起、在 Pages / Scheduled / Bots、workspace 还没准备好）+ 留在顶栏原来的位置，任何时候只有一个。取代代码里「+ 在侧栏开关时位置不变」的做法（没有对应的 已定 行）。手机抽屉照旧（第 9 步的例外）：「Workspaces … All N ›」那一行留着，All N › 是手机去 Workspaces 页的入口；抽屉那一行自己的 Search 和 New thread 也留着。**手机的图标颜色跟桌面（owner 2026-12-23「手机直接按照电脑的版本做就行了」）**：顶栏的图标（≡、标题旁的 ⌄、New thread、Temporary chat、页面的三个按钮、Michi、收起的工具菜单）平时 `--term-faint`，抽屉这一行的 Search 和 New thread 也是；抽屉里对话行的 › 是 `--term-muted`（原来这些都是 `--term-mid`）。抽屉开着时 ≡ 仍是 `--term-fg`。触摸大小不变。抽屉顶上那排带字的标签不变（没选中的仍是 `--term-mid`，见「最左边的图标」）：它的字和图标一个颜色，13px 的字用 `--term-faint` 对比度不够 | UX-VS-02 | 已定（owner 2026-12-22、2026-12-23）、已实现 |
+| 列表的标题和加号 | 桌面去掉「Workspaces … All N ›」那一行，列表直接从第一个 workspace 开始；Workspaces 页仍用 ⌘O 和 ⌘K 打开。置顶的和没置顶的两组都没有小标题（Pinned 的小标题 owner 2026-12-26 去掉，取代 2026-12-22 的「留着」）：置顶的排在最前，名字后面的星标说明它是置顶的，两组之间只靠 workspace 名上方的 14px 分开。New thread 的 + 从顶栏挪到「By workspace / Recent」那一行的右边，26 × 26，离侧栏右边 12，平时 `--term-faint`（和顶栏其它图标一样），悬停和按下照旧；提示、快捷键、读屏标签照旧。看不到对话列表时（侧栏收起、在 Pages / Scheduled / Bots、workspace 还没准备好）+ 留在顶栏原来的位置，任何时候只有一个。取代代码里「+ 在侧栏开关时位置不变」的做法（没有对应的 已定 行）。手机抽屉照旧（第 9 步的例外）：「Workspaces … All N ›」那一行留着，总在最上面（有置顶的也一样，抽屉里也没有 Pinned 小标题），All N › 是手机去 Workspaces 页的入口；抽屉那一行自己的 Search 和 New thread 也留着。**手机的图标颜色跟桌面（owner 2026-12-23「手机直接按照电脑的版本做就行了」）**：顶栏的图标（≡、标题旁的 ⌄、New thread、Temporary chat、页面的三个按钮、Michi、收起的工具菜单）平时 `--term-faint`，抽屉这一行的 Search 和 New thread 也是；抽屉里对话行的 › 是 `--term-muted`（原来这些都是 `--term-mid`）。抽屉开着时 ≡ 仍是 `--term-fg`。触摸大小不变。抽屉顶上那排带字的标签不变（没选中的仍是 `--term-mid`，见「最左边的图标」）：它的字和图标一个颜色，13px 的字用 `--term-faint` 对比度不够 | UX-VS-02 | 已定（owner 2026-12-22、2026-12-23、2026-12-26）、已实现 |
 
 2026-12-23 owner 看完对话和输入框的 mock（`mocks/michi-chat/`）后定了下表。手机同桌面（owner 2026-12-23），例外见第 9 步和各行（没有悬停，所以最新回答的 meta 行常显；输入框只跟颜色和线粗）：
 
@@ -827,8 +827,10 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | Scheduled 的页头 | 只有标题「Scheduled」。去掉任务数、「Runs while Michi is open」那一行和齿轮。「Run in background」的提示条照旧。Settings › Scheduled jobs 从 Settings 和 ⌘K 进。取代 line 627 里 owner 2026-11-26 定的页头齿轮。页头右边的「Create with agent」和「New job」两个按钮也去掉了，换成页面底部的一行（见下面「新建任务」）；只有 Michi 用不了时 New job 还在页头 | UX-SE-03、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
-| 调色板怎么选 | Settings › Appearance 的 Palette：一行三个，占满这一段的宽度，间隔 14px，缩略图高 92px。上面 Theme 那一组的缩略图不变 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 调色板怎么选 | Settings › Appearance 的 Palette：一行三个，占满这一段的宽度，间隔 14px，缩略图高 92px。上面 Theme 那一组的缩略图不变。选中的那圈从强调色改成 `--term-fg`（owner 2026-12-24，见下面 Settings 那张表） | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
 | ⌘K 找得到什么 | 输入文字后，在 Chats 后面多两组：Pages 和 Scheduled。Pages 是当前 workspace 的页面目录，用选页面和 @ 同一个匹配（`pageMatchesQuery`：标题、旧的 @名字、路径、地址），新的在前；Scheduled 按任务名匹配，不搜提示词和步骤。每组最多 5 行，行尾写它是什么：页面写「Page」，任务写多久跑一次（「Every hour」；原来写 workspace 名，同一天稍后改，见「⌘K 的样子」）。输入框空着时两组都不列，也不去读页面目录。选页面在对话旁边打开它；选任务打开 Scheduled 里的那个任务 | UX-IA-01 | 已定（owner 2026-12-23）、已实现 |
+| ⌘K 打字后的分组顺序 | Workspaces 最上面，然后 Chats、Messages，再是 This chat、Navigate、Actions、Settings、Pages、Scheduled。Workspaces 最多 5 行，和输入的字完全同名的排第一；其余的在 ⌘O。默认选中：列出了 workspace 就选第一个 workspace；没有才按 owner 2026-12-24 的规则，先是名字含全部输入的对话，再是第一条消息（有命令名含这些字时选命令）。输入框空着时照旧，不列 Workspaces。取代 owner 2026-12-24「Chats、Messages 排在最上面」里的顺序 | UX-IA-05 | 已定（owner 2026-12-26）、已实现 |
+| ⌘K 每行前面的图标 | 每行一个 16px 线条图标，和最左边那一栏同一套（对话、Bots、Pages、Scheduled、Settings 用同样的图），离字 12px，左边对齐分组标题；平时 `--term-muted`，选中的行 `--term-fg`。只说这一行是哪种东西，不显示状态。Messages 和最后一行 Start 也有；选页面和 Move thread 的列表没有。手机同桌面。Mock：`mocks/michi-k-icons/` 的 A。取代下面「⌘K 的样子」里的「前面的图标：不要」 | UX-VS-07 | 已定（owner 2026-12-26）、已实现 |
 | ⌘K 底下的按键提示 | 去掉（↑↓ move、↵ open、esc close 那一行）。别处的 `KeyHints` 照旧 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
 | ⌘K 的样子（owner 2026-12-23 13:49，`mocks/michi-k/` 的 `#k2`：「2 分组，有标题（前面不显示状态）」「前面的图标：不要」「也搜步骤：不要」「最后一行 Start：要」「每个对话显示一条匹配而不是多条」） | 位置、宽 720、高度上限、分组的顺序和每组上限、搜索和排序不变。**输入框**高 58、字 17（`--fs-palette`，它自己的一档），没有 `›_`，下面没有线，提示语「Find or do anything」。**分组标题**留着：13、`--term-muted`，上面空 14。**行**高 40、字 14、字重 400、`--term-mid`，前面没有图标（命令也没有），字和标题、输入的字左边对齐（框内 20）；选中的行只换底色。命中的词加粗（600）、`--term-fg`，不用强调色。**行尾**用界面字体、13、`--term-muted`（mock 里 workspace 和上级更浅一档；产品的 `--term-faint` 在 Bone 上 13px 的字只有 3.6:1，所以用 `--term-muted`）：对话（Recent、Chats、Messages）写 workspace，再写 Running、Needs you（`--term-waiting-text`）或时间，状态读侧栏那一套（`nodeAttention` 的 waiting、`nodeOpenState` 的 streaming；Recent 的一行是一个 thread，像侧栏折起的 thread 一样算上分支），先 Needs you 后 Running，其余写时间；页面写 Page，任务写多久跑一次；This chat、Workspaces、Settings 照旧。**快捷键**：命令自己的键一直显示；⌘1–9 平时不显示，打了字以后按住 ⌘ 或 Ctrl 时写在前九行的行尾、代替原来的字，松开或窗口失焦就收回（line 663 的后一种）。**Messages**：标题仍是「Messages · N chats」；每个对话一行、两排、只选中一次：上一排是「上级 / 上级 / 名字」（上级 `--term-muted`，太长时先缩上级，名字最后才截）加 workspace 和状态或时间，下一排是一句命中的话（后端给的最多三句里关键词最靠前的一句），右边「+N more」（总数减 1，为 0 不写）；Enter 和点击直接到那一句。**最后一行「Start “…”」**：打了字就在，固定在列表下面，列表在它上面 18px 渐隐；动作是把这些字放进 Home 的输入框、不发送（原来的 New thread 兜底），没有当前 workspace 时不出。搜索还没回来、列表里只有它时，它不带选中的底色，Enter 不触发，点击仍然可以。什么都没搜到时照旧是「Use it anyway」标题，下面 Start 和 Ask Michi。**手机**：对话的行不写上级和 workspace，行高 46，输入框高 54，容器照旧。取代：line 762「⌘K 的提示符仍是强调色」（只取代 ⌘K）；2026-12-22「⌘K 拿这句话开始：不要」；本表「⌘K 找得到什么」里页面和任务的行尾 | UX-IA-05、UX-LR-02、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
 | Michi 面板顶上（owner 2026-12-23 13:49，`mocks/michi-k/` 的 `#p2`：「2 合成一行」） | 只有一行：标志、名字（14/600）、Chat、Today、状态的字、⋯、×。**桌面停靠时**这一行高 44，画在顶栏里面板那一列上（`data-companion-caption-host`），面板内容从顶栏下面开始，原来 36 的标签行没有了；它仍算面板的一部分（焦点和指针在里面算在面板里：Esc、⌘W、归还焦点都认它）。没有那一列时（窄窗口、手机）同一行画在面板自己里面。行下面不画线。**标志**是 `CompanionGlyph` 的形状、26，眼睛用底色画在上面（`CompanionFace`），代替原来的点：平时不动；工作中眼睛左右看（2.4s 一个来回，减弱动效时不动、停在看向一边）；连不上时闭眼、身子压扁一点；Off 时用 `--term-faint`。读屏的状态句照旧。**标签** 13，没有下划线：选中的 `--term-fg`、500，没选中的 `--term-muted`；标签的宽度一直按 500 留好，选中时别的东西不挪（ST-23）；键盘操作不变。标签后面的数字是强调色的字，没有底：Chat 是新消息数，Today 是等你的条数（`waiting.length`，看过还没处理的也算）。**「Needs you (N)」按钮去掉**，由 Today 后面的数字代替。**状态的字**照 line 173：平时没有；工作中「Checking in… · Stop」；连不上「Can’t check mail ›」；放不下时先截状态，再截名字，标签不截。**顶栏右边那一组**（Temporary、新 pane、Artifacts、页面的按钮、更新提示等）在面板停靠时整组移到面板那一列的左边，和面板关着时一样贴着最右的 pane，最右 pane 的标题照旧给它让位（`captionFade.ts`）；Michi 按钮这时不显示，× 在它的位置；关上以后按钮回来，焦点还给它（从别处打开的，焦点仍回原处）。⌘J 照旧。**手机**：一行高 46，⋯ 和 × 各 40；有要说的状态（Stop、连不上、Off）时在名字下面多一小行，名字和标签不缩；只是在工作时不写字（line 173）；手机顶栏的 Michi 按钮照旧。面板仍是平的，左边和底边的线不变（line 749）。取代：标签下面的下划线和那一行 36 的标签栏；标签上的数字药丸；line 173 里的「点」 | UX-ST-01、UX-ST-02、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
@@ -889,15 +891,43 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 点开这些行 | 在对话里原地展开，不开侧边栏：agent 是最近三步或结果，workflow 的阶段是里面的 agent 和结果，跑完的 workflow 是改动和 Apply。侧边栏仍从顶上的徽章打开，展开的最后有一个小字「Open in Background work」 | UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
 | 白色主题「正在跑」的颜色 | Bone 的 `--term-run` 从砖红改成蓝灰（`#4a5f86`，底 `#e9eef5`，比 White 的 `#3e5c84` 略蓝，蓝黄色盲也能和完成的绿分开）：砖红的点和失败的红叉太像 | TK-05 | 已定（owner 2026-12-24）、已实现 |
 
+2026-12-26 owner 看完「席位」的可点 mock 后定了下表（「那么帮我开始并行实现」），取代上表里同一处的样子；没写到的照旧。共用实现是 `Seat.tsx/.css`：谁、名字、时间，状态固定在右上角，第二行写现在在做什么、在等什么或为什么失败。
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 状态记号的位置 | 从行首移到右边：agent、模型、workflow 的步骤和 `StepsCard` 的步骤都在右边同一列；左边是小脸或模型头像 | UX-VS-01、UX-VS-02 | 已定（owner 2026-12-26）、已实现 |
+| 几个 agent 和后台命令 | 一个一席，两列，窄时一列；多于 6 个时没做完的最多 6 席，做完的收成一行灰色小脸，点开全部显示；只有一个时没有内层的底。全部做完时 meta 行的「◇」换成小脸，点了仍开 Background work | UX-AG-03、UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
+| workflow 的计划和运行 | 一个阶段一列，不再一个阶段一行；超过 4 列时收起做完的和还没开始的阶段；一个阶段多于 4 个 agent 时是一格小脸。窄时一个阶段一行。跑完仍是一行 | UX-AG-05、UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
+| 同时开几个 | 同一排只开一个，开另一个时前一个收起；不同排可以都开着 | UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
+| 多模型和 Compare | 从选模型到出答案是同一席；答案先显示最多 4 行，原地看全文；点卡片不再打开 Background work，那是展开后的一个链接。抽屉里的样子不变 | UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
+| 改动清单和派活规则 | 「N files changed」照旧默认收起，打开后每个文件有加减行数和五格条，6 个以上收成「N more」；派活规则一条一席，点开看何时用、权限和改了什么 | UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
+
 2026-12-24 owner 定了 Background work 抽屉（mock `mocks/michi-agents/`）：少字、多图，能进到一个 agent 里看，能把它变成对话，看得到 workflow 的阶段，等你的在最上面。抽屉里最小 13px，颜色只表示状态，分组没有框。
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
-| 列表 | 三段：Needs you 是卡片（问你的在前、等得最久的最前，然后是失败和没应用的改动），按钮就在卡片上，点别处进到里面；Running 一项一行，workflow 那行有阶段条和「2 of 4」，超过 6 行收进「N more」，它启动的 Run 缩进在下面；做完的收成「✓ N done ›」，打开抽屉时还在跑的那些做完后留在原位。谁算 Needs you 只由 `state/needsYou.ts` 定 | UX-AT-03、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| 列表 | 三段：Needs you 是卡片（问你的在前、等得最久的最前，然后是失败），按钮就在卡片上，点别处进到里面；Running 一项一行，workflow 那行有阶段条和「2 of 4」，超过 6 行收进「N more」，它启动的 Run 缩进在下面；做完的收成「✓ N done ›」，打开抽屉时还在跑的那些做完后留在原位。谁算 Needs you 只由 `state/needsYou.ts` 定 | UX-AT-03、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
 | 点开一项 | 换成这一项自己的一页，左上「‹ All」回到列表原来的位置；workflow 里的 agent 再进一层。agent 是一段对话：任务、每一步、现在在做什么、结果、改动；workflow 是竖着的阶段，正在做的那个展开，一个 agent 一格。取代行内展开 | UX-PD-01、UX-IA-06 | 已定（owner 2026-12-24）、已实现 |
+| 子代理改的文件谁合入 | 启动它的主 agent 看过后自己合入，人不用点。Agent Run 没有 Apply 和 Discard，也不因为有改动进 Needs you；里面照旧列出改了哪些文件。workflow 结束时自己应用，不变 | UX-AG-01、UX-AT-03 | 已定（owner 2026-12-26，重申 2026-11-25）、已实现 |
 | 把 agent 变成对话 | 「Open as chat」，跑着时也有，失败的在卡片上就有；取代只在结束后有的「Continue as branch」。它成为原对话下的一个分支，第一条是它的任务，步骤实时出现；Enter 排队、Steer 立刻送给它，Stop 停它，结果仍回原对话。同一个 agent 只有一个这样的对话 | UX-AG-03 | 已定（owner 2026-12-24）、已实现 |
 | agent 的样子 | 小脸（`BotFace`，由它的 Run id 生成）：抽屉里、它变成的对话在侧栏和 pane 标题前（代替圆点）都是同一张；workflow 阶段里的小脸用颜色说状态 | UX-VS-01 | 已定（owner 2026-12-24）、已实现 |
 | 手机 | 同样几页占满屏幕，触摸高度 44，系统的返回退一层 | UX-IA-06 | 已定（owner 2026-12-24）、已实现 |
+
+2026-12-24 owner 定了 Settings 的样子（mock `mocks/michi-settings/`）：灰底分组、没有框和线、少字，几页最上面有一张图。18 页、分组和顺序不变，设置、状态和搜索目标一个不少。手机同桌面，触摸高度 44，输入的字 16。
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| Settings 的底色和线 | 窗口仍是 960×820 和它的玻璃（2026-12-21 不变）。一段的行放在一块灰底上（`--term-fg` 6%，半透明），没有边框；段和段之间空 32，行之间、导航和内容之间都不画线。输入框、下拉、分段选择、次按钮只有填色（10%），没有边框。取代 Settings 里用线分段和带框控件的旧样子 | UX-VS-02、UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| Settings 的字 | 页标题 16 / 600，在最上面一行；New skill、Add route 是同一行的次按钮，手机在抽屉的标题行。组标题仍是 13 / 500 `--term-muted`。行名 14 / 500，值 14 `--term-mid`，说明 13 `--term-muted`。只重复行名的说明删掉；写了后果、限制或为什么不能用的留着。组标题和第一行同名时只写一次（Delegation 的「Applies to」），取代「只有一行时才不重复」 | UX-CT-01、UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| Settings 的导航 | 选中的一项只换底色和字色，没有强调色和左边的竖条；搜索框只有填色。图标、Trash 和 Archived 的数字照旧。手机列表每行不再有 › | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| Settings 里的强调色 | 开着的开关仍用强调色，危险按钮仍是危险色的字；滑块、选中的缩略图外框用 `--term-fg`。取代 2026-12-23「调色板怎么选」里选中框的颜色 | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| Memory 停止学习 | 「Learn from conversations」下面一行等你色的字，右边开关旁是 Try again；原因和最后一次错误收在 Details 里，键盘和触摸都能打开。导航里 Memory 那一行有 7px 的等你色圆点（读屏读「learning stopped」），手机写「Learning stopped」 | UX-CT-03、TK-05 | 已定（owner 2026-12-24）、已实现 |
+| Michi 页的图 | 第一块是 Michi 的脸、状态（20 / 600，`--fs-state`）、上次检查的时间和开关。Watching 是两列小格：图标、名字、选项按钮、开关；窄时一列，选项在格子下面展开 | UX-VS-01 | 已定（owner 2026-12-24）、已实现 |
+| Memory、Skills、Delegation 最上面的图 | 一个大数字（32，`--fs-count`）、一条 12px 的分段条（从深到浅的正文色，不用别的颜色）和带数字的图例：Memory 按话题（最大的 5 个加 Other），整块点开就是 Your memories；Skills 按来源，还没答的 runtime 先占位写 …；Delegation 按 route，算 7 天，没有用量时不出 | UX-VS-05 | 已定（owner 2026-12-24）、已实现 |
+| Routes 列表 | 对齐的几列：名字和什么时候用、模型头像加模型和 effort、7 天的小柱子和数字。取代箭头加带框的模型 chip。「Change with agent」是列表的最后一行 | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| Workflows 的图 | 最上面是总数，每个 workflow 一条上次结果颜色的条，下面写名字和 Done / Failed / Stopped / Not run；多于 8 个时最后一格写「+N」。列表里步骤是一行：头像加步骤名，中间 ›，轮到你是菱形，运行时才选 runtime 的仍是空圈。取代带框的步骤条 | UX-VS-05、UX-AG-05 | 已定（owner 2026-12-24）、已实现 |
+| Appearance 的图 | Dim strength 旁边两块小 pane，第二块跟着数值变暗（和真的变暗同一个算法）；Pane width mode 从下拉改成三张图的单选组，选中的有 2px `--term-fg` 框，方向键能选，单页模式下不能用 | UX-VS-01 | 已定（owner 2026-12-24）、已实现 |
+| 不加图的地方 | New chats、Permission mode、Each job runs in、Notify me、Open links in、Machines、Trash、Archived、Time 的总计、Density | UX-VS-01 | 已定（owner 2026-12-24），不做 |
 
 2026-12-08 owner 看完 Black 弹窗边界的 B/A（`mocks/black-modal-edge/`）后定了下表：
 
@@ -1078,9 +1108,12 @@ Voice chart（写作时逐行自查）[SWUX]：
 | Bot 的记忆 | 不逐条列出来 | UX-PD-01 | 已定（owner 2026-12-23） |
 | Bot 的任务在哪看全 | Bot 顶上的 Tasks，在右边一栏：Needs you、Working、Waiting、Suggested、Made、Done，加 Scheduled 和 Every Bot；问题在行里直接答；占满时列表和任务并排（mock `mocks/bots-tasks/`）。取代「右边不放任务列表」 | UX-IA-11、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
 | 左栏还放不放任务 | 不放，只留 Needs you 和 Bot | UX-PD-03 | 已定（owner 2026-12-24）、已实现 |
+| 左栏的 Bot 只有脸和名字，太单调 | 每个 Bot 两行：名字和时间，下面一句它在做什么、做成了什么、在等谁；脸随状态变，右下角一个记号。仍然没有任务名、进度、竖条和未读点；Needs you 照旧在上面，Bot 的位置不变；多于 6 个时闲着的只剩名字（owner 在 `mocks/bots-sidebar/` 看了两行、分组、气泡三种，选两行） | UX-PD-03、UX-ST-01 | 已定（owner 2026-12-26）、已实现（`botLine.ts`、`BotListRow.tsx`） |
 | Bot 自己提议下一件事 | 只来自做完的任务和有发现的定时运行，每个 Bot 最多 2 条；拒绝过的不再提，过期自己消失；不通知、不计数、不进 Needs you；按了 Start 才做，花钱和对外照样问 | UX-AG-01、UX-AT-03 | 已定（owner 2026-12-24）、已实现 |
 | 右边一栏多宽 | 没拖过时和对话各占一半；左边的线能拖，拖到头停住，不会因此占满或关闭。全部页面共用一个宽度并记住（mock `mocks/bots-side-width/`，A）。⤢ 在 Bots 里占满，不再跳去 Pages | UX-VS-04 | 已定（owner 2026-12-24）、已实现 |
 | 任务做完以后，任务页先显示什么 | 完整回答，下面是这件任务做的页面和 Artifacts（点了在右边原地打开），任务原文和步骤收成一行 `N steps`。进行中和停了时照旧先显示步骤，做的东西列在下面（mock `mocks/bots-task-result/`） | UX-PD-01 | 已定（owner 2026-12-24）、已实现（`TaskPage.tsx`） |
+| 项目多了，Where 怎么选 | Every project 和最近用的 4 个直接点，选中的别的也各占一格；其余和文件夹在 `N more` 里搜，可以连着选几个。New Bot 和 Bot 的一页是同一个（mock `mocks/bots-where/`，C） | UX-IA-06、UX-PD-01 | 已定（owner 2026-12-26）、已实现（`BotPlaces.tsx`） |
+| 别的机器上的 Bot 怎么用 | 不在机器之间复制：一个 Bot 只在一台机器上，窗口连着的每台机器的 Bot 都能看、能聊、能答。左栏按机器分组，Needs you 合在最上面；断线的机器组名右边写 Offline，输入框换成一行「Build box is offline」和 Reconnect；New Bot 用 Runs on 选机器（mock `mocks/bots-remote/`，A） | UX-IA-11、UX-ST-01 | 已定（owner 2026-12-26）、已实现（`WorkSidebar.tsx`、`botMachines.ts`） |
 
 2026-12-22 owner 看完整个界面和交互的 Review（`mocks/ui-review-1222/`，34 处 Before / After）后逐项定了下表，其余 28 处照 After 改：
 

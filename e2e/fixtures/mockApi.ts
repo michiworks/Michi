@@ -1,4 +1,4 @@
-import { emptyModelPickerPreferences, modelPickerKey } from 'michi-shared';
+import { emptyModelPickerPreferences, modelPickerKey, WORKSPACE_WRITES_PROTOCOL } from 'michi-shared';
 import { expect, type Locator, type Page, type Route } from '@playwright/test';
 import { composerEditor } from './shell';
 import { createSpacesHomeMock } from './spacesHomeFixtures';
@@ -71,7 +71,7 @@ export interface MockOverrides {
   /** Pre-seeded workspaces returned by GET /api/workspaces and /workspaces/all. */
   workspaces?: unknown[];
   runs?: RunSummaryV1[];
-  /** Server prefs GET /api/prefs returns besides onboardingCompletedAt (e.g. digestEnabled: true). */
+  /** Server prefs GET /api/prefs returns besides onboardingCompletedAt (e.g. enableAgentRuns: true). */
   prefs?: Record<string, unknown>;
   /** Custom route handler. Called BEFORE built-ins — return true to short-circuit. */
   custom?: (route: Route) => Promise<boolean>;
@@ -192,6 +192,7 @@ export function createPanePresenceMockController(): PanePresenceMockController {
           backgroundWorkspaceSync: false,
           legacySyncAccepted: true,
           paneInspection: 'v1',
+          workspaceWrites: WORKSPACE_WRITES_PROTOCOL,
         });
         return true;
       }
@@ -672,6 +673,7 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
         explicitCommands: true,
         backgroundWorkspaceSync: false,
         legacySyncAccepted: true,
+        workspaceWrites: WORKSPACE_WRITES_PROTOCOL,
       });
     }
 

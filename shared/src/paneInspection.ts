@@ -6,12 +6,12 @@
 // ---------------------------------------------------------------------------
 
 export type PaneKind =
-  | 'chat' | 'agent-run' | 'digest' | 'artifact'
+  | 'chat' | 'agent-run' | 'artifact'
   | 'launcher' | 'files' | 'review' | 'file' | 'diff'
   | 'terminal' | 'browser';
 
 export const PANE_KINDS: readonly PaneKind[] = [
-  'chat', 'agent-run', 'digest', 'artifact',
+  'chat', 'agent-run', 'artifact',
   'launcher', 'files', 'review', 'file', 'diff',
   'terminal', 'browser',
 ];

@@ -54,10 +54,10 @@ test('adding the first folder sets fresh-session cwd and survives backend hydrat
         // Like multi-window-editing.spec, persist only rows submitted by the
         // renderer. No test-owned expected folder value is injected on reload.
         for (const command of body.commands) {
-          if (command.type === 'workspace.upsert') {
+          if (command.type === 'workspace.create' || command.type === 'workspace.patch') {
             workspaceWrites.push(command.payload);
             Object.assign(snapshot.workspace, command.payload);
-          } else if (command.type === 'tree.upsert') upsert(snapshot.trees, command.payload);
+          } else if (command.type === 'tree.create' || command.type === 'tree.patch') upsert(snapshot.trees, command.payload);
           else if (command.type === 'node.upsert' || command.type === 'node.patch') upsert(snapshot.nodes, command.payload);
         }
         await route.fulfill({ json: { operationId: body.operationId, applied: body.commands.map((command: { type: string; payload: { id: string } }) => ({ type: command.type, id: command.payload.id })) } });
@@ -74,6 +74,8 @@ test('adding the first folder sets fresh-session cwd and survives backend hydrat
     await page.getByRole('button', { name: 'Add folder', exact: true }).click();
     await expect(page.getByRole('img', { name: 'Working directory, locked' })).toBeVisible();
     await expect.poll(() => workspaceWrites.some(row => row.cwd === selectedFolder && typeof row.folders === 'string')).toBe(true);
+    // Only what changed: the backend holds this workspace already.
+    expect(workspaceWrites.every(row => !('name' in row) && !('created_at' in row))).toBe(true);
     const savedFolders = JSON.parse(snapshot.workspace.folders!);
     expect(savedFolders).toEqual([expect.objectContaining({ path: selectedFolder, label: 'Selected fixture folder' })]);
 

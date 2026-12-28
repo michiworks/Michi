@@ -124,9 +124,9 @@ describe('Settings › Delegation', () => {
     expect(api.view).toHaveBeenCalledWith('local', USER, expect.anything());
     expect(screen.getByRole('img', { name: '7 runs in the last 7 days' })).toBeTruthy();
     expect(document.getElementById(row.getAttribute('aria-describedby')!)?.textContent).toBe('Codex GPT-6.1 Sol · High · Read-only');
-    // The chip draws the effort as the composer's dial: High is the middle of Sol's Medium, High, Extra high.
-    const dial = () => row.closest('li')?.querySelector('.delegation-chip svg[data-effort]')?.getAttribute('data-effort');
-    await waitFor(() => expect(dial()).toBe('0.5'));
+    expect(row.closest('li')?.querySelector('.delegation-route__runs')?.textContent).toMatch(/GPT-6\.1 Sol· High$/);
+    // At the top, the same Runs by route.
+    expect(screen.getByRole('region', { name: 'Runs by route' }).textContent).toMatch(/7 runs in 7 days.*Simple research 7/);
     expect(screen.getByText('One question, nothing to change')).toBeTruthy();
     expect(screen.getByText('Anything else stays with the chat’s agent.')).toBeTruthy();
     // Nothing changed yet: no footer.
@@ -417,7 +417,7 @@ describe('Settings › Delegation', () => {
     expect(api.view).toHaveBeenCalledWith('local', WORKSPACE, expect.anything());
     // Another scope's routes don't open, and its usage is what they did there.
     expect(screen.queryByRole('button', { name: 'Simple research' })).toBeNull();
-    expect(screen.getByText('Simple research')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: /^Routes/ })).getByText('Simple research')).toBeTruthy();
     expect(screen.getByRole('img', { name: '7 runs in the last 7 days' })).toBeTruthy();
     expect(screen.queryByText('Built-in subagents')).toBeNull();
     expect(header).toBeNull();

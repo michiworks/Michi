@@ -223,27 +223,29 @@ describe('paneInspectionList.list', () => {
     seedNode('chat-a');
     seedTree('tree-x', 'chat-a');
     getDb().prepare('UPDATE nodes SET tree_id = ? WHERE id = ?').run('tree-x', 'chat-a');
+    seedNode('artifact-a', { kind: 'artifact', treeId: 'tree-x' });
+    // A digest node is left over from a removed feature; no list names it.
     seedNode('digest-a', { kind: 'digest', treeId: 'tree-x' });
     seedNode('chat-b');
     seedTree('tree-y', 'chat-b');
     getDb().prepare('UPDATE nodes SET tree_id = ? WHERE id = ?').run('tree-y', 'chat-b');
     seedNode('child-of-a', { treeId: 'tree-x', parentNodeId: 'chat-a' });
 
-    const byKind = list(caller(), baseRequest({ kind: 'digest' }));
-    assert.deepEqual(byKind.summaries.map((s) => s.ref.paneId), ['node:digest-a']);
+    const byKind = list(caller(), baseRequest({ kind: 'artifact' }));
+    assert.deepEqual(byKind.summaries.map((s) => s.ref.paneId), ['node:artifact-a']);
 
     const byTree = list(caller(), baseRequest({ treeId: 'tree-x' }));
     assert.deepEqual(
       byTree.summaries.map((s) => s.ref.paneId).sort(),
-      ['node:chat-a', 'node:child-of-a', 'node:digest-a'],
+      ['node:artifact-a', 'node:chat-a', 'node:child-of-a'],
     );
 
     const byParent = list(caller(), baseRequest({ parentNodeId: 'chat-a' }));
     assert.deepEqual(byParent.summaries.map((s) => s.ref.paneId), ['node:child-of-a']);
 
     // Composed: treeId + kind together narrow to the intersection.
-    const composed = list(caller(), baseRequest({ treeId: 'tree-x', kind: 'digest' }));
-    assert.deepEqual(composed.summaries.map((s) => s.ref.paneId), ['node:digest-a']);
+    const composed = list(caller(), baseRequest({ treeId: 'tree-x', kind: 'artifact' }));
+    assert.deepEqual(composed.summaries.map((s) => s.ref.paneId), ['node:artifact-a']);
   });
 
   test('7. pagination: limit is respected, nextCursor walks the full set exactly once, limit>100 clamps, non-integer limit is INVALID_ARGUMENT', () => {

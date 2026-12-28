@@ -3,15 +3,10 @@ import { isTerminalRunStatus } from 'michi-shared';
 import { chatLabel, shallowArrayEqual, useNodesSelector } from '../../../state/chatStore';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import { selectBackgroundWork } from '../../../state/backgroundWork';
-import { conversationTurn, needsYou, openedWork } from '../../../state/needsYou';
-import { useOptionalAgentDomain } from '../../../state/agentDomain';
-import { agentResourceKey } from '../../../state/agentIdentity';
+import { openedWork } from '../../../state/needsYou';
 import { useBackgroundSubagentLiveness, useBackgroundTasks, useWorkflowRunsForNodes } from '../../../state/workflowDomain';
 import { useRunIndex, type RunIndex } from '../../../state/runsDomain';
 import { SkeletonList } from '../../ui/Loading';
-import { agentRunIdentityOfSession } from '../agentRuns/agentRunSubagent';
-import type { LocatedAgentRun } from '../agentRuns/agentRunSelectors';
-import { hasWorktreeChanges, useRunsWithChanges } from '../agentRuns/runChanges';
 import { useConversationAgentRunsLookup } from '../agentRuns/useConversationAgentRuns';
 import { CheckIcon, TurningChevronRightIcon } from '../icons';
 import { NeedsYouCard } from './NeedsYouCard';
@@ -19,7 +14,7 @@ import { NestedWorkRows } from './NestedWorkRows';
 import { runsNestedUnderCards, workflowCardDraws } from './runNesting';
 import { WorkClock } from './workClock';
 import { workItems, workSections, type WorkItem } from './workItems';
-import { itemKey, keepByNode, type WorkRef } from './workKeys';
+import { keepByNode, type WorkRef } from './workKeys';
 import { useFocusRow, WorkListRow } from './WorkListRow';
 
 /** Running rows before "N more"; one more than this shows them all. */
@@ -106,7 +101,6 @@ function useWorkSections({ nodeIds, homeNodeId, workspaceId, memory, kept }: {
   const liveness = useBackgroundSubagentLiveness();
   const backgroundTasks = useBackgroundTasks();
   const agentRuns = useConversationAgentRunsLookup();
-  const located = useOptionalAgentDomain()?.state.runs;
   const runIndex = useRunIndex(workspaceId);
   const opened = useSyncExternalStore(openedWork.subscribe, openedWork.version);
 
@@ -115,30 +109,12 @@ function useWorkSections({ nodeIds, homeNodeId, workspaceId, memory, kept }: {
     return nodes.map((node) => selectBackgroundWork(node, runs, keep.get(node.nodeId), liveness(node.projectId, node.nodeId), backgroundTasks(node.projectId, node.nodeId), agentRuns(node)));
   }, [nodes, runs, liveness, backgroundTasks, agentRuns, memory, kept]);
 
-  // Only a Run whose changes would make a card is asked for them.
-  const candidates = useMemo(() => {
-    void opened;
-    const found: LocatedAgentRun[] = [];
-    nodes.forEach((node, index) => {
-      const turn = conversationTurn(node);
-      for (const { subagent, active } of works[index].subagents) {
-        const identity = active ? null : agentRunIdentityOfSession(subagent.sessionId);
-        const resource = identity && located?.[agentResourceKey(identity)];
-        if (!resource || !hasWorktreeChanges(resource)) continue;
-        const openedAt = openedWork.at(itemKey(node.nodeId, { kind: 'subagent', sessionId: subagent.sessionId }));
-        if (needsYou({ changes: true, endedAt: subagent.endedAt, openedAt }, turn)) found.push(resource);
-      }
-    });
-    return found;
-  }, [nodes, works, located, opened]);
-  const withChanges = useRunsWithChanges(candidates);
-
   const items = useStableItems(useMemo(() => {
     void opened;
     return nodes.flatMap((node, index) => workItems(node, works[index], {
-      openedAt: openedWork.at, withChanges, from: node.nodeId === homeNodeId ? undefined : node.title || chatLabel(node),
+      openedAt: openedWork.at, from: node.nodeId === homeNodeId ? undefined : node.title || chatLabel(node),
     }));
-  }, [nodes, works, withChanges, homeNodeId, opened]));
+  }, [nodes, works, homeNodeId, opened]));
 
   const sections = useMemo(() => {
     const ownPlace = new Set(items.flatMap((item) => (item.run && item.runId ? [item.runId] : [])));

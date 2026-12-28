@@ -57,7 +57,8 @@ for (const layout of LAYOUTS) {
       const chat = message.getByTestId('workflow-run-card');
       const marks = () => chat.getByTestId('workflow-stage-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-mark')));
       expect(await marks()).toEqual(['done', 'running', 'pending', 'pending']);
-      await expect(chat.getByTestId('workflow-now')).toHaveText('GPT-6.1 sol: Reading src/payments/retry.ts');
+      await chat.getByRole('button', { name: 'In progress: GPT-6.1 sol' }).click();
+      await expect(chat.getByTestId('workflow-now')).toHaveText('Reading src/payments/retry.ts');
       await expect(chat).not.toContainText(/tokens|Started from/);
       await chat.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-run-chat-card.png`), animations: 'disabled' });
@@ -118,11 +119,16 @@ for (const layout of LAYOUTS) {
       feed.set(watchRun(true));
       await expect(card.getByTestId('background-work-head')).toContainText('Paused');
       await expect(card).toContainText('Authentication expired · checks paused, 22h 48m left kept');
-      await expect(chat).toContainText('Paused: Authentication expired · the 22h 48m left resumes after you sign in');
+      // The person has another seat open here: it stays, and the wait's own turns yellow.
+      const paused = chat.getByTestId('workflow-stage-seat').filter({ hasText: 'Paused: CR-100000001' });
+      await expect(paused).toHaveAttribute('data-mark', 'waiting');
       // Paused, the wait can still be checked once the user signed in again, or given up.
       await expect(detail.getByRole('button', { name: 'Check now' })).toBeVisible();
       await expect(detail.getByRole('button', { name: 'Stop waiting' })).toBeVisible();
       await page.screenshot({ path: info.outputPath(`${layout}-watch-auth.png`), animations: 'disabled' });
+      await page.getByRole('dialog', { name: 'Background work' }).getByRole('button', { name: 'Close' }).click();
+      await paused.click();
+      await expect(chat).toContainText('Paused: Authentication expired · the 22h 48m left resumes after you sign in');
       expect(errors).toEqual([]);
     });
 
@@ -163,8 +169,12 @@ for (const layout of LAYOUTS) {
         ask: '/migrate-callers 把 retryPayment 都换成 retryWithKey', reply: 'Found 14 callers. Each is being changed in its own worktree.',
       });
       const chat = message.getByTestId('workflow-run-card');
-      await expect(chat).toContainText('1 failed');
-      await expect(chat.getByTestId('workflow-now')).toContainText('agents: ');
+      await expect(chat).toContainText('9 of 14');
+      const tile = chat.getByRole('button', { name: 'In progress: Change each, 9 done, 4 running, 1 failed' });
+      await expect(tile).toHaveAttribute('aria-expanded', 'true');
+      await expect(tile.locator('.wf-face')).toHaveCount(14);
+      await expect(chat.getByTestId('workflow-stage-agent').first()).toHaveText(/^invoice\.ts: failed, Tests failed after the edit/);
+      await expect(chat).toContainText('9 done');
       const { card, drawer } = await openDrawerCard(page, message);
       expect(await stages(card)).toEqual(['Find callers: done', 'Change each: running', 'Fix failures: queued']);
       // One tick per file, and the done ones folded.

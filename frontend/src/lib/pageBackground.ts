@@ -21,7 +21,6 @@ export function pageBackground(page: PageId): string {
       return 'color-mix(in srgb, var(--term-surface) 72%, var(--term-bg))';
 
     // Document / editor pages — use the semantic page-bg token.
-    case 'digest':
     case 'workspace-manage':
     case 'profile':
       return 'var(--term-page-bg, var(--term-bg))';

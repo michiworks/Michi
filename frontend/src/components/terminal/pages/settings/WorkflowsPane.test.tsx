@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { WorkflowTemplateLastRunV1, WorkflowTemplateShapeV1 } from 'michi-shared';
 import { WorkflowsPane } from './WorkflowsPane';
+import { runsShown } from './WorkflowShape';
 import { WorkflowLibraryContext, type WorkflowLibraryEntry, type WorkflowLibrarySource } from '../../workflows/workflowScriptCommands';
 
 const chat = vi.hoisted(() => ({ revealNode: vi.fn((_nodeId: string, _opts?: { workspaceId?: string }) => true), selectProject: vi.fn() }));
@@ -98,7 +99,7 @@ describe('Settings › Workflows', () => {
       row.querySelector('.wf-lib-name')?.textContent,
       row.getAttribute('data-source'),
       [...row.querySelectorAll('.wf-card-top .wf-lib-tag')].map((tag) => tag.textContent),
-      [...row.querySelectorAll('.wf-card-actions button')].map((button) => button.textContent),
+      [...row.querySelectorAll('.wf-card-end button')].map((button) => button.textContent),
     ])).toEqual([
       ['compare-abc', 'personal', ['Personal', 'Trusted'], []],
       ['fanout-review', 'builtin', ['Built-in'], []],
@@ -128,8 +129,25 @@ describe('Settings › Workflows', () => {
 
   it('a card shows how its last ended run went, and one that never ran shows nothing', async () => {
     renderPane(source());
-    expect((await card('fanout-review')).querySelector('.wf-card-run')!.textContent).toBe('Done· 3h ago');
-    expect((await card('review-loop')).querySelector('.wf-card-run')).toBeNull();
+    expect((await card('fanout-review')).querySelector('.wf-run')!.textContent).toBe('Done· 3h ago');
+    expect((await card('review-loop')).querySelector('.wf-run')).toBeNull();
+  });
+
+  it('names every workflow that runs at the top with how its last run ended, in words', async () => {
+    const failed: WorkflowTemplateLastRunV1 = { ...RUN, status: 'failed' };
+    renderPane(source({ list: vi.fn(async () => ENTRIES.map((entry) => entry.name === 'compare-abc' ? { ...entry, lastRun: failed } : entry)) }));
+    const top = await screen.findByRole('region', { name: 'Last runs' });
+    // The hidden copy of review-loop does not count.
+    expect(top.textContent).toContain('4 workflows');
+    expect(within(top).getAllByRole('listitem').map((item) => [item.getAttribute('data-outcome'), item.textContent])).toEqual([
+      ['failed', 'compare-abcFailed'], ['completed', 'fanout-reviewDone'], ['none', 'review-loopNot run'], ['none', 'migrate-callersNot run'],
+    ]);
+  });
+
+  it('gives the last place at the top to how many more there are', () => {
+    const names = (count: number) => Array.from({ length: count }, (_, index) => index);
+    expect(runsShown(names(8))).toEqual({ shown: names(8), more: 0 });
+    expect(runsShown(names(12))).toEqual({ shown: names(7), more: 5 });
   });
 
   it('the detail draws the graph with the last run on its steps; Open run opens the chat it ran in', async () => {

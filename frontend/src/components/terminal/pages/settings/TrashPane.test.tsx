@@ -272,12 +272,24 @@ describe('Settings › Trash', () => {
     await waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(1));
     expect(state.confirm.mock.calls[0][0].title).toBe('Delete 1 thread now?');
     expect(state.setPref).not.toHaveBeenCalled();
+    expect(state.purgeDeletionAsync).not.toHaveBeenCalled();
     fireEvent.change(retention, { target: { value: '7' } });
     await waitFor(() => expect(state.setPref).toHaveBeenCalledWith('trashTTLDays', 7));
+    await waitFor(() => expect(state.purgeDeletionAsync.mock.calls).toEqual([['del-a']]));
+    await waitFor(() => expect((retention as HTMLSelectElement).disabled).toBe(false));
     fireEvent.change(retention, { target: { value: '90' } });
     fireEvent.change(retention, { target: { value: '0' } });
     await waitFor(() => expect(state.setPref.mock.calls).toEqual([['trashTTLDays', 7], ['trashTTLDays', 90], ['trashTTLDays', 0]]));
     expect(state.confirm).toHaveBeenCalledTimes(2);
+    expect(state.purgeDeletionAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when a shorter retention could not delete them yet', async () => {
+    state.purgeDeletionAsync.mockRejectedValueOnce(new Error('Offline'));
+    render(<TrashPane />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Delete automatically' }), { target: { value: '7' } });
+    await waitFor(() => expect(screen.getByText('Couldn’t delete every thread: Offline')).toBeTruthy());
+    expect(state.setPref).toHaveBeenCalledWith('trashTTLDays', 7);
   });
 
   it('opens an item read-only inside the page, without opening a pane or fetching loaded messages', () => {

@@ -20,7 +20,6 @@ vi.mock('../../services/api', async (importOriginal) => {
     listAgentModes: vi.fn().mockResolvedValue({ availableModes: [], defaultModeId: null }),
     fetchAllWorkspacesMeta: vi.fn().mockResolvedValue([]),
     fetchTreeMessages: vi.fn().mockResolvedValue([]),
-    fetchWorkspaces: vi.fn().mockResolvedValue([]),
     warmCwd: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -488,17 +487,18 @@ describe('WorkspaceTree', () => {
     expect(first.closest('.sb-section-items')?.previousElementSibling).toBeNull();
   });
 
-  it('keeps the Pinned label on the desktop, with no link, and no label over the rest', async () => {
+  it('lists pinned workspaces first on the desktop with no label: the star after the name says it', async () => {
     const { nodes, projects } = fixture();
-    projects[0] = { ...projects[0], pinnedAt: Date.now() };
+    projects[1] = { ...projects[1], pinnedAt: Date.now() };
     renderTreeWith({ nodes, projects }, { onOpenWorkspaces: vi.fn() });
-    const pinned = await screen.findByTestId('section-label-pinned');
-    expect(pinned.textContent).toBe('Pinned');
-    expect(within(pinned).queryByRole('button')).toBeNull();
-    expect(screen.queryByTestId('section-label-workspaces')).toBeNull();
-    expect([...document.querySelectorAll('.sidebar-section-label')]).toEqual([pinned]);
-    // The unpinned group follows the pinned one directly.
-    expect(pinned.nextElementSibling?.nextElementSibling?.contains(screen.getByTestId('workspace-row-p2'))).toBe(true);
+    const pinned = await screen.findByTestId('workspace-row-p2');
+    expect(document.querySelector('.sidebar-section-label')).toBeNull();
+    expect(screen.queryByText('Pinned')).toBeNull();
+    expect(within(pinned).getByLabelText('Pinned')).toBeTruthy();
+    // Nothing above it, and the unpinned group follows it directly.
+    const group = pinned.closest('.sb-section-items');
+    expect(group?.previousElementSibling).toBeNull();
+    expect(group?.nextElementSibling?.contains(screen.getByTestId('workspace-row-p1'))).toBe(true);
   });
 
   it('puts the way to Workspaces at the right end of the phone drawer\'s Workspaces header as "All N ›"', async () => {
@@ -513,13 +513,14 @@ describe('WorkspaceTree', () => {
     expect(onOpenWorkspaces).toHaveBeenCalledTimes(1);
   });
 
-  it('moves the phone drawer\'s "All N ›" up to the Pinned header when some workspaces are pinned', async () => {
+  it('keeps the phone drawer\'s one Workspaces header, with "All N ›", above the pinned workspaces', async () => {
     const { nodes, projects } = fixture();
     projects[0] = { ...projects[0], pinnedAt: Date.now() };
     renderTreeWith({ nodes, projects }, { onOpenWorkspaces: vi.fn(), phoneDrawer: true });
-    const pinned = await screen.findByTestId('section-label-pinned');
-    expect(within(pinned).getByRole('button', { name: 'All 2 workspaces' })).toBeTruthy();
-    expect(within(screen.getByTestId('section-label-workspaces')).queryByRole('button')).toBeNull();
+    const header = await screen.findByTestId('section-label-workspaces');
+    expect(within(header).getByRole('button', { name: 'All 2 workspaces' })).toBeTruthy();
+    expect([...document.querySelectorAll('.sidebar-section-label')]).toEqual([header]);
+    expect(header.nextElementSibling?.contains(screen.getByTestId('workspace-row-p1'))).toBe(true);
   });
 
   it('folds workspaces left alone for 30 days into a closed Earlier group, in their own order, and remembers it open', async () => {

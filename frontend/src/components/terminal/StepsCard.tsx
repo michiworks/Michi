@@ -83,6 +83,7 @@ function Part({ foldKey, items, subagents, renderThought, renderRemark, thoughtS
   const streamingText = (key: string) => items.some((item) => item.key === key && item.kind === 'thought' && item.streaming);
   return (
     <div ref={partRef} className="steps-card__part">
+      {drawer.open && <div className="steps-card__cover" aria-hidden="true" />}
       <div ref={headsRef} className="steps-card__heads">
         {children(drawer.open, items.length > 0 ? { type: 'button', 'aria-expanded': drawer.open, 'aria-controls': bodyId, onClick: toggle } : null)}
       </div>
@@ -103,15 +104,18 @@ function StepHead({ step, live, held, open, latest, button }: {
 }) {
   const running = step.status === 'in_progress';
   const blocked = step.status === 'blocked';
+  const waits = running && held;
   return (
     <WorkRow
       className="steps-card__step"
       data-status={step.status}
       mark={stepMark(step.status, live, held)}
       spoken={SPOKEN[step.status]}
+      markEnd
       end={<StepTime step={step} live={live} />}
-      second={blocked ? step.note : running && live && !open && latest ? <LatestCall text={latest} /> : undefined}
-      secondTone={blocked ? 'waiting' : 'muted'}
+      second={blocked ? step.note : waits ? (latest ? `Waiting for you: ${latest}` : 'Waiting for you')
+        : running && live && !open && latest ? <LatestCall text={latest} /> : undefined}
+      secondTone={blocked || waits ? 'waiting' : 'muted'}
       button={button}
     >
       {step.text}

@@ -5,7 +5,7 @@ import { getAiGlobalContext } from '../services/dbRepository';
 import { queueMaintenanceCatchup, queueMaintenanceReconsider, setInitialSpaceMaintenanceExcluded, setSpaceMaintenanceExcluded } from '../services/pages/maintenanceRepository';
 import { getMaintenanceWorkspaceView } from '../services/pages/maintenanceRouting';
 import { MaintenanceRuntimeUnavailableError, PageMaintenanceConfigService } from '../services/pages/maintenanceConfig';
-import { deleteWatch, requestWatchRun, saveWorkspaceInstructions, updateWatch } from '../services/metaAgent/watches';
+import { saveWorkspaceInstructions } from '../services/metaAgent/workspaceInstructions';
 import type { ScheduledJobScheduler } from '../services/scheduledJobs/scheduler';
 import { JobValidationError, ScheduledJobConflictError, ScheduledJobNotFoundError } from '../services/scheduledJobs/scheduler';
 import { pageBody, pageErrors, pageId as id, route, type Obj } from './pageRouteKit';
@@ -158,38 +158,6 @@ export function setupPageMaintenanceRoutes(deps: { scheduler: ScheduledJobSchedu
     if (!Number.isSafeInteger(data.expectedRevision) || (data.expectedRevision as number) < 0) throw new PageWriteError(400, 'invalid', 'expectedRevision must be a non-negative integer');
     saveWorkspaceInstructions({ workspaceId, ownerUserId, text: data.text, expectedRevision: data.expectedRevision as number, now: now() });
     res.json(view(workspaceId, ownerUserId));
-  }));
-
-  router.patch('/workspaces/:workspaceId/maintenance/watches/:watchId', route((req, res) => {
-    const { workspaceId, ownerUserId } = writableWorkspace(req);
-    const watchId = id(req.params.watchId, 'watchId');
-    const data = checkBody(req, ['expectedRevision', 'title', 'instructions', 'intervalMinutes', 'enabled']);
-    updateWatch({ workspaceId, ownerUserId, watchId, expectedRevision: revision(data.expectedRevision), title: data.title,
-      instructions: data.instructions, intervalMinutes: data.intervalMinutes, enabled: data.enabled, now: now() });
-    scheduler().wakeJobs([]);
-    res.json(view(workspaceId, ownerUserId));
-  }));
-
-  router.delete('/workspaces/:workspaceId/maintenance/watches/:watchId', route((req, res) => {
-    const { workspaceId, ownerUserId } = writableWorkspace(req);
-    deleteWatch({ workspaceId, ownerUserId, watchId: id(req.params.watchId, 'watchId') });
-    res.json(view(workspaceId, ownerUserId));
-  }));
-
-  /** Makes the watch due now; a busy maintenance execution runs it as soon as its current run ends. */
-  router.post('/workspaces/:workspaceId/maintenance/watches/:watchId/run', route((req, res) => {
-    checkBody(req, []);
-    const { workspaceId, ownerUserId } = writableWorkspace(req);
-    const config = configs().get(workspaceId, ownerUserId);
-    if (!config) throw new PageWriteError(404, 'not_found', 'Maintenance is not configured');
-    if (!config.enabled || config.paused) throw new PageWriteError(409, 'stale_revision', 'Maintenance is paused');
-    requestWatchRun({ workspaceId, ownerUserId, watchId: id(req.params.watchId, 'watchId'), now: now() });
-    const result = scheduler().startNow(config.jobId);
-    if (!('run' in result) && result.refused !== 'running' && result.refused !== 'capacity') {
-      throw new PageWriteError(409, 'stale_revision', result.message);
-    }
-    if (!('run' in result)) scheduler().wakeJobs([config.jobId]);
-    res.status(202).json(view(workspaceId, ownerUserId));
   }));
 
   router.use(pageErrors('Unable to complete maintenance request', maintenanceError));

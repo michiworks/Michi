@@ -28,14 +28,14 @@ test.describe('Custom Agents release flow', () => {
     await expect(page.getByText('I delegated two durable Agent Runs.')).toBeVisible({ timeout: 5_000 });
     await expect.poll(() => agents.ensureSessionBodies.some((body) => body.agentDefinitionId === 'agent-e2e')).toBe(true);
 
-    // Each Run the reply went on without has a row in the card under it: no line, no card of its own, no Run pane.
+    // Each Run the reply went on without has a seat in the card under it: no line, no card of its own, no Run pane.
     const rows = page.getByTestId('at-work-card').getByTestId('at-work-row');
     await expect(rows).toHaveCount(2);
     await expect(page.getByTestId('agent-stack')).toHaveCount(0);
     await expect(page.getByTestId('agent-run-card')).toHaveCount(0);
-    const saved = rows.filter({ has: page.locator('[data-mark="done"]') });
-    await saved.getByRole('button').first().click();
-    await expect(saved).toContainText('Saved Agent completed');
+    const saved = page.locator('[data-testid="at-work-row"][data-mark="done"]');
+    await saved.click();
+    await expect(page.locator('.at-work__words')).toContainText('Saved Agent completed');
     await expect(page.getByRole('group', { name: 'Permission request' })).toHaveCount(0);
     // On the desktop the pane's caption states its work; the top bar has no button over captions.
     const badge = page.getByTestId('pane-background-work-badge');

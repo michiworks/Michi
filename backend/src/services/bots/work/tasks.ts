@@ -327,7 +327,7 @@ export const workTasks: WorkTaskService = {
       const wordId = `word-${randomUUID()}`;
       updateTask(owner, taskId, { words: JSON.stringify([...task.words, { id: wordId, text: word.text, by: word.by, at: Date.now(), turnId: null,
         ...(word.decisionId ? { decisionId: word.decisionId } : {}),
-        ...(word.on ? { on: word.on } : {}),
+        ...(word.on ? { on: word.on } : {}), ...(word.from ? { from: word.from } : {}),
         ...(word.attachments?.length ? { attachments: word.attachments.map(({ name, absPath }) => ({ name, absPath })) } : {}) }]), waits_for: null, check_at: null });
       publishWork(owner);
       return { task: dto(owner, taskId), wordId };

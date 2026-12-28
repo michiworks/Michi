@@ -12,17 +12,20 @@ import type { WorkflowPendingKind } from '../../../state/workflowDomain';
 import { MenuPresence } from '../../ContextMenu';
 import { MultiModelModelPicker, useReadyModels } from '../multiModel/MultiModelModelPicker';
 import { ChevronDownIcon } from '../icons';
-import { WorkRow } from '../WorkRow';
+import { ModelAvatar } from '../multiModel/ModelAvatar';
+import { Seat } from '../Seat';
+import { MarkIcon, WorkRow } from '../WorkRow';
 import { workflowDisplayName } from '../backgroundWork/workflowCardModel';
 import { WORKFLOW_START_REQUESTED_LABEL } from './workflowPresentation';
+import { MAX_COLUMNS, StageColumnFrame } from './WorkflowStageRow';
 import './WorkflowRunCard.css';
 import './WorkflowPlanCard.css';
 
 /**
  * A script workflow's plan before Start, under the reply that proposed it:
- * the template's name, then `meta.phases` as rows that say what each step
- * does, with its roles' models at the end. A model is a button that swaps
- * the role's model by editing `meta` in place (U15). Changes in words go
+ * the template's name, then a column per `meta.phases` that says what the
+ * step does, with a seat per role that names its model. A seat swaps the
+ * role's model by editing `meta` in place (U15). Changes in words go
  * through the composer, and the agent revises the plan in place (a new
  * version). Limits, permissions, where the plan came from and the body are
  * in View script, which marks the lines Michi changed. Only Start and Cancel
@@ -88,41 +91,43 @@ function ScriptView({ plan }: { plan: WorkflowScriptPlanViewV1 }) {
   );
 }
 
-/** A role's model as a button that opens the picker; plain words where nothing can change it. `last`: the row's chevron follows it. */
-function RoleModel({ role, open, disabled, last, onToggle }: {
+/** A role as a seat: its name and model. A click opens the picker; where nothing can change it, it is no button. */
+function RoleSeat({ role, open, disabled, onToggle }: {
   role: WorkflowScriptRoleViewV1;
   open: boolean;
   disabled: boolean;
-  last: boolean;
   onToggle?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
   const label = `${role.runtimeLabel} · ${role.modelLabel}${role.access === 'write' ? ', edits files' : ''}`;
-  const unavailable = role.unavailable ? '' : undefined;
-  if (!onToggle) return <span className="wf-plan-model" data-unavailable={unavailable} title={label}>{role.modelLabel}{!last && ','}</span>;
   return (
-    <button
-      type="button"
-      className="wf-plan-model"
-      data-testid="workflow-plan-model"
+    <Seat
+      size="s"
+      className="wf-seat"
+      mark={null}
+      lead={<ModelAvatar small runtimeId={role.runtimeId} label={role.runtimeLabel} />}
+      sub={role.modelLabel}
+      corner={onToggle ? <ChevronDownIcon size="sm" /> : undefined}
+      data-testid={onToggle ? 'workflow-plan-model' : 'workflow-plan-role'}
       data-role={role.key}
-      data-unavailable={unavailable}
-      data-picker-toggle
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      aria-label={`${role.key}: ${label}${role.unavailable ? ', not available now' : ''}. Change model`}
-      title={`${label} · click to change`}
-      disabled={disabled}
-      onClick={onToggle}
+      data-unavailable={role.unavailable ? '' : undefined}
+      data-picker-toggle={onToggle ? '' : undefined}
+      button={onToggle && {
+        'aria-haspopup': 'dialog',
+        'aria-expanded': open,
+        'aria-label': `${role.key}: ${label}${role.unavailable ? ', not available now' : ''}. Change model`,
+        title: `${label} · click to change`,
+        disabled,
+        onClick: onToggle,
+      }}
     >
-      {role.modelLabel}{last ? <ChevronDownIcon size="sm" /> : ','}
-    </button>
+      {role.key}
+    </Seat>
   );
 }
 
 /** What a step does, as its own sentence: a detail may be written to follow its models' names ("drafts the design"). */
-function stepSays(phase: { title: string; detail?: string }): string {
-  const text = phase.detail ?? phase.title;
-  return text.charAt(0).toUpperCase() + text.slice(1);
+function stepSays(detail: string): string {
+  return detail.charAt(0).toUpperCase() + detail.slice(1);
 }
 
 /** A plan that never starts (cancelled, or replaced by a later one): one quiet row, as a finished run's. */
@@ -196,39 +201,37 @@ export function WorkflowPlanCard({ run, identity, commands, pending, error, read
   const waits = plan.startRequested ? <span role="status">{WORKFLOW_START_REQUESTED_LABEL}</span>
     : plan.needsStart && <span data-testid="workflow-plan-why">{plan.needsStart}</span>;
   return (
-    <article className="chat-ground wf-chat wf-plan" data-testid="workflow-plan-card" data-phase="proposed" data-start-requested={plan.startRequested} data-revision={plan.planRevision}
+    <article className="chat-ground seat-ground wf-chat wf-plan" data-testid="workflow-plan-card" data-phase="proposed" data-start-requested={plan.startRequested} data-revision={plan.planRevision}
       aria-label={`Workflow plan ${run.name}${plan.startRequested ? '' : ', needs your Start'}`} data-tap-target="true">
-      <div className="wf-chat-rows">
-        <WorkRow className="wf-chat-title" mark={plan.startRequested ? 'pending' : 'waiting'} spoken={plan.startRequested ? '' : 'Needs you'}
-          second={waits} secondTone={plan.startRequested ? 'muted' : 'waiting'}>
-          <span role="heading" aria-level={3}>{workflowDisplayName(run.name)}</span>
-        </WorkRow>
-        <ol className="wf-plan-steps">
-          {plan.phases.map((phase, step) => {
-            const models = (phase.agents ?? []).flatMap((key) => roles.get(key) ?? []);
-            return (
-              <li key={`${step}:${phase.title}`} data-testid="workflow-plan-step">
-                <WorkRow mark="pending" spoken="" end={models.length > 0 ? models.map((role, index) => (
-                  <RoleModel
-                    key={role.key}
+      <div className="seat-ground__head">
+        <span className="wf-head__mark" data-mark={plan.startRequested ? 'pending' : 'waiting'}><MarkIcon mark={plan.startRequested ? 'pending' : 'waiting'} /></span>
+        {!plan.startRequested && <span className="sr-only">Needs you: </span>}
+        <span role="heading" aria-level={3} className="wf-head__name">{workflowDisplayName(run.name)}</span>
+      </div>
+      {waits && <p className="wf-line" data-tone={plan.startRequested ? undefined : 'waiting'}>{waits}</p>}
+      <div className="wf-cols" role="list" style={{ '--wf-cols': Math.min(MAX_COLUMNS, plan.phases.length) } as React.CSSProperties}>
+        {plan.phases.map((phase, step) => (
+          <div key={`${step}:${phase.title}`} role="listitem" data-testid="workflow-plan-step">
+            <StageColumnFrame name={phase.title}>
+              {phase.detail && <p className="wf-plan-says" title={stepSays(phase.detail)}>{stepSays(phase.detail)}</p>}
+              {(phase.agents ?? []).flatMap((key) => roles.get(key) ?? []).map((role) => (
+                <div key={role.key} data-role-seat="">
+                  <RoleSeat
                     role={role}
-                    last={index === models.length - 1}
                     open={picker?.role === role.key && picker.step === step}
                     disabled={busy}
                     onToggle={controls ? (event) => {
-                      // The picker hangs under the model's step, as wide as the step.
-                      const anchor = event.currentTarget.closest<HTMLElement>('li') ?? event.currentTarget;
+                      // The picker hangs under the seat, and finds its way back to it.
+                      const anchor = event.currentTarget.closest<HTMLElement>('[data-role-seat]') ?? event.currentTarget;
                       setPicker((value) => (value?.role === role.key && value.step === step ? null : { role: role.key, step, anchor }));
                     } : undefined}
                   />
-                )) : undefined}>
-                  {stepSays(phase)}
-                </WorkRow>
-                {picker?.step === step && <MenuPresence>{pickerFor(picker.role, picker.anchor)}</MenuPresence>}
-              </li>
-            );
-          })}
-        </ol>
+                </div>
+              ))}
+            </StageColumnFrame>
+            {picker?.step === step && <MenuPresence>{pickerFor(picker.role, picker.anchor)}</MenuPresence>}
+          </div>
+        ))}
       </div>
       {startBlocked && !plan.startRequested && (
         <p className="wf-line" data-tone="waiting" role="status">

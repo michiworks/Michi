@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { botsOf, taskMap, topTask, type WorkTaskDto } from 'michi-shared';
 import { useNow } from '../../../../hooks/useNow';
 import { dispatchBotRoute } from '../../../../state/bots/botRoute';
+import { useBotMachineOf } from '../../../../state/bots/botMachines';
 import { useShownInBotMode } from '../../../../state/bots/botModeShown';
 import { useBotProfiles, useTaskTree } from '../../../../state/bots/workHooks';
 import { reloadWork, workActions, type WorkTreeEntry } from '../../../../state/bots/workStore';
@@ -9,7 +10,7 @@ import { useChatActions, useOptionalChatProjects } from '../../../../state/chatS
 import { Button } from '../../../ui/controls';
 import { SkeletonList } from '../../../ui/Loading';
 import { CloseIcon } from '../../icons';
-import { BotComposer, type BotMessage } from './BotComposer';
+import { BotComposer, OfflineComposer, type BotMessage } from './BotComposer';
 import { BackAction, TaskPage } from './TaskPage';
 import { answerQuestion, reasonOf, taskDraftKey, useSaying } from './taskTalk';
 import { botOf, questionsOf, subtree } from './taskStepsView';
@@ -105,6 +106,7 @@ function Open({ tree, top, stepId, onOpenConversation, onBack, onClose }: Omit<B
   const at = useNow(60_000);
   const { createBlankChild } = useChatActions();
   const workspace = useOptionalChatProjects()?.projects.find((project) => project.id === top.workspaceId) ?? null;
+  const machine = useBotMachineOf(top.id);
   const [picked, setPicked] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const { heard, say: sayTo } = useSaying(setProblem);
@@ -141,8 +143,10 @@ function Open({ tree, top, stepId, onOpenConversation, onBack, onClose }: Omit<B
       composer={(
         <>
           {problem && <p className="task-page__problem" role="alert">{problem}</p>}
-          <BotComposer nodeId={taskDraftKey(top.id)} workspace={workspace} placeholder={question ? 'Or say it your way' : `Message ${botOf(bots, to).name}`}
-            onSend={say} to={team.length > 1 ? { bots: team, value: to, onPick: setPicked } : undefined} />
+          {machine.offline ? <OfflineComposer machine={machine} /> : (
+            <BotComposer nodeId={taskDraftKey(top.id)} workspace={workspace} placeholder={question ? 'Or say it your way' : `Message ${botOf(bots, to).name}`}
+              onSend={say} to={team.length > 1 ? { bots: team, value: to, onPick: setPicked } : undefined} />
+          )}
         </>
       )} />
   );

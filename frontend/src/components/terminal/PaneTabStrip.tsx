@@ -34,7 +34,7 @@ export interface PaneTabZoom {
   onExit: () => void;
 }
 
-type TabKind = PaneItemKind | 'chat' | 'digest';
+type TabKind = PaneItemKind | 'chat';
 
 const KIND_GLYPH: Partial<Record<TabKind, string>> = {
   launcher: '+',
@@ -43,7 +43,6 @@ const KIND_GLYPH: Partial<Record<TabKind, string>> = {
   file: '▤',
   diff: '±',
   terminal: '>_',
-  digest: '§',
 };
 
 function TabIcon({ kind, status, temporary, agentRun }: { kind: TabKind; status: string; temporary: boolean; agentRun?: string }) {

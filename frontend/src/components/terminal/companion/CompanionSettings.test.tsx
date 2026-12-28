@@ -139,7 +139,7 @@ describe('Settings › <name>', () => {
     expect(document.querySelector('.settings-section__intro')).toBeNull();
     expect(document.body.textContent).not.toMatch(/meta agent/i);
     expect(document.body.textContent).not.toMatch(/\bCompanion\b/);
-    expect((within(section('Robin')).getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Robin');
+    expect((within(section('Robin settings')).getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Robin');
   });
 
   it('shows every setting Settings search names on this page, by the same name', async () => {
@@ -175,19 +175,23 @@ describe('Settings › <name>', () => {
 
   it('puts the switch that turns it on and off first, above Name, and Memory after the switches', () => {
     render(<CompanionSettings />);
-    const labels = [...section('Robin').querySelectorAll('.settings-row__label')].map((label) => label.textContent);
-    expect(labels).toEqual(['Robin', 'Name', 'Auto-continue your chats', 'Memory']);
-    expect(row('Robin').querySelector('.info-tip')).toBeNull();
+    const labels = (name: string) => [...section(name).querySelectorAll('.settings-row__label')].map((label) => label.textContent);
+    expect(labels('Robin')).toEqual(['Robin']);
+    expect(labels('Robin settings')).toEqual(['Name', 'Auto-continue your chats', 'Memory']);
+    expect(section('Robin').compareDocumentPosition(section('Robin settings')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('says what it is doing beside its name only while it is on', () => {
+  it('says what it is doing and when it last checked, or Off', () => {
     resetCompanionStoreForTests({ snapshot: named({ settings: { ...base.settings, paused: false } }) });
+    const state = () => row('Robin').querySelector('.companion-hero__state')?.textContent;
     const view = render(<CompanionSettings />);
-    expect(row('Robin').querySelector('.settings-row__status')?.textContent).toMatch(/^Watching · /);
+    expect(state()).toBe('Watching');
+    expect(row('Robin').textContent).toMatch(/Checked |Not checked yet/);
     view.unmount();
     resetCompanionStoreForTests({ snapshot: named({ settings: { ...base.settings, paused: true } }) });
     render(<CompanionSettings />);
-    expect(row('Robin').querySelector('.settings-row__status')?.textContent).toBe('Off');
+    expect(state()).toBe('Off');
+    expect(row('Robin').textContent).toContain('Changes below apply when it’s on.');
   });
 
   it('turns Auto-continue your chats on with one row, off by default', () => {

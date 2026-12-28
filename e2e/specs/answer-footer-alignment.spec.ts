@@ -244,18 +244,18 @@ test('on a phone the folded suggestions keep a toggle under a collaboration fold
 });
 
 // Owner 2026-12-15 (mocks/subagents-done-recede, B): all Done, the meta line counts them.
-test('a roster that is all Done is a part of the meta line, its diamond on the text', async ({ page }) => {
+test('a roster that is all Done is a part of the meta line, its face on the text', async ({ page }) => {
   const pane = await boot(page, 'airy', done);
   await expect(pane.getByTestId('at-work-card')).toHaveCount(0);
   const count = pane.locator('.t-answer-meta [data-testid="message-subagents-meta"]');
   await expect(count).toHaveText('1 agent');
   const m = await count.evaluate((button) => {
     const svg = button.querySelector('svg')!.getBoundingClientRect();
-    const text = button.querySelector('span')!.getBoundingClientRect();
+    const text = button.lastElementChild!.getBoundingClientRect();
     const time = button.closest('.t-answer-meta__text')!.querySelector('.t-answer-meta__part')!.getBoundingClientRect();
-    return { diamond: svg.top + svg.height / 2, text: text.top + text.height / 2, time: time.top + time.height / 2 };
+    return { face: svg.top + svg.height / 2, text: text.top + text.height / 2, time: time.top + time.height / 2 };
   });
-  expect(Math.abs(m.diamond - m.text), JSON.stringify(m)).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(m.face - m.text), JSON.stringify(m)).toBeLessThanOrEqual(1.5);
   expect(Math.abs(m.text - m.time), JSON.stringify(m)).toBeLessThanOrEqual(1);
   // The latest answer's line stays shown with a mouse while it counts the roster (2026-12-15).
   await page.mouse.move(5, 5);

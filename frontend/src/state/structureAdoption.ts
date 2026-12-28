@@ -9,15 +9,14 @@ import { serializedEdgeId } from './edgeIds';
  * Edge ids are serialized ids (serializedEdgeId).
  */
 
-/** Serialized row columns a re-read compares with what this window last confirmed. */
-export type WorkspaceGuardField = 'name' | 'deleted_at' | 'archived_at' | 'pinned_at' | 'settings';
+/** Fields a re-read compares with what this window last confirmed: row columns, and the settings keys each on its own. */
+export type WorkspaceGuardField = 'name' | 'deleted_at' | 'archived_at' | 'pinned_at' | 'cwd' | 'folders' | 'instructions' | 'aiGlobalContext';
 export type TreeGuardField = 'name' | 'archived_at' | 'pinned_at' | 'root_node_id';
 export type NodeGuardField = 'title' | 'parent_node_id' | 'deleted_at' | 'deletion_group_id' | 'trim_snapshot' | 'pinned_at';
 
 export const WORKSPACE_ADOPTED_FIELDS = [
   ['name', 'name'], ['deletedAt', 'deleted_at'], ['archivedAt', 'archived_at'], ['pinnedAt', 'pinned_at'],
-  // Instructions live in the settings blob: an unsaved local change to any of it keeps them.
-  ['instructions', 'settings'],
+  ['cwd', 'cwd'], ['folders', 'folders'], ['instructions', 'instructions'], ['aiGlobalContext', 'aiGlobalContext'],
 ] as const satisfies ReadonlyArray<readonly [keyof Project, WorkspaceGuardField]>;
 export const TREE_ADOPTED_FIELDS = [
   ['name', 'name'], ['archivedAt', 'archived_at'], ['pinnedAt', 'pinned_at'], ['rootNodeId', 'root_node_id'],
@@ -49,7 +48,7 @@ export interface StructureAdoption {
   /** When the backend read behind it began: what it brings was durable by then. */
   readStartedAt: number;
   /** Workspace fields taken from the backend; a present key with `undefined` clears the field. */
-  workspace?: Partial<Pick<Project, 'name' | 'deletedAt' | 'archivedAt' | 'pinnedAt' | 'instructions' | 'activeTreeId'>>;
+  workspace?: Partial<Pick<Project, (typeof WORKSPACE_ADOPTED_FIELDS)[number][0] | 'activeTreeId'>>;
   trees?: readonly AdoptedTree[];
   removedTreeIds?: readonly string[];
   chatIds?: readonly string[];
@@ -172,7 +171,7 @@ export function rebaseOnAdoption(
     // As hydration does: the rendered workspace is the clean baseline.
     const nodes = { ...prevNodes };
     for (const nodeId of cur.chatIds) if (curNodes[nodeId]) nodes[nodeId] = curNodes[nodeId];
-    landed.workspaceFields = ['name', 'deletedAt', 'archivedAt', 'pinnedAt', 'instructions', 'activeTreeId'];
+    landed.workspaceFields = [...WORKSPACE_ADOPTED_FIELDS.map(([field]) => field), 'activeTreeId'];
     landed.trees = cur.trees.map((tree) => ({ tree, fields: TREE_ADOPTED_FIELDS.map(([field]) => field), isNew: true }));
     landed.nodes = cur.chatIds.flatMap((nodeId) => (curNodes[nodeId]
       ? [{ node: curNodes[nodeId], fields: [], isNew: true }]

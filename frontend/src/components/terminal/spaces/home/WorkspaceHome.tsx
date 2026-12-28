@@ -21,7 +21,7 @@ import { formatMichiAgo } from '../../content/michiFormat';
 import { CompanionGlyph } from '../../companion/CompanionGlyph';
 import { ChatIcon, ChevronRightIcon, DocIcon, PlusIcon } from '../../icons';
 import { useHomeNavigation } from './useHomeNavigation';
-import { NewChatSheetSlot, PageProgressCards, type SpaceConversationScope } from './homeLinks';
+import { NewChatSheetSlot, type SpaceConversationScope } from './homeLinks';
 import { useSpacesHomeSections } from './homeCounts';
 import { useCompanionName } from '../../../../state/companion/companionName';
 import '../../content/home/michiHome.css';
@@ -268,7 +268,6 @@ function WorkspaceHomeContent({ workspaceId, backendConnectionId, onOpenPage }: 
           </div>
         ) : <>
           {source && <div className="spaces-home-source"><CompanionGlyph size={12} /><span>{source}</span></div>}
-          <PageProgressCards scope={scope} />
           {home.data && blocks.length === 0 && firstRunActive && <FirstRunPending run={run} name={name} onRetry={() => { void retrySpacesFirstRunNow(backendConnectionId, workspaceId); }} />}
           {home.data && blocks.length === 0 && !firstRunActive && (nothingRecent
             ? <p className="spaces-home-muted" role="status">

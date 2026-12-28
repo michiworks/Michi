@@ -20,7 +20,7 @@ import { bindPendingPrimaryAgent, type AgentStatus, type TreeMessagePage } from 
 import { firstBranchProfile } from './nodeBindingResolution';
 import { scopeScheduledJobRunEvent, scopeScheduledJobsChangedEvent } from '../services/api/scheduledJobs';
 import { DeferredToolCalls, DeferredToolCallsContext } from './deferredToolCalls';
-import { activeTreeRootNodeId, findTreeIdForNode, descendants, resolveBranchParent, isBranchEdge, MERGE_ONE_THREAD } from './tree';
+import { activeTreeRootNodeId, findTreeIdForNode, descendants, isBranchEdge, MERGE_ONE_THREAD } from './tree';
 import { useMessageHistory, type MessageHistoryActions } from './useMessageHistory';
 import { PaneShownContext } from '../hooks/paneShown';
 export { activeTreeRootNodeId } from './tree';
@@ -51,8 +51,6 @@ import { notifyPageChanged } from './pages/pageEvents';
 import { readPageDirectory } from './pages/pageDirectory';
 import { resolvePageReferences, withPageReferences } from './pageMentionContext';
 import type { PageReference } from './contextBudget';
-import { useDigestOrchestration } from './digestOrchestration';
-import { visibleDigestMarkdown } from './digest';
 import { buildSubtreeContextBlocks } from './mergePreamble';
 import { paneAfterClose, usePaneState } from './paneState';
 import { WINDOW_ID } from '../config/windowIdentity';
@@ -435,20 +433,6 @@ function buildMergeContextBlock(source: ChatNodeState | undefined): string | nul
   return `=== Source: ${title} ===\n${visibleText}`;
 }
 
-/**
- * Build a preamble block from a digest node. Used when a chat is branched off
- * a digest (e.g. "explore" on an open thread, or follow-up question from the
- * digest pane) — without this the new session would inherit no context since
- * digests have no chatId of their own.
- */
-function buildDigestContextBlock(source: ChatNodeState | undefined): string | null {
-  if (!source || source.kind !== 'digest' || !source.digest) return null;
-  const title = source.title || 'Workspace digest';
-  const content = visibleDigestMarkdown(source.digest.content ?? '');
-  if (!content) return null;
-  return `=== Digest: ${title} ===\n${content}`;
-}
-
 /** Return the nodeIds of every peer connected to `nodeId` via a 'link' edge. */
 /**
  * An agent saved, updated or removed an Artifact that is a page (unified
@@ -489,16 +473,16 @@ function linkedPeersOf(
 }
 
 /**
- * The trashed nodes, sorted and joined. In a hook of its own because no
+ * The nodes no pane may show (trashed, or a legacy digest), sorted and joined. In a hook of its own because no
  * closure in ChatProvider may capture `nodes`: all of a render's closures
  * share one scope, so the callbacks memoized from an earlier render would keep
  * that render's whole map, with every message then loaded, for as long as
  * they last. They read nodesRef instead.
  */
-function useDeletedNodeIdsKey(nodes: Record<string, ChatNodeState>): string {
+function usePanelessNodeIdsKey(nodes: Record<string, ChatNodeState>): string {
   return useMemo(() => {
     const ids: string[] = [];
-    for (const id in nodes) if (nodes[id]?.deletedAt) ids.push(id);
+    for (const id in nodes) if (nodes[id]?.deletedAt || nodes[id]?.kind === 'digest') ids.push(id);
     return ids.sort().join(',');
   }, [nodes]);
 }
@@ -596,9 +580,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     setViewMode,
     retainProjectPaneKeys,
     setPaneSlot,
-    restorePaneInSlot,
-    ensurePaneSlot,
-    openPaneInTree,
+    restorePaneInSlot: restorePaneInSlotState,
+    ensurePaneSlot: ensurePaneSlotState,
+    openPaneInTree: openPaneInTreeState,
     appendPaneInTree,
     prunePaneIds,
   } = usePaneState({ projects, activeProjectId, singlePage: prefs.singlePageMode });
@@ -746,7 +730,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     // Keep activeTreeId in sync with focus so the sidebar's ThreadRow active
     // visual never lingers on a tree whose node is no longer focused. If the
     // focused node belongs to a tree, activate that tree. Nodes outside any
-    // tree (digest, merge) resolve to null — don't deactivate the current tree.
+    // tree (a merge) resolve to null — don't deactivate the current tree.
     if (!id) return;
     setProjects((prev) => {
       const owning = prev.find((p) => p.chatIds.includes(id));
@@ -820,16 +804,16 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // EFFECT only re-fires when the trashed set actually changes; `prunePaneIds`
   // is additionally a no-op (no setState) when none of those ids are open.
   // The scan itself can't gate on the structural-version channel: not every
-  // setNodes writer (a digest's or a purged workspace's removal) bumps
+  // setNodes writer (a purged workspace's removal) bumps
   // structureVersion, so gating there could miss deletions. It runs in
   // ChatProvider's render (which already commits per RAF frame while
   // streaming), adding only an allocation-free O(nodeCount) read loop — not the
   // channel-mutating per-chunk work the structural fast-path guards against.
-  const deletedIdsKey = useDeletedNodeIdsKey(nodes);
+  const panelessIdsKey = usePanelessNodeIdsKey(nodes);
   useEffect(() => {
-    if (!deletedIdsKey) return;
-    prunePaneIds(new Set(deletedIdsKey.split(',')));
-  }, [deletedIdsKey, prunePaneIds]);
+    if (!panelessIdsKey) return;
+    prunePaneIds(new Set(panelessIdsKey.split(',')));
+  }, [panelessIdsKey, prunePaneIds]);
 
   const theme: Theme = DARK_PALETTES.has(prefs.terminalPalette) ? 'dark' : 'light';
 
@@ -843,8 +827,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
    *  but can use its durable history instead of uploading the transcript again. */
   const boundSessionsRef = useRef<Set<string>>(new Set());
   const boundSessionAtRef = useRef(new Map<string, number>());
-  /** Blank branches of a digest: the digest their first session takes as context. */
-  const branchContextFromRef = useRef(new Map<string, string>());
   const backgroundTransportRef = useRef<Map<string, ReturnType<typeof createBackgroundTurnTransport>>>(new Map());
   // Direct replay streams installed after a renderer reload. Kept separate
   // from normal prompt cancel fns so re-rendering cannot open duplicate SSE
@@ -1049,18 +1031,35 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     }
   }, [closePaneState, focusedNodeId, focusedPane, openPanes, removePaneItem, slotPanes, viewPane]);
 
+  // A summary node of the removed Digest feature opens in no pane, whatever
+  // names it (a link, the tree it roots, a page of the app, an Undo): every way
+  // into a pane list below refuses it, and one already open closes
+  // (usePanelessNodeIdsKey).
+  const isLegacyDigest = useCallback((paneId: string) => nodesRef.current[paneId]?.kind === 'digest', []);
   const openPane = useCallback((paneId: string) => {
+    if (isLegacyDigest(paneId)) return;
     openPaneState(paneId);
     viewPane(paneId);
-  }, [openPaneState, viewPane]);
+  }, [isLegacyDigest, openPaneState, viewPane]);
+  const openPaneInTree = useCallback((projectId: string, treeId: string | null, paneId: string) => {
+    if (!isLegacyDigest(paneId)) openPaneInTreeState(projectId, treeId, paneId);
+  }, [isLegacyDigest, openPaneInTreeState]);
+  const ensurePaneSlot = useCallback((projectId: string, treeId: string, rootNodeId: string) => {
+    if (!isLegacyDigest(rootNodeId)) ensurePaneSlotState(projectId, treeId, rootNodeId);
+  }, [isLegacyDigest, ensurePaneSlotState]);
+  const restorePaneInSlot = useCallback((slot: { projectId: string; treeId: string | null }, paneId: string, index: number, focused: boolean) => {
+    if (!isLegacyDigest(paneId)) restorePaneInSlotState(slot, paneId, index, focused);
+  }, [isLegacyDigest, restorePaneInSlotState]);
   const focusPane = useCallback((paneId: string) => {
+    if (isLegacyDigest(paneId)) return;
     focusPaneState(paneId);
     viewPane(paneId);
-  }, [focusPaneState, viewPane]);
+  }, [focusPaneState, isLegacyDigest, viewPane]);
   const zoomPane = useCallback((paneId: string | null) => {
+    if (paneId !== null && isLegacyDigest(paneId)) return;
     zoomPaneState(paneId);
     if (paneId !== null) viewPane(paneId);
-  }, [zoomPaneState, viewPane]);
+  }, [isLegacyDigest, zoomPaneState, viewPane]);
 
   // `dispatch` keeps nodesRef.current up-to-date synchronously for the
   // reducer path, and structural setNodes callers must do the same before
@@ -1107,7 +1106,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   });
   const {
     runWorkspaceMutation, noteRemoteTreePage, noteBackendInstalled, pendingBackendDeletes, noteArtifactNamed, probeArtifacts,
-    noteConnectionRecovered, adoptBackendStructure, structureGuards, workspacesBusy, whenWorkspacesSettled,
+    noteConnectionRecovered, adoptBackendStructure, recordTrashOperation, structureGuards, workspacesBusy, whenWorkspacesSettled,
     hydrationError, retryHydration,
   } = useWorkspacePersistence({
     projects,
@@ -1292,7 +1291,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   const nodeBusy = useCallback((nodeId: string) => !!cancelFns.current[nodeId] || commandsInFlightRef.current.has(nodeId), []);
   /** A send has left the composer: it may still be waiting, with nothing in the node yet. */
   const sendUnderway = useCallback((nodeId: string) => !!cancelFns.current[nodeId] || preparingSends.current.has(nodeId), []);
-  // A waiting send, an export or a digest reads other nodes' histories when it goes on: all stay until it did.
+  // A waiting send or an export reads other nodes' histories when it goes on: all stay until it did.
   const nodeInUse = useCallback((nodeId: string) => nodeSubscribersRef.current.has(nodeId) || nodeBusy(nodeId)
     || recoveredForegroundReplayRef.current.has(nodeId) || dirtyDraftNodeIdsRef.current.has(nodeId)
     || preparingSends.current.size > 0 || completingHistory(), [nodeBusy, completingHistory]);
@@ -1743,6 +1742,14 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // action to clear every unread chat thread at once.
   const markAllRead = useCallback(() => {
     dispatch({ type: 'mark-all-read', viewedAt: Date.now() });
+  }, [dispatch]);
+
+  // At least the failure's own time: that is its backend's clock (useFailureSeen.ts).
+  const markFailuresSeen = useCallback((nodeIds: readonly string[]) => {
+    for (const nodeId of nodeIds) {
+      const failedAt = nodesRef.current[nodeId]?.errorCompletedAt;
+      if (failedAt !== undefined) dispatch({ type: 'node-viewed', nodeId, viewedAt: Math.max(Date.now(), failedAt) });
+    }
   }, [dispatch]);
 
   const renameNodeRaw = useCallback(
@@ -2347,13 +2354,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         .filter((b): b is string => !!b);
 
       const parentNode = n.parentNodeId ? nodesRef.current[n.parentNodeId] : undefined;
-      // Digest parents have no chatId — create a fresh/compatible session and
-      // inject the digest content as a preamble block instead. When the caller
-      // re-anchored the branch edge (a branch of a digest hangs under the
-      // originating tree's root), registration keeps the digest as first-send context.
-      const parentChatId = parentNode && parentNode.kind !== 'digest'
-        ? parentNode.chatId ?? undefined
-        : undefined;
+      const parentChatId = parentNode?.chatId ?? undefined;
       const cwd = owningProject?.cwd;
       const mergeContextsFromMerge = buildSubtreeContextBlocks(
         n.mergeSources ?? [],
@@ -2361,16 +2362,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         owningProject?.edges ?? [],
         (id) => !nodesRef.current[id]?.deletedAt,
       );
-      if (n.chatId) branchContextFromRef.current.delete(nodeId);
-      const contextFromNodeId = branchContextFromRef.current.get(nodeId);
-      const digestSourceNode = contextFromNodeId
-        ? nodesRef.current[contextFromNodeId]
-        : parentNode;
-      const digestParentBlock = buildDigestContextBlock(digestSourceNode);
-      // Both merge sources and fresh link peers feed the same preamble slot;
-      // a digest parent contributes its summary content the same way.
+      // Both merge sources and fresh link peers feed the same preamble slot.
       const mergeContexts = [
-        ...(digestParentBlock ? [digestParentBlock] : []),
         ...mergeContextsFromMerge,
         ...peerBlocks,
       ];
@@ -2702,28 +2695,24 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     // A blank branch has nothing to branch from: a branch of it hangs where
     // it does, from the same message, so a blank branch never has branches
     // (isVisibleConversationNode hides it, and a hidden row hides its own).
-    let fromBlank: { anchorMessageId?: string; contextFromNodeId?: string } | undefined;
+    let fromBlank: { anchorMessageId?: string } | undefined;
     while (isBlankBranch(source) && source.parentNodeId && nodesRef.current[source.parentNodeId]) {
       const blankId = source.nodeId;
       fromBlank = {
         anchorMessageId: project?.edges.find((edge) => isBranchEdge(edge) && edge.target === blankId)?.anchorMessageId,
-        contextFromNodeId: fromBlank?.contextFromNodeId ?? branchContextFromRef.current.get(blankId),
       };
       source = nodesRef.current[source.parentNodeId];
     }
-    const branch = resolveBranchParent(source.nodeId, project, nodesRef.current);
-    if (!branch) throw new Error('No chat to branch from');
-    const contextFromNodeId = branch.contextFromNodeId ?? fromBlank?.contextFromNodeId;
-    return { branchParentNodeId: branch.branchParentNodeId, ...(contextFromNodeId ? { contextFromNodeId } : {}), projectId: source.projectId, fromBlank };
+    if (source.kind !== 'chat') throw new Error('No chat to branch from');
+    return { branchParentNodeId: source.nodeId, projectId: source.projectId, fromBlank };
   }, []);
 
   const registerBranches = useCallback((branch: ReturnType<typeof branchFrom>, childIds: string[], opts?: CreateChildChatOptions) => {
-    const { projectId, branchParentNodeId, contextFromNodeId } = branch;
+    const { projectId, branchParentNodeId } = branch;
     // A branch of a blank branch starts from where that one did (branchFrom).
     const anchorMessageId = branch.fromBlank ? branch.fromBlank.anchorMessageId : opts?.anchorMessageId;
     for (const nodeId of childIds) {
       if (opts?.primaryAgent) bindPendingPrimaryAgent(nodeId, { workspaceId: projectId, ...opts.primaryAgent });
-      if (contextFromNodeId) branchContextFromRef.current.set(nodeId, contextFromNodeId);
       dispatch({ type: 'create', nodeId, projectId, parentNodeId: branchParentNodeId, modeId: opts?.primaryAgent ? undefined : opts?.modeId });
     }
     const createdAt = Date.now();
@@ -2764,15 +2753,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       return nodeId;
     },
     [branchFrom, newNodeId, registerBranches],
-  );
-
-  const sameTree = useCallback(
-    (a: string, b: string) => {
-      const project = projects.find((p) => p.chatIds.includes(a) && p.chatIds.includes(b));
-      if (!project) return false;
-      return findTreeIdForNode(a, project) === findTreeIdForNode(b, project);
-    },
-    [projects],
   );
 
   const createMergedChat = useCallback(
@@ -3392,18 +3372,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     [branchFrom, newNodeId, registerBranches, startStream],
   );
 
-  const { createDigest, refreshDigest, setDigestPrompt, markDigestViewed, deleteDigest } = useDigestOrchestration({
-    projects,
-    dispatch,
-    nodesRef,
-    setProjects,
-    setNodes,
-    bumpStructureVersion,
-    sameTree,
-    newNodeId,
-    ensureCompleteHistory,
-  });
-
   /** Open and focus a non-chat pane (a new item, or a registered one by id) in
    *  `slot`, else the item's own, then show the Dashboard. The slot is explicit
    *  because a workspace switch earlier in this tick has not rendered yet. */
@@ -3674,7 +3642,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       return paneId;
     }
 
-    const anchorNodeId = launcher.anchorNodeId && resolveBranchParent(launcher.anchorNodeId, project, nodesRef.current)
+    const anchorNodeId = launcher.anchorNodeId && nodesRef.current[launcher.anchorNodeId]?.kind === 'chat'
       ? launcher.anchorNodeId
       : activeTreeRootNodeId(project);
     if (!anchorNodeId) throw new Error('No chat is available to branch from');
@@ -3742,7 +3710,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     emptyTrash,
     emptyTrashAsync,
   } = useTrashActions({
-    projects,
+    projectsRef,
     nodesRef,
     cancelFns,
     setProjects,
@@ -3751,7 +3719,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     setFocusedPane,
     setFocusedNodeId: setFocusedNodeIdState,
     setSelection: setSelectionState,
-    trashTTLDays: prefs.trashTTLDays,
+    recordTrashOperation,
     activeTreeRootNodeId,
     syncPausedRef,
     bumpStructureVersion,
@@ -3818,6 +3786,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
    *  Dashboard. Shared by notifications and every in-app link or button whose
    *  click should take the user to a node. */
   const revealNode = useCallback((nodeId: string, opts?: { workspaceId?: string; messageId?: string }): boolean => {
+    if (isLegacyDigest(nodeId)) return false;
     window.focus();
     // The assistant's conversations live in its hidden workspace: they show
     // in the panel, never by switching to that workspace.
@@ -3853,7 +3822,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       && revealBotConversation(nodeId, { botId: nodesRef.current[nodeId]?.botId, messageId: opts?.messageId, ordinary: openAsPane })) return true;
     openAsPane();
     return true;
-  }, [activateTree, openPane, openPaneInTree, selectProject, setFocusedNodeId]);
+  }, [activateTree, isLegacyDigest, openPane, openPaneInTree, selectProject, setFocusedNodeId]);
   revealNodeRef.current = revealNode;
 
   // The user's actions as the app exposes them, each recording its undo on
@@ -4176,16 +4145,16 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     if (openPanes.length > 0) return;
     setFocusedNodeIdState(null);
     const root = activeTreeRootNodeId(project);
-    if (!root) {
-      // No active tree: leave the workspace-only slot free of chat nodes,
-      // including when every existing thread is archived or deleted.
+    if (!root || isLegacyDigest(root)) {
+      // No active tree, or a Digest's: leave the workspace-only slot free of
+      // chat nodes, including when every existing thread is archived or deleted.
       setOpenPanes([]);
       setFocusedPane(null);
       return;
     }
     setOpenPanes([root]);
     setFocusedPane(root);
-  }, [activeProjectId, projects, openPanes, setFocusedPane, setOpenPanes]);
+  }, [activeProjectId, isLegacyDigest, projects, openPanes, setFocusedPane, setOpenPanes]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId && !p.deletedAt) ?? null,
@@ -4373,12 +4342,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       setPaneWidth,
       fanoutBranches,
       openPanesSideBySide,
-      createDigest,
-      refreshDigest,
-      setDigestPrompt,
-      markDigestViewed,
       setComposerDraft,
-      deleteDigest,
       openArtifactPane,
       openLauncherPane,
       activateLauncherPane,
@@ -4452,6 +4416,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       unreadFilterOn,
       setUnreadFilterOn,
       markAllRead,
+      markFailuresSeen,
       renameNode,
       pinNode,
       unpinNode,
@@ -4513,12 +4478,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       setPaneWidth,
       fanoutBranches,
       openPanesSideBySide,
-      createDigest,
-      refreshDigest,
-      setDigestPrompt,
-      markDigestViewed,
       setComposerDraft,
-      deleteDigest,
       openArtifactPane,
       openLauncherPane,
       activateLauncherPane,
@@ -4592,6 +4552,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       unreadFilterOn,
       setUnreadFilterOn,
       markAllRead,
+      markFailuresSeen,
       renameNode,
       pinNode,
       unpinNode,
@@ -4661,7 +4622,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       bulkArchiveTrees,
       bulkDeleteTrees,
       setFocusedNodeId,
-      createDigest,
       resolvePermission,
       resolveUserInputRequest,
       skipUserInputRequest,
@@ -4693,6 +4653,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       updatePaneItem,
       setUnreadFilterOn,
       markAllRead,
+      markFailuresSeen,
       renameNode,
       pinNode,
       unpinNode,
@@ -4762,7 +4723,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       bulkArchiveTrees,
       bulkDeleteTrees,
       setFocusedNodeId,
-      createDigest,
       resolvePermission,
       resolveUserInputRequest,
       skipUserInputRequest,
@@ -4794,6 +4754,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       updatePaneItem,
       setUnreadFilterOn,
       markAllRead,
+      markFailuresSeen,
       renameNode,
       pinNode,
       unpinNode,
@@ -5060,7 +5021,7 @@ function useNodesSelection<T>(
  * each frame for the duration of a stream.
  *
  * Use this for selectors that read only structural fields (status, kind,
- * title, deletedAt/pinnedAt, markedReadAt/seenMessageIds, paneWidth, digest,
+ * title, deletedAt/pinnedAt, markedReadAt/seenMessageIds, paneWidth,
  * project edges) — never message text or block content. The
  * HIGH_FREQ_ACTIONS structural invariant (chatReducers.structural.test.ts)
  * guarantees those fields cannot change without advancing the version.

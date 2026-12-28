@@ -12,7 +12,6 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock('../services/api', () => ({
   fetchPersistenceCapabilities: vi.fn(() => new Promise(() => {})),
   fetchAllWorkspacesMeta: vi.fn(() => new Promise(() => {})),
-  fetchWorkspaces: vi.fn(),
   applyWorkspaceCommands: apiMocks.applyWorkspaceCommands,
 }));
 

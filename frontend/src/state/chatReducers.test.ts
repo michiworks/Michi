@@ -134,7 +134,7 @@ describe('reduceNodes mark-all-read', () => {
     expect(after.a).toBe(read);
   });
 
-  it('does not touch digest nodes (separate read model)', () => {
+  it('does not touch digest nodes left over from the removed feature', () => {
     const digest = makeNode({
       nodeId: 'd',
       kind: 'digest',

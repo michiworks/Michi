@@ -2,11 +2,14 @@ import { useCallback, useLayoutEffect, useRef, type DragEvent, type ReactNode, t
 import type { BotProfile } from 'michi-shared';
 import { usePhoneLayout } from '../../../../hooks/usePhoneLayout';
 import type { AttachmentRef } from '../../../../lib/composerAttachments';
+import type { BotMachine } from '../../../../state/bots/botMachines';
 import { expandMentions, type MentionRecord } from '../../../../lib/mentions';
 import { useUnsent } from '../../../../state/unsent';
 import LazyMentionEditor from '../../../LazyMentionEditor';
 import type { MentionEditorHandle } from '../../../MentionEditor';
+import { Button } from '../../../ui/controls';
 import { HoverTip } from '../../../ui/Popover';
+import { BaselineCloud } from '../../../WorkspaceLocation';
 import UploadProgressBar from '../../../UploadProgressBar';
 import { ComposerShell, type ComposerShellHandle, type ComposerShellProps } from '../../ComposerShell';
 import { PlusIcon } from '../../icons';
@@ -44,6 +47,19 @@ export interface BotComposerProps extends Pick<ComposerShellProps, 'position' | 
   dropRef?: RefObject<((files: File[]) => void) | null>;
 }
 
+/** In a composer's place while the Bot's machine is offline. What was typed waits in the one it stands for. */
+export function OfflineComposer({ machine: { name, connecting, reconnect }, shell }: {
+  machine: BotMachine;
+  shell?: Parameters<typeof BotComposerFrame>[0]['shell'];
+}) {
+  const label = `${name} is offline`;
+  return (
+    <BotComposerFrame label={label} shell={shell ?? { position: 'static' }} offline
+      field={<p className="bot-composer__offline" role="status"><BaselineCloud /><span>{label}</span></p>}
+      actions={<Button size="sm" variant="ghost" busy={connecting} busyLabel="Connecting…" onClick={reconnect}>Reconnect</Button>} />
+  );
+}
+
 interface Draft { value: string; mentions: MentionRecord[] }
 const EMPTY: Draft = { value: '', mentions: [] };
 const NO_ARTIFACTS: never[] = [];
@@ -53,7 +69,7 @@ const NO_ARTIFACTS: never[] = [];
  * is its owner's: BotComposer's here, the pane's in a conversation (TPane
  * `composer`).
  */
-export function BotComposerFrame({ label, shell, field, actions, faces, over, onAttach }: {
+export function BotComposerFrame({ label, shell, field, actions, faces, over, offline, onAttach }: {
   label: string;
   shell: Omit<ComposerShellProps, 'input' | 'toolbarLeft' | 'toolbarRight'> & RefAttributes<ComposerShellHandle>;
   field: ReactNode;
@@ -61,13 +77,15 @@ export function BotComposerFrame({ label, shell, field, actions, faces, over, on
   faces?: ReactNode;
   /** Floats above it: laid out from the shell's edge, so it follows the composer as it grows or a keyboard lifts it. */
   over?: ReactNode;
+  /** Nothing can be typed: no prompt. */
+  offline?: boolean;
   /** Where files are taken; only a phone, which can neither drop nor paste one, has a button for it. */
   onAttach?: () => void;
 }) {
   const phone = usePhoneLayout();
   const attach = phone && !!onAttach;
   return (
-    <div className="bot-composer" role="group" aria-label={label} data-attach={attach || undefined}>
+    <div className="bot-composer" role="group" aria-label={label} data-attach={attach || undefined} data-offline={offline || undefined}>
       <ComposerShell
         {...shell}
         preBlocks={<>{phone && faces}{shell.preBlocks}</>}

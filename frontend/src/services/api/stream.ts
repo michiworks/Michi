@@ -38,6 +38,7 @@ import {
   randomUuid,
   SCHEDULED_JOB_RUN_EVENT,
   SCHEDULED_JOBS_CHANGED_EVENT,
+  TURN_ERROR_CODES,
   WORKSPACE_STRUCTURE_CHANGED_EVENT,
 } from 'michi-shared';
 
@@ -181,8 +182,14 @@ export function streamMessage(
   let cancelledByUser = false;
   let waitingForTurn = false;
   let sawFirstByte = false;
+  // The POST's own failure while its turn is looked for: what to say when none is found.
+  let lostSend: { message: string; code: string } | null = null;
   const acceptEnvelope: NonNullable<StreamHandlers['onEnvelope']> = (envelope) => {
     if (cancelledByUser || handlers.onEnvelope?.(envelope) === false) return false;
+    if (lostSend) {
+      lostSend = null;
+      handlers.onRetryEnd?.({});
+    }
     // Rejected frames must not retarget cancellation or advance the replay cursor.
     if (envelope.turnId && envelope.turnId !== resumeTurnId) {
       resumeTurnId = envelope.turnId;
@@ -248,6 +255,8 @@ export function streamMessage(
     if (settled || terminalSeen) return;
     settled = true;
     clearWatchdog();
+    // No trace of the turn: the message may never have arrived. A restart that cut it short says so itself.
+    if (lostSend && code !== 'backend_restarted') ({ message, code } = lostSend);
     if (handlers.onErrorPayload) handlers.onErrorPayload({ message, ...(code ? { code } : {}), ...(resumeTurnId ? { turnId: resumeTurnId } : {}) });
     else if (code) handlers.onError?.(message, undefined, undefined, code);
     else handlers.onError?.(message);
@@ -366,20 +375,28 @@ export function streamMessage(
       // possible. Surface a terminal error rather than silently mixing feeds.
       settleError('stream closed before completion');
     } catch (err: any) {
-      // Only attempt foreground resume if we received a successful HTTP
-      // response (the turn was started on the backend). When the POST itself
-      // fails (409 turn-already-active, 404, etc.) the turn was never started
-      // and subscribing to it always 410s — surface the real error instead.
-      if (!terminalSeen && !cancelledByUser && sawFirstByte && resumeForeground()) return;
-      if (err?.name === 'AbortError') {
-        // A user/navigation abort finalizes as aborted. A watchdog abort with
-        // no stamped turn id cannot safely resume.
-        if (watchdogTimedOut) settleError('stream stalled — no data received', clientTurnId ? 'turn_outcome_unknown' : undefined);
-        else if (cancelledByUser) settleAborted();
-        else settleError('The connection changed before the turn outcome could be confirmed.', clientTurnId ? 'turn_outcome_unknown' : undefined);
-      } else {
-        settleError(err?.message || String(err), err?.code ?? (!err?.rejected && clientTurnId ? 'turn_outcome_unknown' : undefined));
+      if (cancelledByUser) {
+        if (err?.name === 'AbortError') settleAborted();
+        return;
       }
+      const message = watchdogTimedOut ? 'stream stalled — no data received'
+        : err?.name === 'AbortError' ? 'The connection changed before the turn outcome could be confirmed.'
+        : err?.message || String(err);
+      // An AbortError's own code is DOMException's number.
+      const code = typeof err?.code === 'string' ? err.code : !err?.rejected && clientTurnId ? 'turn_outcome_unknown' : undefined;
+      // A refusal means the turn never began (subscribing to it always 410s),
+      // unless it says this turn already did. Any other failure may have come
+      // after the turn began, and only this request follows it: the background
+      // feed drops this window's own turns. So its turn is looked for as after a
+      // response cut short, once the backend can be reached; it is never sent again.
+      if (!terminalSeen && (!err?.rejected || code === TURN_ERROR_CODES.alreadyBegan)) {
+        if (!sawFirstByte && code) {
+          lostSend = { message, code };
+          handlers.onRetryStart?.({});
+        }
+        if (resumeForeground()) return;
+      }
+      settleError(message, code);
     } finally {
       clearWatchdog();
     }

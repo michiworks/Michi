@@ -75,7 +75,7 @@ function TableLightbox({ sourceTable, onClose, onCopy, swapKey, copied, copyLabe
   // A notification's click opens its target over the pane this sits on.
   useEffect(() => leaveOverlaysEvent.subscribe(() => onClose()), [onClose]);
   // Escape is captured so TerminalShell's own Escape (clear selection / leave
-  // the Digest page) does not also fire in the same keypress.
+  // the Map) does not also fire in the same keypress.
   return (
     <ModalShell
       open

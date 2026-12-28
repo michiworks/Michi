@@ -13,7 +13,6 @@ function makeCtx(overrides: Partial<CommandContext> = {}): CommandContext {
     hasActiveProject: false,
     setPage: vi.fn(),
     fanoutFromSelection: vi.fn(),
-    digestFromSelection: vi.fn(),
     exportSelection: vi.fn(),
     clearSelection: vi.fn(),
     openChat: vi.fn(),
@@ -57,7 +56,7 @@ describe('buildCommands', () => {
     const ctx = makeCtx({ focusedChat, cancelStream });
     const commands = buildCommands(ctx);
     expect(commands[0]).toMatchObject({
-      id: 'chat.stop', group: 'this-chat', label: 'Stop reply', meta: 'Review the change',
+      id: 'chat.stop', group: 'this-chat', icon: 'stop', label: 'Stop reply', meta: 'Review the change',
     });
     expect(commands[0].keys).toBeUndefined();
     commands[0].run();
@@ -102,7 +101,7 @@ describe('buildCommands', () => {
     takeNewScheduledJobRequest();
     const setPage = vi.fn();
     const command = buildCommands(makeCtx({ hasActiveProject: true, setPage })).find((c) => c.id === 'scheduled.new')!;
-    expect(command).toMatchObject({ group: 'action', label: 'New scheduled job' });
+    expect(command).toMatchObject({ group: 'action', label: 'New scheduled job', icon: 'clock' });
     expect(rankCommands(buildCommands(makeCtx({ hasActiveProject: true })), 'new sched').map((c) => c.id)).toContain('scheduled.new');
     command.run();
     expect(setPage).toHaveBeenCalledWith('scheduled');
@@ -119,7 +118,7 @@ describe('buildCommands', () => {
     const ids = actions.map((c) => c.id);
     expect(ids[ids.indexOf('thread.new') + 1]).toBe('thread.new-temporary');
     const command = actions.find((c) => c.id === 'thread.new-temporary')!;
-    expect(command).toMatchObject({ label: 'New temporary chat' });
+    expect(command).toMatchObject({ label: 'New temporary chat', icon: 'ghost' });
     command.run();
     expect(createTemporaryChat).toHaveBeenCalledOnce();
     expect(buildCommands(makeCtx({ hasActiveProject: true })).some((c) => c.id === 'thread.new-temporary')).toBe(false);
@@ -131,27 +130,19 @@ describe('buildCommands', () => {
     const ids = actions.map((c) => c.id);
     expect(ids[ids.indexOf('thread.new-temporary') + 1]).toBe('action.terminal');
     const command = actions.find((c) => c.id === 'action.terminal')!;
-    expect(command).toMatchObject({ label: 'Open terminal', keys: expect.stringMatching(/`$/) });
+    expect(command).toMatchObject({ label: 'Open terminal', icon: 'terminal', keys: expect.stringMatching(/`$/) });
     command.run();
     expect(openTerminal).toHaveBeenCalledOnce();
     expect(buildCommands(makeCtx({ hasActiveProject: true })).some((c) => c.id === 'action.terminal')).toBe(false);
     expect(buildCommands(makeCtx({ openTerminal })).some((c) => c.id === 'action.terminal')).toBe(false);
   });
 
-  it('adds weave/digest/export/clear when selection has ≥2 items', () => {
-    const cmds = buildCommands(makeCtx({ hasActiveProject: true, digestEnabled: true, selection: new Set(['n1', 'n2']) }));
+  it('adds weave/export/clear when selection has ≥2 items', () => {
+    const cmds = buildCommands(makeCtx({ hasActiveProject: true, selection: new Set(['n1', 'n2']) }));
     const actionIds = cmds.filter((c) => c.group === 'action').map((c) => c.id);
     expect(actionIds).toEqual(expect.arrayContaining([
-      'action.weave', 'action.digest', 'action.export', 'action.clear',
+      'action.weave', 'action.export', 'action.clear',
     ]));
-  });
-
-  it('offers no Digest command while Settings › Digest is off', () => {
-    const ids = buildCommands(makeCtx({ hasActiveProject: true, selection: new Set(['n1', 'n2']) })).map((c) => c.id);
-    expect(ids).not.toContain('nav.digest');
-    expect(ids).not.toContain('action.digest');
-    expect(ids).toEqual(expect.arrayContaining(['nav.map', 'action.weave', 'action.export']));
-    expect(buildCommands(makeCtx({ hasActiveProject: true, digestEnabled: true })).map((c) => c.id)).toContain('nav.digest');
   });
 });
 
@@ -251,8 +242,8 @@ describe('workspace commands', () => {
 
   it('finds a chat by the workspace it lives in, and marks where the words sit in a name', () => {
     const rows: Command[] = [
-      { id: 'a', group: 'chat', label: 'Fireworks', where: 'Tokyo trip', run: () => {} },
-      { id: 'b', group: 'chat', label: 'Groceries', run: () => {} },
+      { id: 'a', group: 'chat', icon: 'chat', label: 'Fireworks', where: 'Tokyo trip', run: () => {} },
+      { id: 'b', group: 'chat', icon: 'chat', label: 'Groceries', run: () => {} },
     ];
     expect(rankCommands(rows, 'tokyo').map((c) => c.id)).toEqual(['a']);
     expect(matchRanges('Fireworks', ' WORK ')).toEqual([[4, 8]]);
@@ -262,7 +253,7 @@ describe('workspace commands', () => {
 });
 
 describe('ranking', () => {
-  const row = (id: string, label: string, extra: Partial<Command> = {}): Command => ({ id, group: 'nav', label, run: () => {}, ...extra });
+  const row = (id: string, label: string, extra: Partial<Command> = {}): Command => ({ id, group: 'nav', icon: 'home', label, run: () => {}, ...extra });
   const ids = (cmds: Command[], query: string) => rankCommands(cmds, query).map((c) => c.id);
 
   it('finds each word on its own, in any order', () => {
@@ -339,7 +330,7 @@ describe('recent threads', () => {
     }));
     const row = cmds.find((c) => c.group === 'recent')!;
     // Its last activity goes with it: the palette writes it at the row's end.
-    expect([row.label, row.where, row.prefetchNodeId, row.at]).toEqual(['Fireworks', 'Tokyo trip', 'n1', 42]);
+    expect([row.label, row.where, row.icon, row.prefetchNodeId, row.at]).toEqual(['Fireworks', 'Tokyo trip', 'chat', 'n1', 42]);
     row.run();
     expect(openThread).toHaveBeenCalledWith('w1', 't1');
     expect(buildCommands(makeCtx({ recentThreads: [] })).some((c) => c.group === 'recent')).toBe(false);

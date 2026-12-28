@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { entityConnectionId } from '../../../config/backendIdentity';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
 import { registerBotNodeParents } from '../../../state/bots/botDestination';
 import { botPageKey, dispatchBotRoute, getBotRoute, useBotRoute, type BotSidePage } from '../../../state/bots/botRoute';
-import { useBotProfiles, useMadeGone, useTaskTree, useWorkOpen, useWorkStatus } from '../../../state/bots/workHooks';
+import { useBotProfiles, useMadeGone, useTaskTree, useWorkMachines, useWorkOpen, useWorkStatus } from '../../../state/bots/workHooks';
 import { useNodesSelector, useOptionalChatNodeReader } from '../../../state/chatStore';
 import { usePrefs } from '../../../state/prefs';
 import { useStructureComplete } from '../../../state/structureCompleteness';
@@ -26,18 +27,24 @@ export default function BotModeContent() {
   const route = useBotRoute();
   const phone = usePhoneLayout();
   const { prefs } = usePrefs();
-  const status = useWorkStatus();
+  const here = useWorkStatus();
+  const machines = useWorkMachines();
+  const known = useRef(new Set<string>());
   const bots = useBotProfiles();
   const readNode = useOptionalChatNodeReader();
   useNoticeCornerBelow(phone ? NOTICES_CLEAR_PX.phone : NOTICES_CLEAR_PX.desktop);
   useEffect(() => registerBotNodeParents((nodeId) => readNode?.(nodeId)?.parentNodeId), [readNode]);
-  // A Bot that is gone or archived leaves; a desktop with none lands on the first.
+  // A Bot that is gone or archived leaves, also with its machine; a desktop with none lands on the first.
   useEffect(() => {
-    if (status !== 'ready') return;
+    Object.keys(machines).forEach((id) => known.current.add(id));
     const live = bots.filter((bot) => bot.archivedAt === null);
-    if (route.botId && !live.some((bot) => bot.id === route.botId)) dispatchBotRoute({ type: 'gone', botId: route.botId });
-    else if (!route.botId && !route.making && !phone && live.length) dispatchBotRoute({ type: 'bot', botId: live[0].id });
-  }, [bots, phone, route.botId, route.making, status]);
+    if (route.botId) {
+      // One that came back with the window waits until its machine is known here.
+      const home = entityConnectionId(route.botId);
+      const read = home in machines ? ['ready', 'absent'].includes(machines[home]) : known.current.has(home);
+      if (read && !live.some((bot) => bot.id === route.botId)) dispatchBotRoute({ type: 'gone', botId: route.botId });
+    } else if (here === 'ready' && !route.making && !phone && live.length) dispatchBotRoute({ type: 'bot', botId: live[0].id });
+  }, [bots, here, machines, phone, route.botId, route.making]);
   // Only what was open before this mount: a page opened now says itself that its task is gone.
   const [restored] = useState(() => getBotRoute().side);
   return (

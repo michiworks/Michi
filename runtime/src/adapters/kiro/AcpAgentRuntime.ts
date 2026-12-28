@@ -1376,19 +1376,6 @@ export class AcpAgentRuntime implements AgentRuntime {
         });
     }
 
-    private handleSetBranchOverview(slotId: string, overview: string): void {
-        const slot = this.mcpRegistry?.get(slotId);
-        if (!slot) return;
-        const parentChatId = slot.parentChatId;
-        if (parentChatId === "__pending__") return;
-        const cleaned = overview.trim();
-        if (!cleaned) return;
-        this.getClient(slot.cwd)?.injectUpdate(parentChatId, {
-            sessionUpdate: "branch_overview",
-            overview: cleaned,
-        });
-    }
-
     /**
      * Waits for the user with no time limit: until they answer or skip, the
      * turn is cancelled (endMcpSessionTurn), the call's `signal` aborts (the

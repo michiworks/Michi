@@ -33,6 +33,7 @@ const state = vi.hoisted(() => ({
   listRuns: vi.fn(),
   preview: vi.fn(),
   applyCommands: vi.fn(),
+  workspaceWrites: undefined as string | undefined,
   reveal: vi.fn(),
   getRun: vi.fn(),
   move: vi.fn(),
@@ -93,6 +94,8 @@ vi.mock('../../../state/useEmbeddedChatNode', () => ({
 }));
 vi.mock('../../../services/api/persistence', () => ({
   applyWorkspaceCommands: (...args: unknown[]) => state.applyCommands(...args),
+  fetchPersistenceCapabilities: async () => ({ workspaceWrites: state.workspaceWrites }),
+  supportsWorkspaceWrites: (capabilities: { workspaceWrites?: string } | null) => capabilities?.workspaceWrites === 'v2',
 }));
 vi.mock('../agents/useRuntimeFieldCatalog', () => ({
   useRuntimeFieldCatalog: () => ({
@@ -710,7 +713,11 @@ describe('Scheduled page', () => {
     expect(state.create.mock.calls[0][0]).toMatchObject({ workspaceId: 'ws-1' });
   });
 
-  it('stores a thread-less workspace before retrying a rejected create', async () => {
+  it.each([
+    ['workspace.upsert', undefined],
+    ['workspace.create', 'v2'],
+  ])('stores a thread-less workspace (%s) before retrying a rejected create', async (type, workspaceWrites) => {
+    state.workspaceWrites = workspaceWrites;
     state.create
       .mockRejectedValueOnce(new Error('Workspace not found'))
       .mockImplementationOnce(async (input: Record<string, unknown>) => job({ id: 'job-4', ...input } as Partial<ScheduledJobDto>));
@@ -724,7 +731,7 @@ describe('Scheduled page', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create job' }));
     await waitFor(() => expect(state.create).toHaveBeenCalledTimes(2));
     expect(state.applyCommands).toHaveBeenCalledWith('ws-1', expect.any(String), [
-      expect.objectContaining({ type: 'workspace.upsert', payload: expect.objectContaining({ id: 'ws-1', name: 'michi' }) }),
+      expect.objectContaining({ type, payload: expect.objectContaining({ id: 'ws-1', name: 'michi' }) }),
     ]);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });

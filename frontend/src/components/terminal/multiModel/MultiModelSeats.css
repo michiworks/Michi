@@ -1,0 +1,159 @@
+/* The multi-model card in the chat (MultiModelRunCard.tsx): seats (Seat.css)
+   on the raised ground, a branch each, and the synthesis under them. A seat
+   is a button, so its own controls and its branch's Runs stand in a foot
+   under it (.mm-seat-foot), which draws the bottom edge of the same tile. */
+.mm-seats { position: relative; margin: 4px 0 10px; color: var(--term-fg); }
+.mm-seats:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
+/* ── The head: title, what the run does when no seat says it, time, controls ── */
+.mm-head-mark { display: grid; flex: none; place-items: center; }
+.mm-head-mark[data-mark='waiting'] { color: var(--term-waiting); }
+.mm-title { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; font: inherit; text-overflow: ellipsis; white-space: nowrap; }
+.mm-chip { display: inline-flex; flex: none; gap: 6px; color: var(--term-muted); font-size: var(--fs-md); font-weight: 400; font-variant-numeric: tabular-nums; }
+.mm-chip[data-tone='fail'] { color: var(--term-danger-text); }
+.mm-chip[data-tone='wait'] { color: var(--term-waiting-text); }
+.mm-seats .seat-ground__head .t-icon-btn { flex: none; margin-block: -1px; }
+.mm-seats .seat-ground__head .t-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.mm-seats.is-compact .seat-ground__head { margin-bottom: 0; }
+.mm-seats.is-compact .mm-title { color: var(--term-mid); font-weight: 500; }
+
+/* Words of the card's own, 16px in as its title. */
+.mm-line { margin: 0 0 8px; padding: 0 4px; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
+.mm-line[data-tone='waiting'] { color: var(--term-waiting-text); }
+.mm-line[data-tone='failed'] { color: var(--term-danger-text); }
+.seat-grid ~ .mm-line { margin: 8px 0 0; }
+.mm-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.mm-flow,
+.mm-made { margin: 10px 0 0; padding: 0 4px; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; font-variant-numeric: tabular-nums; }
+.mm-made--run { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.mm-made:empty { display: none; }
+.mm-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.mm-acts__end { margin-left: auto; }
+.mm-asks { margin-top: 8px; }
+
+/* A label longer than the card wraps inside its button. */
+.mm-seats .ui-btn {
+  flex-shrink: 0;
+  max-width: 100%;
+  min-height: var(--btn-decision-h);
+  padding: var(--btn-decision-pad);
+  font-size: var(--btn-decision-fs);
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mm-seats .ui-btn--sm { min-height: 28px; padding: 4px 10px; font-size: var(--fs-md); }
+
+/* ── A seat and its foot: one tile ── */
+.mm-seats .seat .mm-avatar { width: 32px; height: 32px; font-size: var(--fs-lg); }
+.mm-seats .seat[data-size='l'] { min-height: 44px; padding-bottom: 0; border-bottom-right-radius: 0; border-bottom-left-radius: 0; }
+.mm-seats .seat.is-removed { color: var(--term-muted); text-decoration: line-through; }
+.mm-seats .seat.is-removed .seat__lead { opacity: 0.5; }
+.mm-seats .seat[data-testid='mm-plan-row'] .seat__second { color: var(--term-muted); -webkit-line-clamp: 1; }
+.mm-seat-foot {
+  position: relative;
+  order: var(--seat-order-narrow, 0);
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0 12px 12px;
+  border-radius: 0 0 var(--ui-radius) var(--ui-radius);
+  background: var(--term-field);
+  font: 400 var(--fs-md)/19px var(--ui-font);
+  transition: background-color var(--t-soft) ease-out;
+}
+.mm-seat-foot[data-mark='waiting'] { background: var(--term-waiting-f); }
+/* A hollow seat's ring goes around both. */
+.mm-seats .seat[data-mark='pending'] { box-shadow: inset 1px 0 0 var(--term-line), inset -1px 0 0 var(--term-line), inset 0 1px 0 var(--term-line); }
+.mm-seat-foot[data-mark='pending'] { background: transparent; box-shadow: inset 1px 0 0 var(--term-line), inset -1px 0 0 var(--term-line), inset 0 -1px 0 var(--term-line); }
+@media (hover: hover) {
+  .mm-seats button.seat:not([aria-expanded='true']):hover + .mm-seat-foot,
+  .mm-seats button.seat:not([aria-expanded='true']):hover + .seat-body + .mm-seat-foot { background: color-mix(in srgb, var(--term-fg) 4%, var(--term-field)); }
+  .mm-seats button.seat:not([aria-expanded='true']):hover + .seat-body + .mm-seat-foot[data-mark='pending'] { background: color-mix(in srgb, var(--term-fg) 4%, transparent); }
+  .mm-seats button.seat:not([aria-expanded='true']):hover + .seat-body + .mm-seat-foot[data-mark='waiting'] { background: color-mix(in srgb, var(--term-waiting) 8%, var(--term-waiting-f)); }
+}
+.mm-seat-foot .seat-links { margin-top: 6px; }
+.mm-seats .seat-link:disabled { opacity: 0.5; cursor: not-allowed; }
+.mm-tags { display: flex; align-items: center; justify-content: space-between; min-height: 26px; margin: 4px -4px -4px; }
+.mm-remove { margin-left: auto; }
+.mm-explain,
+.mm-notice { margin: 6px 0 0; color: var(--term-muted); overflow-wrap: anywhere; }
+.mm-notice[data-tone='waiting'] { color: var(--term-waiting-text); }
+.mm-notice[data-tone='failed'] { color: var(--term-danger-text); }
+.mm-retry { margin-top: 8px; }
+
+/* Open: the whole text takes the place of its opening. */
+.mm-seats .seat[data-whole][aria-expanded='true'] .seat__second { display: none; }
+.mm-seats .seat[aria-expanded='true'] + .seat-body + .mm-seat-foot { border-radius: 0; }
+.mm-said { color: var(--term-fg); overflow-wrap: anywhere; }
+.mm-said + .mm-said { margin-top: 12px; }
+.mm-said[data-tone='failed'] { color: var(--term-danger-text); }
+.mm-said__step { margin-bottom: 2px; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; }
+
+/* What waits: the request and its answers, on the filled seat. */
+.mm-seats .apl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; }
+.mm-seats .apl .ak { color: var(--term-waiting-text); font-weight: 500; }
+.mm-seats .apl code {
+  flex: 1;
+  min-width: 100px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--term-fg);
+  font: 400 var(--fs-sm)/1.5 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mm-seats .apl code:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.mm-seats .apl code.open { flex-basis: 100%; max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.mm-seats .apl .bb { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 8px; }
+.mm-seats .apl .note { flex-basis: 100%; color: var(--term-muted); }
+.mm-seats .linkbtn { padding: 0; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--term-fg); font: inherit; cursor: pointer; }
+.mm-seats .linkbtn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.mm-seats .linkbtn:disabled { color: var(--term-muted); cursor: not-allowed; }
+.mm-seats .qbtn {
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--term-field);
+  color: var(--term-fg);
+  font: 400 var(--fs-md)/18px var(--ui-font);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.mm-seats .qbtn.warn { background: var(--term-select); color: var(--term-bg); font-weight: 500; }
+.mm-seats .qbtn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.mm-seats .qbtn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ── The synthesis: across the card, its words a step up ── */
+.mm-seats .mm-synthesis { margin-top: 0; }
+.mm-seats .mm-synthesis .seat[data-mark='done'] .seat__second { margin-top: 6px; color: var(--term-fg); font-size: var(--fs-lg); line-height: 21px; }
+.mm-join { display: none; }
+
+@container seats (width >= 600px) {
+  .mm-seat-foot { grid-column: span var(--seat-span, 3); order: var(--seat-order, 0); }
+  /* About the height an answer takes, so the card holds still when one lands. */
+  .mm-answers > .seat:is([data-mark='running'], [data-mark='pending']) { min-height: 132px; }
+  /* The tab down to the panel leaves from the foot, the end of the tile. */
+  .mm-seats .seat-grid > .seat[aria-expanded='true']::after { content: none; }
+  .mm-seats .seat[aria-expanded='true'] + .seat-body + .mm-seat-foot::after { content: ''; position: absolute; top: calc(100% - 1px); right: 0; left: 0; height: 10px; background: inherit; }
+  /* Three answers in a row lead down to the synthesis: the outer two turn in, the middle one goes straight. */
+  .mm-join { position: relative; display: block; box-sizing: border-box; height: 14px; margin: 0 16.6%; border: 1.5px solid var(--term-line-s); border-top: 0; border-radius: 0 0 var(--ui-radius) var(--ui-radius); }
+  .mm-join::after { content: ''; position: absolute; top: 0; left: 50%; width: 1.5px; height: 22px; background: var(--term-line-s); }
+  .mm-answers:has(> .seat[aria-expanded='true']) + .mm-join { display: none; }
+}
+@media (pointer: coarse) {
+  .mm-seats .ui-btn--sm { min-height: 36px; }
+  .mm-seats .seat-ground__head .t-icon-btn,
+  .mm-seats .mm-remove { min-width: 44px; min-height: 44px; }
+  /* The rest of the tap area is the gap over the seats, which their grid covers. */
+  .mm-seats .seat-ground__head .t-icon-btn { position: relative; z-index: 1; margin-block: -10px -6px; }
+  .mm-seats .qbtn,
+  .mm-seats .linkbtn { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mm-seat-foot { transition: none; }
+}

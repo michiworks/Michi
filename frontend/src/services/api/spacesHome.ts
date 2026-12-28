@@ -11,7 +11,6 @@ import type {
   PageLayoutRule,
   PageLayoutPreferences,
   LayoutPreferencesWriteRequest,
-  ProgressCardDto,
   SpaceActivityItem,
   SpacesFirstRunStatus,
   SpacesHomeDto,
@@ -93,16 +92,6 @@ function mapActivity(item: SpaceActivityItem, connectionId: string): SpaceActivi
     threadNodeId: toRenderer(connectionId, item.threadNodeId),
     workspaceId: toRenderer(connectionId, item.workspaceId),
     startedFromPageId: toRenderer(connectionId, item.startedFromPageId),
-  };
-}
-
-function mapProgressCard(card: ProgressCardDto, connectionId: string): ProgressCardDto {
-  return {
-    ...card,
-    threadNodeId: toRenderer(connectionId, card.threadNodeId),
-    startedFromPageId: toRenderer(connectionId, card.startedFromPageId),
-    workspaceId: toRenderer(connectionId, card.workspaceId),
-    treeId: toRendererOrNull(connectionId, card.treeId),
   };
 }
 
@@ -199,29 +188,6 @@ export async function fetchSpaceActivity(connectionId: string, options: { limit?
   return (answer.items ?? []).map((item) => mapActivity(item, connectionId));
 }
 
-export async function fetchProgressCards(connectionId: string, signal?: AbortSignal): Promise<ProgressCardDto[]> {
-  const answer = await request<{ items?: ProgressCardDto[] }>(`${base(connectionId)}/spaces-home/progress-cards`, { signal });
-  return (answer.items ?? []).map((card) => mapProgressCard(card, connectionId));
-}
-
-export async function createProgressCard(threadNodeId: string, startedFromPageId: string, connectionId: string): Promise<ProgressCardDto> {
-  const card = await request<ProgressCardDto>(`${base(connectionId)}/progress-cards`, {
-    method: 'POST',
-    body: { threadNodeId: serverEntityId(threadNodeId, connectionId), startedFromPageId: serverEntityId(startedFromPageId, connectionId) },
-  });
-  return mapProgressCard(card, connectionId);
-}
-
-export async function markProgressCardSeen(threadNodeId: string, connectionId: string): Promise<ProgressCardDto> {
-  const card = await request<ProgressCardDto>(`${base(connectionId)}/progress-cards/${pathId(threadNodeId, connectionId)}/seen`, { method: 'POST' });
-  return mapProgressCard(card, connectionId);
-}
-
-export async function dismissProgressCard(threadNodeId: string, connectionId: string): Promise<ProgressCardDto> {
-  const card = await request<ProgressCardDto>(`${base(connectionId)}/progress-cards/${pathId(threadNodeId, connectionId)}/dismiss`, { method: 'POST' });
-  return mapProgressCard(card, connectionId);
-}
-
 export async function fetchWorkspaceHome(workspaceId: string, connectionId: string, signal?: AbortSignal): Promise<WorkspaceHomeDto> {
   const home = await request<WorkspaceHomeDto>(`${base(connectionId)}/workspaces/${pathId(workspaceId, connectionId)}/home`, { signal });
   return mapWorkspaceHome(home, connectionId);
@@ -280,6 +246,14 @@ function mapFirstRunStatus(status: SpacesFirstRunStatus, connectionId: string): 
     haltedReason: status.haltedReason ?? null,
     ...(typeof status.closed === 'boolean' ? { closed: status.closed } : {}),
   };
+}
+
+/** Records the page a chat was started from, for Space activity. Repeating it for the same page is a no-op. */
+export async function recordStartedConversation(threadNodeId: string, startedFromPageId: string, connectionId: string): Promise<void> {
+  await request<unknown>(`${base(connectionId)}/started-conversations`, {
+    method: 'POST',
+    body: { threadNodeId: serverEntityId(threadNodeId, connectionId), startedFromPageId: serverEntityId(startedFromPageId, connectionId) },
+  });
 }
 
 /** Idempotent: queues every workspace's first read the first time, and wakes pending ones after that. */

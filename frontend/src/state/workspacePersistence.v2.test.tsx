@@ -17,7 +17,6 @@ vi.mock('../services/api', () => ({
     backgroundWorkspaceSync: false,
     legacySyncAccepted: true,
   })),
-  fetchWorkspaces: vi.fn(),
   applyWorkspaceCommands: apiMocks.applyWorkspaceCommands,
 }));
 
@@ -104,8 +103,8 @@ function useHarness() {
       dirtyDraftNodeIdsRef.current.add('n1');
     },
     /** A composer send: the draft empties as the message lands, in one change. */
-    send(text: string) {
-      setNodes({ n1: { ...node, messages: [{ id: 'u1', role: 'user', text, toolCalls: [] }] } });
+    send(text: string, change: Partial<ChatNodeState> = {}) {
+      setNodes({ n1: { ...node, ...change, messages: [{ id: 'u1', role: 'user', text, toolCalls: [] }] } });
       dirtyDraftNodeIdsRef.current.add('n1');
       setStructureVersion((version) => version + 1);
     },
@@ -184,6 +183,20 @@ describe('v2 authoritative workspace persistence', () => {
     expect(apiMocks.applyWorkspaceCommands).toHaveBeenCalledTimes(2);
     expect(apiMocks.applyWorkspaceCommands.mock.calls[1][2]).toEqual([{ type: 'node.patch', payload: {
       id: 'n1', composer_draft_window_id: 'window-a', composer_draft: null,
+    } }]);
+  });
+
+  it('clears a sent draft when the send also changes the node row', async () => {
+    const { result } = renderHook(() => useHarness());
+    await act(async () => { await Promise.resolve(); });
+    act(() => result.current.editDraft('sent text'));
+    await act(async () => vi.advanceTimersByTimeAsync(2_000));
+    act(() => result.current.send('sent text', { pinnedAt: 7 }));
+    await act(async () => vi.advanceTimersByTimeAsync(2_000));
+    expect(apiMocks.applyWorkspaceCommands).toHaveBeenCalledTimes(2);
+    const patches = apiMocks.applyWorkspaceCommands.mock.calls[1][2].filter((command: { type: string }) => command.type === 'node.patch');
+    expect(patches).toEqual([{ type: 'node.patch', payload: {
+      id: 'n1', pinned_at: 7, composer_draft_window_id: 'window-a', composer_draft: null,
     } }]);
   });
 

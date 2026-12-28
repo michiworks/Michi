@@ -36,6 +36,21 @@ describe('BotFace', () => {
     expect(width(16)).toBeGreaterThan(width(20) * 1.5);
   });
 
+  it('gives Michi moods where one is said and there is room, and else its glyph', () => {
+    const drawn = (props: Partial<React.ComponentProps<typeof BotFace>>) => face(<BotFace seed="" hue={0} builtin size={40} {...props} />);
+    expect(drawn({ mood: 'done' }).querySelectorAll('.bot-face__lid')).toHaveLength(2);
+    expect(drawn({ mood: 'idle' }).hasAttribute('data-hue')).toBe(false);
+    expect(moves(drawn({ mood: 'idle' }))).toBe(true);
+    for (const props of [{}, { mood: 'done' as const, size: 22 }]) expect(drawn(props).querySelector('[data-companion-glyph]')).toBeTruthy();
+  });
+
+  it('cuts a hole for its mark', () => {
+    const el = face(<BotFace seed="Travel#0" hue={0} size={40} mark="working" />);
+    expect(el.querySelector('.bot-face__mark')!.getAttribute('data-mark')).toBe('working');
+    expect(el.querySelectorAll('mask > circle')).toHaveLength(1);
+    expect(face(<BotFace seed="Travel#0" hue={0} size={40} />).querySelector('.bot-face__mark, mask > circle')).toBeNull();
+  });
+
   it('gives each face its own eye holes, and Michi its own mark', () => {
     const { container } = render(<><BotFace seed="a" hue={0} /><BotFace seed="b" hue={0} /><BotFace seed="" hue={0} builtin /></>);
     expect(new Set([...container.querySelectorAll('mask')].map((mask) => mask.id)).size).toBe(2);

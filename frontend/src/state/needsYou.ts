@@ -15,10 +15,8 @@ export interface NeedsYouFacts {
   /** It waits for the person's approval or answer. */
   asks?: boolean;
   failed?: boolean;
-  /** It ended with changes nobody has applied or discarded. */
+  /** A workflow ended with changes neither applied nor discarded. A Run's are its parent agent's to bring in. */
   changes?: boolean;
-  /** Those changes wait whatever the conversation does since (a workflow's own). */
-  changesStand?: boolean;
   endedAt?: number;
   /** When the person last had it open in this window (openedWork). */
   openedAt?: number;
@@ -32,10 +30,11 @@ export interface ConversationTurn {
 }
 
 /**
- * Asking always counts. A failure, and changes left over, count only while
- * nobody is on them: no turn of the conversation that started the item runs,
- * or began or ended after it did (an agent that fails inside a turn answers
- * to that turn), and the person has not opened it since.
+ * Asking always counts, and so do a workflow's changes until they are applied
+ * or discarded. A failure counts only while nobody is on it: no turn of the
+ * conversation that started the item runs, or began or ended after it did (an
+ * agent that fails inside a turn answers to that turn), and the person has
+ * not opened it since.
  */
 export function needsYou(item: NeedsYouFacts, turn: ConversationTurn): NeedsYouReason | null {
   if (item.asks) return 'asks';
@@ -44,7 +43,7 @@ export function needsYou(item: NeedsYouFacts, turn: ConversationTurn): NeedsYouR
     || (endedAt !== undefined && Math.max(turn.startedAt ?? 0, turn.endedAt ?? 0) > endedAt)
     || (openedAt !== undefined && (endedAt === undefined || openedAt >= endedAt));
   if (item.failed && !attended) return 'failed';
-  if (item.changes && (item.changesStand || !attended)) return 'changes';
+  if (item.changes) return 'changes';
   return null;
 }
 

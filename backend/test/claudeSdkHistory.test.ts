@@ -12,6 +12,10 @@ import { claudeTestOptions } from './helpers/claudeTestOptions';
 /** The adapter options the paths depend on: Michi's, over a test host. */
 const claude = claudeTestOptions();
 
+/** What a history says, without its random ids: one can hold the digits a test looks for. */
+const written = (entries: unknown): string =>
+  JSON.stringify(entries).replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '');
+
 let directory: string;
 let cwd: string;
 let sourceId: string;
@@ -67,7 +71,7 @@ test('real SDK forks a complete tool cycle at the selected reply and remaps the 
   const child = readHistory(childId);
   const messages = child.filter((entry) => entry.type === 'user' || entry.type === 'assistant');
   assert.equal(messages.length, 4);
-  assert.equal(JSON.stringify(child).includes('7352'), false, 'later history must not enter the child');
+  assert.equal(written(child).includes('7352'), false, 'later history must not enter the child');
   assert.equal(messages[3].message.content[0].text, 'Remembered 6241');
   const oldIds = new Set(source.map((entry) => entry.uuid));
   for (let index = 0; index < messages.length; index++) {
@@ -108,7 +112,7 @@ test('a selected inactive native branch is recovered without the newer sibling b
   writeSource();
   const childId = await forkClaudeHistory(claude, { cwd, sourceNativeSessionId: sourceId, nativeMessageId: oldAnchor });
   const child = readHistory(childId);
-  assert.equal(JSON.stringify(child).includes('9999'), false);
+  assert.equal(written(child).includes('9999'), false);
   const messages = child.filter((entry) => entry.type === 'user' || entry.type === 'assistant');
   assert.equal(messages.length, 6);
   assert.equal(messages.at(-1)?.message.content[0].text, 'Remembered 7352');
@@ -127,7 +131,7 @@ test('future title, relocation, content replacements and latches cannot modify a
   writeSource();
   const childId = await forkClaudeHistory(claude, { cwd, sourceNativeSessionId: sourceId, nativeMessageId: anchor });
   const child = readHistory(childId);
-  assert.equal(JSON.stringify(child).toLowerCase().includes('7352'), false);
+  assert.equal(written(child).toLowerCase().includes('7352'), false);
   assert.equal(child.find((entry) => entry.type === 'custom-title')?.customTitle, 'Historical 6241 (fork)');
   assert.equal(child.some((entry) => entry.type === 'relocated' || entry.type === 'content-replacement' || entry.type === 'atis-latch'), false);
   assert.equal(child.filter((entry) => entry.type === 'assistant').at(-1)?.message.content[0].text, 'Remembered 6241');
@@ -150,7 +154,7 @@ test('forking before and after compaction preserves the selected native chain', 
   );
   writeSource();
   const oldChild = await forkClaudeHistory(claude, { cwd, sourceNativeSessionId: sourceId, nativeMessageId: beforeCompaction });
-  assert.equal(JSON.stringify(readHistory(oldChild)).includes('7352'), false);
+  assert.equal(written(readHistory(oldChild)).includes('7352'), false);
   assert.equal(readHistory(oldChild).some((entry) => entry.subtype === 'compact_boundary'), false);
 
   const compactChild = await forkClaudeHistory(claude, { cwd, sourceNativeSessionId: sourceId, nativeMessageId: afterCompaction });

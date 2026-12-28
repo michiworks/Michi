@@ -77,7 +77,6 @@ describe('Blank branches', () => {
       { messagesLoaded: false },
       { messages: undefined },
       { parentNodeId: undefined },
-      { kind: 'digest' },
     ];
     for (const extra of kept) {
       const node = { ...blank, ...extra } as ChatNodeState;
@@ -85,6 +84,12 @@ describe('Blank branches', () => {
       expect(isVisibleConversationNode(node), JSON.stringify(extra)).toBe(true);
     }
     expect(isBlankBranch(undefined)).toBe(false);
+  });
+
+  it('a digest left over from the removed feature is not blank, and shows nowhere', () => {
+    const digest = { ...blank, kind: 'digest' } as ChatNodeState;
+    expect(isBlankBranch(digest)).toBe(false);
+    expect(isVisibleConversationNode(digest)).toBe(false);
   });
 });
 

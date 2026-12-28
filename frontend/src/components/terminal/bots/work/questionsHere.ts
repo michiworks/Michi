@@ -8,13 +8,13 @@ export interface CardPlace { messageId: string; cardId: string; taskId: string }
 
 const cardsOf = new WeakMap<ChatMessage, CardPlace[]>();
 
-/** The task cards of the replies this window holds, oldest first. */
-export function cardsIn(messages: readonly ChatMessage[]): CardPlace[] {
+/** The task cards of the replies this window holds of the conversation `nodeId`, oldest first. */
+export function cardsIn(messages: readonly ChatMessage[], nodeId: string): CardPlace[] {
   return messages.flatMap((message) => {
     if (message.role !== 'assistant' || !message.toolCalls.length) return [];
     let cards = cardsOf.get(message);
     if (!cards) {
-      cards = botCards(message.toolCalls).flatMap((card) => (card.kind === 'task' ? [{ messageId: message.id, cardId: card.id, taskId: card.task.taskId }] : []));
+      cards = botCards(message.toolCalls, nodeId).flatMap((card) => (card.kind === 'task' ? [{ messageId: message.id, cardId: card.id, taskId: card.task.taskId }] : []));
       cardsOf.set(message, cards);
     }
     return cards;

@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test';
  */
 export const COMPOSER_EDITOR = '[contenteditable="true"]:not(.meta-chat-panel *):not(.companion-panel *)';
 
-/** A conversation composer (Home, a pane, Digest), not the agent's panel's. */
+/** A conversation composer (Home, a pane), not the agent's panel's. */
 export const CONVERSATION_COMPOSER = '.terminal-composer:not(.meta-chat-panel *):not(.companion-panel *)';
 
 export function composerEditor(scope: Page | Locator): Locator {
@@ -24,16 +24,15 @@ export function paletteRow(page: Page, label: string): Locator {
     .filter({ hasText: new RegExp(`^${escaped}(?![ a-z])`) });
 }
 
-/** Opens the shared palette through Search, including the phone's drawer entry. */
-export async function openThreadView(page: Page, view: 'map' | 'digest'): Promise<void> {
+/** Opens the Map from the palette through Search, including the phone's drawer entry. */
+export async function openMap(page: Page): Promise<void> {
   const search = page.getByRole('button', { name: 'Search', exact: true });
   if (!(await search.isVisible())) {
     await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
   }
   await search.click();
-  const label = view === 'map' ? 'Map' : 'Thread digest';
-  await page.getByPlaceholder('Find or do anything').fill(label);
-  await paletteRow(page, label).click();
+  await page.getByPlaceholder('Find or do anything').fill('Map');
+  await paletteRow(page, 'Map').click();
 }
 
 export type ShellArea = 'conversations' | 'spaces' | 'scheduled' | 'settings';

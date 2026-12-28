@@ -28,7 +28,7 @@ import { startSpacesFirstRun } from '../src/services/metaAgent/firstRun';
 import { homeEditDue, HOME_EDIT_INTERVAL_MS, workspaceActivity } from '../src/services/metaAgent/homeEdit';
 import { lastHomeEdits } from '../src/services/metaAgent/firstRunStore';
 import { openTaskDatabase } from '../src/services/pages/taskDatabase';
-import { applyWatchDatabaseSet } from '../src/services/pages/databaseWrites';
+import { applyMaintenanceDatabaseRowSet } from '../src/services/pages/databaseWrites';
 import { getDatabase } from '../src/services/pages/repository';
 import { setMemorySettings } from '../src/services/memory/memoryService';
 import { recordTypedText, releaseTypedText } from '../src/services/memory/typedText';
@@ -256,7 +256,7 @@ test('the editor pass moves detail onto a topic page, previews its plan and leav
     const home = await firstHome(sched);
     taskDb = openTaskDatabase({ workspaceId: 'ws-a', ownerUserId: OWNER, now }).database.id;
     // Tasks earlier maintenance wrote, so their statuses are an agent's.
-    applyWatchDatabaseSet({ databaseId: taskDb, workspaceId: 'ws-a', ownerUserId: OWNER, jobId: getMaintenanceConfig('ws-a', OWNER)!.jobId,
+    applyMaintenanceDatabaseRowSet({ databaseId: taskDb, workspaceId: 'ws-a', ownerUserId: OWNER, jobId: getMaintenanceConfig('ws-a', OWNER)!.jobId,
       expectedRevision: getDatabase(taskDb, OWNER).revision, authorize: () => {}, now,
       execution: { nodeId: 'maintenance-node-1', turnId: 'maintenance-turn-1', assistantId: 'maintenance-assistant-1', runId: 'run-earlier' }, ops: [
         { op: 'row.add', values: { task: 'Ship the release', status: 'waiting' } },

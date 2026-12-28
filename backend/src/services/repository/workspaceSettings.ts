@@ -2,7 +2,7 @@
 // and the always-allow tool grants.
 import { isAssistantWorkspaceSettings, parseWorkspaceSettings } from 'michi-shared';
 import { getDb, runInTransaction } from '../db';
-import { recordStructureChange } from '../structureEvents';
+import { recordStructureChange, recordWorkspaceRowChange } from '../structureEvents';
 
 // --- aiGlobalContext toggle (stored inside workspaces.settings JSON) ---
 
@@ -21,26 +21,28 @@ export function getAiGlobalContext(workspaceId: string, userId?: string): boolea
 }
 
 export function setAiGlobalContext(workspaceId: string, on: boolean, userId?: string): void {
-  const db = getDb();
-  let sql = 'SELECT settings FROM workspaces WHERE id = ?';
-  const params: string[] = [workspaceId];
-  if (process.env.MICHI_CLOUD === '1' && userId !== undefined) {
-    sql += ' AND owner_user_id = ?';
-    params.push(userId);
-  }
-  const row = db.prepare(sql).get(...params as [string, ...string[]]) as { settings: string | null } | undefined;
-  const parsed = parseWorkspaceSettings(row?.settings) ?? {};
-  // If cloud mode and userId was given, row will be null for non-owned workspaces — no-op.
-  if (!row && process.env.MICHI_CLOUD === '1' && userId !== undefined) return;
-  parsed.aiGlobalContext = on;
-  const serialized = JSON.stringify(parsed);
-  if (process.env.MICHI_CLOUD === '1' && userId !== undefined) {
-    db.prepare('UPDATE workspaces SET settings = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?')
-      .run(serialized, Date.now(), workspaceId, userId);
-  } else {
-    db.prepare('UPDATE workspaces SET settings = ?, updated_at = ? WHERE id = ?')
-      .run(serialized, Date.now(), workspaceId);
-  }
+  runInTransaction(() => {
+    const db = getDb();
+    let sql = 'SELECT name, settings FROM workspaces WHERE id = ?';
+    const params: string[] = [workspaceId];
+    if (process.env.MICHI_CLOUD === '1' && userId !== undefined) {
+      sql += ' AND owner_user_id = ?';
+      params.push(userId);
+    }
+    const row = db.prepare(sql).get(...params as [string, ...string[]]) as { name: string; settings: string | null } | undefined;
+    const parsed = parseWorkspaceSettings(row?.settings) ?? {};
+    if (!row) return;
+    parsed.aiGlobalContext = on;
+    const serialized = JSON.stringify(parsed);
+    if (process.env.MICHI_CLOUD === '1' && userId !== undefined) {
+      db.prepare('UPDATE workspaces SET settings = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?')
+        .run(serialized, Date.now(), workspaceId, userId);
+    } else {
+      db.prepare('UPDATE workspaces SET settings = ?, updated_at = ? WHERE id = ?')
+        .run(serialized, Date.now(), workspaceId);
+    }
+    recordWorkspaceRowChange(row, { id: workspaceId, name: row.name, settings: serialized });
+  });
 }
 
 // --- per-workspace system-prompt addendum (stored inside workspaces.settings JSON) ---

@@ -189,7 +189,7 @@ function NewChatsRow({ status, onChoice, onChanged }: {
         effort={effort.adjustable ? effortFraction(effort.levels, effort.value) : undefined} open={!!menu} labelledBy={labelId}
         emptyLabel="Pick a runtime" align="end" onToggle={(anchor) => setMenu((open) => open ? null : anchor)} />}>
       <AnimatePresence>{menu && (
-        <ComposerModelPicker anchor={menu} agentStatus={status} resolvedBinding={binding} catalogCapabilities={picker.capabilities}
+        <ComposerModelPicker anchor={menu} connectionId={undefined} agentStatus={status} resolvedBinding={binding} catalogCapabilities={picker.capabilities}
           providerModels={picker.models} providers={picker.providers} modelsLoading={picker.loading} modelsError={picker.error}
           onRetryModels={picker.retry} onClose={() => setMenu(null)}
           onSwitchRuntime={(runtime) => { onChoice(); switchRuntime(runtime); }}
@@ -456,7 +456,7 @@ function ProviderKeyControls({
     <SettingsRow label={`${provider.label} API key`} labelFor={editing ? inputId : undefined}
       description={hasKey ? keyConsole : <>Add a key to use {provider.label}.{keyConsole && <> {keyConsole}</>}</>}
       control={<>
-        {/* Same box as the buttons beside it: a status, not a control. */}
+        {/* Words beside the buttons: a status, not a control. */}
         <SettingsStatusLabel kind={hasKey ? 'saved' : 'required'}><span className="settings-key-status" data-tone={hasKey ? 'ok' : 'warn'}>
           <span className="settings-key-status__dot" aria-hidden="true" />
           {hasKey ? 'Key saved' : 'Key required'}

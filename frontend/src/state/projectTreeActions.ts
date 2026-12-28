@@ -310,7 +310,7 @@ interface UseTreeActionsArgs {
     project: Project,
     rootId: string,
     updateProject?: (project: Project, nodes: Record<string, ChatNodeState>) => Project,
-  ) => string;
+  ) => string | null;
   sidebarExpanded: Prefs['sidebarExpanded'];
   setSidebarExpanded: (value: Prefs['sidebarExpanded']) => void;
   /** Persistence: hold queued writes around a backend-made structure change. Optional in tests. */

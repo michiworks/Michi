@@ -11,7 +11,6 @@ import FirstRunSetup from './components/FirstRunSetup';
 import { ConfirmDialogHost } from './components/ui/ConfirmDialog';
 import { LandingPage } from './components/LandingPage';
 import { AuthSessionContext, authClient, fetchAuthConfig } from './services/auth';
-import DigestPromptDialog from './components/DigestPromptDialog';
 import type { ExportPanelState } from './components/ExportPanel';
 import { ChatProvider, useChatActions, useChatStore, useChatNodesSnapshot, activeTreeRootNodeId, chatLabel } from './state/chatStore';
 import { PrefsProvider, usePrefs } from './state/prefs';
@@ -26,10 +25,8 @@ import {
   runTranscript,
   runSelectionTranscript,
   saveMarkdown,
-  defaultExportFilename,
 } from './lib/exportWorkspace';
 import { exportPanelEvent, leaveOverlaysEvent, type ExportPanelRequest } from './state/appEvents';
-import { visibleDigestMarkdown } from './state/digest';
 import { startupMarkOnce } from './services/startupTrace';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import { MotionRoot } from './motion/MotionRoot';
@@ -48,31 +45,6 @@ function exportTitleForThread(
   const rootNode = tree ? nodes[tree.rootNodeId] : undefined;
   const threadTitle = tree?.name?.trim() || rootNode?.title?.trim() || chatLabel(rootNode);
   return threadTitle ? `${project.name} / ${threadTitle}` : project.name;
-}
-
-function DigestPromptListener() {
-  const { createDigest, openPane } = useChatStore();
-  const [pending, setPending] = useState<{ projectId: string; sourceIds: string[] } | null>(null);
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const { projectId, sourceIds } = (e as CustomEvent).detail;
-      setPending({ projectId, sourceIds });
-    };
-    window.addEventListener('michi:digest-prompt', handler);
-    return () => window.removeEventListener('michi:digest-prompt', handler);
-  }, []);
-  return (
-    <DigestPromptDialog
-      open={!!pending}
-      onCancel={() => setPending(null)}
-      onConfirm={(cp) => {
-        if (!pending) return;
-        const { projectId, sourceIds } = pending;
-        setPending(null);
-        void createDigest(projectId, sourceIds, cp || undefined).then((id) => openPane(id)).catch(() => {});
-      }}
-    />
-  );
 }
 
 function ExportPanelManager() {
@@ -107,39 +79,11 @@ function ExportPanelManager() {
       setOpen(true);
       setExportState({ kind: 'idle' });
 
-      const projectId =
-        detail?.projectId
-        ?? (detail?.digestNodeId ? nodesRef.current[detail.digestNodeId]?.projectId : undefined);
+      const projectId = detail?.projectId;
       const project = projectId
         ? projectsRef.current.find((candidate) => candidate.id === projectId && !candidate.deletedAt) ?? null
         : activeProjectRef.current;
       if (!project) return;
-
-      // Direct-export path: caller already has the markdown (e.g. the Digest
-      // page exporting the currently visible digest). Surface the content
-      // immediately.
-      if (detail?.digestNodeId) {
-        const digestNode = nodesRef.current[detail.digestNodeId];
-        const markdown = visibleDigestMarkdown(digestNode?.digest?.content ?? '');
-        if (!markdown) {
-          setExportState({
-            kind: 'error',
-            projectName: project.name,
-            exportTitle: exportTitleForThread(project, nodesRef.current),
-            error: 'Digest is empty.',
-          });
-          return;
-        }
-        const title = digestNode?.title || project.name;
-        setExportState({
-          kind: 'done',
-          projectName: project.name,
-          exportTitle: `${project.name} / ${title}`,
-          markdown,
-          suggestedFilename: defaultExportFilename(title),
-        });
-        return;
-      }
 
       const rootId = detail?.treeId
         ? project.trees.find((tree) => tree.id === detail.treeId)?.rootNodeId
@@ -353,7 +297,6 @@ function App() {
             <ShellSwitcher />
             <FirstRunSetup />
             <ApiKeyGate />
-            <DigestPromptListener />
             <ExportPanelManager />
             <ConfirmDialogHost />
             </MichiLinkScope>

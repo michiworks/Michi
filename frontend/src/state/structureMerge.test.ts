@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type { TrashOperation } from 'michi-shared';
 import { hydrateBackendWorkspaces } from './chatHydration';
 import type { ChatNodeState, Project } from './chatTypes';
 import { reconcileWorkspaceStructure, type StructureEditGuards, type StructureMergeInput } from './structureMerge';
+import { applyTrashOperation } from './trashOperations';
 import { backendEntityId } from '../config/backendIdentity';
 import { serializedEdgeId } from './workspacePersistence';
 import { outlined } from '../test/structureGuardsStub';
@@ -53,6 +55,7 @@ function raw(id: string, spec: {
 }
 
 const quiet = (overrides: Partial<StructureEditGuards> = {}): StructureEditGuards => ({
+  trashOperationsSince: () => [],
   workspaceFieldEdited: () => false,
   treeFieldEdited: () => false,
   nodeFieldEdited: () => false,
@@ -105,6 +108,42 @@ const base = () => raw('ws-1', {
     { id: 'n3', tree_id: 't2' },
   ],
   edges: [['n1', 'n2']],
+});
+
+describe('a read that may not show this window\'s own trims yet', () => {
+  /** What this window shows after trimming n1, the root of t1. */
+  const trimmed = (local: ReturnType<typeof store>) => {
+    const operation: TrashOperation = { type: 'node.trim', id: 'n1', group_id: 'trim-1', at: 900 };
+    const applied = applyTrashOperation(local.projects[0], local.nodes, operation)!;
+    return {
+      local: { projects: [applied.project], nodes: { ...local.nodes, ...Object.fromEntries(applied.changed.map((node) => [node.nodeId, node])) } },
+      guards: quiet({ trashOperationsSince: () => [operation] }),
+    };
+  };
+
+  it('keeps them, and takes what another window did meanwhile', () => {
+    const { local, guards } = trimmed(store(base()));
+    const server = base();
+    server.nodes.push(...raw('ws-1', { nodes: [{ id: 'n4', tree_id: 't1', parent_node_id: 'n1', created_at: 9 }] }).nodes);
+    server.edges.push(...raw('ws-1', { edges: [['n1', 'n4']] }).edges);
+    const result = merge(local, [['ws-1', server]], { guards })!;
+    const project = result.projects[0];
+    expect(result.nodes.n1.deletionGroupId).toBe('trim-1');
+    expect(project.trees.find((tree) => tree.id === 't1')?.rootNodeId).toBe('n2');
+    // The other window's chat hung from the trimmed one: it moves up with the rest.
+    expect(result.nodes.n4.parentNodeId).toBe('n2');
+    expect(project.edges.map((edge) => [edge.source, edge.target])).toEqual([['n2', 'n4']]);
+  });
+
+  it('changes nothing when the read shows them already', () => {
+    const { local, guards } = trimmed(store(base()));
+    const server = base();
+    Object.assign(server.nodes[0], { deleted_at: 900, deletion_group_id: 'trim-1', trim_snapshot: JSON.stringify({ parentId: null, childrenIds: ['n2'], wasTreeRoot: { treeId: 't1' } }) });
+    server.nodes[1].parent_node_id = null;
+    server.trees[0].root_node_id = 'n2';
+    server.edges = [];
+    expect(merge(local, [['ws-1', server]], { guards })).toBeNull();
+  });
 });
 
 describe('reconcileWorkspaceStructure', () => {
@@ -229,7 +268,7 @@ describe('reconcileWorkspaceStructure', () => {
     expect(cleared.adoptions[0].workspace).toEqual({ instructions: undefined });
 
     const edited = merge(local, [['ws-1', server]], {
-      guards: quiet({ workspaceFieldEdited: (_project, field) => field === 'settings' }),
+      guards: quiet({ workspaceFieldEdited: (_project, field) => field === 'instructions' }),
     });
     expect(edited).toBeNull();
   });

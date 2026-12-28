@@ -8,12 +8,14 @@ export interface BotPlace {
   folders: readonly string[];
 }
 
-const same = (a: BotScope, b: BotScope) => a.workspaceId === b.workspaceId && (a.path ?? '') === (b.path ?? '');
+export const EVERY_PROJECT: BotScope = { workspaceId: null };
+
+export const samePlace = (a: BotScope, b: BotScope) => a.workspaceId === b.workspaceId && (a.path ?? '') === (b.path ?? '');
 const everywhere = (scope: BotScope) => scope.workspaceId === null;
 
-/** Whether a scope reaches a place: itself, the workspace around it, or every project. */
-export function covers(scope: readonly BotScope[], place: BotScope): boolean {
-  return scope.some((item) => everywhere(item) || same(item, place) || (item.workspaceId === place.workspaceId && !item.path));
+/** Whether a place itself is picked, not only reached through a wider one. A Bot put nowhere works in every project. */
+export function isPicked(scope: readonly BotScope[], place: BotScope): boolean {
+  return scope.some((item) => samePlace(item, place)) || (everywhere(place) && scope.length === 0);
 }
 
 /**
@@ -22,7 +24,7 @@ export function covers(scope: readonly BotScope[], place: BotScope): boolean {
  * whole workspace narrows it to that folder.
  */
 export function togglePlace(scope: readonly BotScope[], place: BotScope): BotScope[] {
-  if (scope.some((item) => same(item, place))) return scope.filter((item) => !same(item, place));
+  if (scope.some((item) => samePlace(item, place))) return scope.filter((item) => !samePlace(item, place));
   if (everywhere(place)) return [place];
   const apart = scope.filter((item) => !everywhere(item) && (item.workspaceId !== place.workspaceId || (!!place.path && !!item.path)));
   return [...apart, place];

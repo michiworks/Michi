@@ -13,7 +13,7 @@ import {
   type MetaAgentSettingsPatch,
 } from 'michi-shared';
 import { FOLLOW_GLOBAL_PATCH, type MetaAgentInfo } from '../../../../services/api/metaAgent';
-import { fetchAgentStatus, type AgentStatus } from '../../../../services/api/agentRuntime';
+import type { AgentStatus } from '../../../../services/api/agentRuntime';
 import {
   metaAgentGuardFailures,
   refreshMetaAgent,
@@ -23,7 +23,7 @@ import {
 } from '../../../../state/metaAgent/useMetaAgent';
 import type { ResolvedNodeBinding } from '../../../../state/nodeBindingResolution';
 import { useRuntimeCatalog } from '../../../../hooks/useRuntimeCatalog';
-import { useBackendScope } from '../../../../hooks/useBackendScope';
+import { useLocalAgentStatus } from '../../../../hooks/useLocalAgentStatus';
 import { effortFraction, resolveComposerModel, resolveComposerReasoning } from '../../composerReasoning';
 import { modelDisplayLabel } from '../../../../lib/modelLabel';
 import type { PaneMenuAnchor } from '../../PaneComposerToolbarLeft';
@@ -74,22 +74,6 @@ function MetaAgentLoader({ part }: { part: FormPart }) {
     control={<select aria-label={BACKGROUND_WORK_LABEL} className="ui-select meta-runtime-select" disabled><option>Unavailable</option></select>} />;
   if (status === 'error') return <SettingsErrorRow message={`Couldn’t load Pages upkeep${error ? `: ${error}` : ''}.`} onRetry={() => { void refreshMetaAgent(); }} />;
   return <SettingsEmpty size="inline">This Michi backend does not run Pages upkeep yet.</SettingsEmpty>;
-}
-
-/** The local backend's agent status: what the global runtime settings are now. */
-export function useLocalAgentStatus(): AgentStatus | null {
-  const scope = useBackendScope(LOCAL_BACKEND_CONNECTION_ID);
-  const [status, setStatus] = useState<AgentStatus | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    let live = true;
-    fetchAgentStatus(LOCAL_BACKEND_CONNECTION_ID, controller.signal).then(
-      (next) => { if (live) setStatus(next); },
-      () => { if (live) setStatus(null); },
-    );
-    return () => { live = false; controller.abort(); };
-  }, [scope.key]);
-  return status;
 }
 
 function MetaAgentForm({ info, part }: { info: MetaAgentInfo; part: FormPart }) {
@@ -287,7 +271,7 @@ function CustomRuntime({ settings, resolved, agentStatus, onSave }: {
         emptyLabel="Pick a runtime" align="end" onToggle={(anchor) => setMenu((open) => open ? null : anchor)} />}>
       {runtimeOption?.available === false && <UnavailableHint id={runtimeId} reason={runtimeOption.unavailableReason} />}
       <AnimatePresence>{menu && (
-        <ComposerModelPicker anchor={menu} agentStatus={pickerStatus} resolvedBinding={binding} catalogCapabilities={catalog.capabilities}
+        <ComposerModelPicker anchor={menu} connectionId={LOCAL_BACKEND_CONNECTION_ID} agentStatus={pickerStatus} resolvedBinding={binding} catalogCapabilities={catalog.capabilities}
           providerModels={catalog.models} providers={catalog.providers} modelsLoading={catalog.loading} modelsWaiting={catalog.waiting} modelsError={catalog.error}
           onRetryModels={() => catalog.retry?.()} onClose={() => setMenu(null)}
           // A model belongs to one runtime: switching starts from the new runtime's defaults.

@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 /** The task as the person's own message; past six lines it is cut, with Show all. */
 export function TaskBubble({ text }: { text: string }) {

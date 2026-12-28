@@ -19,7 +19,7 @@ const data = vi.hoisted(() => ({
 vi.mock('../../state/chatStore', () => ({
   useChatStore: () => ({
     activeProject: data.ws, projects: [data.ws, data.other], selection: new Set<string>(),
-    clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createDigest: vi.fn(), createMergedChat: vi.fn(),
+    clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createMergedChat: vi.fn(),
     createThread: vi.fn(), activateTree: vi.fn(), archiveTree: vi.fn(), unarchiveTree: vi.fn(), selectProject: vi.fn(),
     setFocusedNodeId: vi.fn(), openPagePane: data.openPagePane,
   }),
@@ -31,7 +31,6 @@ vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set
 vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
 vi.mock('../../state/prefs', () => ({ usePrefsContext: () => null, usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
 vi.mock('../../state/navigateToNode', () => ({ navigateToNode: vi.fn() }));
-vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 vi.mock('../../state/useNodeSearch', () => ({ useNodeSearch: () => ({ nodes: [], totalNodes: 0, status: 'ready' }) }));
 vi.mock('../../state/pages/pageDirectory', async (original) => ({
   ...(await original<typeof import('../../state/pages/pageDirectory')>()),

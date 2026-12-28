@@ -59,20 +59,20 @@ const IDENTITY = { backendConnectionId: 'local', id: 'wfr_plan' };
 describe('WorkflowPlanCard', () => {
   const viewScript = () => fireEvent.click(screen.getByRole('button', { name: 'View script' }));
 
-  it('is a row per phase: what it does, and each role\'s model as a button at its end', () => {
+  it('is a column per phase: its name, what it does, and a seat per role that names its model', () => {
     render(<WorkflowPlanCard run={run(plan())} identity={IDENTITY} commands={commands()} />);
     const card = screen.getByTestId('workflow-plan-card');
     const steps = within(card).getAllByTestId('workflow-plan-step');
-    expect(steps.map((step) => [step.querySelector('.work-row__text')?.textContent, step.querySelector('.work-row__end')?.textContent])).toEqual([
-      ['Drafts the design', 'Opus 5.5'], ['Review it', 'GPT-6.1 sol,Sonnet 5'],
-      ['If either wants changes, revises and goes back to 2, up to 3 times', 'Opus 5.5'], ['You decide whether to take it', ''],
+    expect(steps.map((step) => [within(step).getByRole('group').getAttribute('aria-label'), step.querySelector('.wf-plan-says')?.textContent, ...within(step).queryAllByTestId('workflow-plan-model').map((seat) => seat.querySelector('.seat__name')?.textContent)])).toEqual([
+      ['Draft', 'Drafts the design', 'authorOpus 5.5'], ['Review', 'Review it', 'codexRevGPT-6.1 sol', 'kiroRevSonnet 5'],
+      ['Revise', 'If either wants changes, revises and goes back to 2, up to 3 times', 'authorOpus 5.5'], ['Decide', 'You decide whether to take it'],
     ]);
     expect(within(card).getAllByTestId('workflow-plan-model').map((button) => button.getAttribute('data-role'))).toEqual(['author', 'codexRev', 'kiroRev', 'author']);
     expect(within(steps[0]).getByRole('button', { name: 'author: Claude · Opus 5.5, edits files. Change model' })).toBeTruthy();
     expect(within(card).getAllByRole('button').slice(-3)).toEqual(['Start', 'Cancel', 'View script'].map((name) => within(card).getByRole('button', { name })));
   });
 
-  it('a model button opens the ready models under its step, and a pick edits meta for that role', async () => {
+  it('a model button opens the ready models under its seat, and a pick edits meta for that role', async () => {
     const controls = commands();
     render(<WorkflowPlanCard run={run(plan())} identity={IDENTITY} commands={controls} />);
     fireEvent.click(screen.getByRole('button', { name: /^kiroRev: Kiro · Sonnet 5/ }));
@@ -150,6 +150,7 @@ describe('WorkflowPlanCard', () => {
     const { rerender } = render(<WorkflowPlanCard run={run(plan())} identity={IDENTITY} commands={commands()} readOnly />);
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
     expect(screen.queryAllByTestId('workflow-plan-model')).toHaveLength(0);
+    expect(screen.getAllByTestId('workflow-plan-role').map((seat) => [seat.tagName, seat.querySelector('.seat__name')?.textContent])[1]).toEqual(['DIV', 'codexRevGPT-6.1 sol']);
     rerender(<WorkflowPlanCard run={run(plan({ phase: 'cancelled' }), { status: 'cancelled', statusDetail: 'Replaced by a newer plan' })} identity={IDENTITY} commands={commands()} />);
     expect(screen.getByTestId('workflow-plan-card').textContent).toContain('replaced by a newer plan');
   });

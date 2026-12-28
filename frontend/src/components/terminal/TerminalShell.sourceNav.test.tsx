@@ -18,12 +18,6 @@ vi.mock('./pages/Home', () => ({ default: () => <div>Conversation home</div> }))
 vi.mock('./pages/Dashboard', () => ({ default: () => <div>Conversation dashboard</div> }));
 vi.mock('./pages/Scheduled', () => ({ default: () => <div>Scheduled page</div> }));
 vi.mock('./spaces/SpaceView', async () => {
-  const { SpaceProgressCardList } = await vi.importActual<typeof import('./spaces/conversation/SpaceConversationSlot')>('./spaces/conversation/SpaceConversationSlot');
-  const scope = { backendConnectionId: 'local', pageId: 'p1', workspaceId: 'ws-1', workspaceName: 'rabbitholes', pageTitle: 'Michi 0.9 发布' };
-  const card = {
-    threadNodeId: 'n-live', startedFromPageId: 'p1', workspaceId: 'ws-1', workspaceName: 'rabbitholes', treeId: null,
-    title: '跑完事务回滚用例', runtimeId: 'claude', status: 'done' as const, summary: '回滚用例全部通过。', createdAt: 1, seenAt: null, dismissedAt: null, expiresAt: null,
-  };
   // A page tall enough to scroll, like the Space page's document.
   const sized = (element: HTMLDivElement | null) => {
     if (!element) return;
@@ -36,7 +30,6 @@ vi.mock('./spaces/SpaceView', async () => {
       return (
         <div className="michi-doc" data-testid="space-doc" ref={sized} style={{ overflowY: 'auto' }}>
           Space view<button type="button" onClick={() => onOpenSource({ kind: 'chat', nodeId: 'n1', turnId: 't4', assistantId: 'm4' })}>from “排查公证失败”</button>
-          <SpaceProgressCardList scope={scope} cards={[card]} />
         </div>
       );
     },
@@ -130,17 +123,19 @@ describe('TerminalShell: from a page source to its conversation and back', () =>
 
   it.each([
     ['Open full chat', false],
-    ['Continue chatting', true],
-  ])('%s on a progress card opens the chat and retains the scrolled source location', async (label, composer) => {
+    ['Continue this chat', true],
+  ])('%s from a page source opens the chat and retains the scrolled source location', async (label, composer) => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     await openSpacePage();
     const doc = await screen.findByTestId('space-doc');
     doc.scrollTop = 420;
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(label) }));
+    fireEvent.click(screen.getByRole('button', { name: 'from “排查公证失败”' }));
+    const popover = await screen.findByRole('dialog', { name: 'Source: 排查公证失败' });
+    fireEvent.click(within(popover).getByRole('button', { name: new RegExp(label) }));
 
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
-    expect(reveal).toHaveBeenCalledWith('ws-1', 'n-live');
-    expect(getSourceNavState().focus?.nodeId ?? null).toBe(composer ? 'n-live' : null);
+    expect(reveal).toHaveBeenCalledWith('ws-1', 'n1');
+    expect(getSourceNavState().reference).toMatchObject({ nodeId: 'n1', focus: composer ? 'composer' : 'message' });
 
     act(() => { returnToSourceOrigin(); });
     const back = await screen.findByTestId('space-doc');

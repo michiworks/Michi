@@ -41,7 +41,7 @@ interface Props {
   isNew?: boolean;
   /** This conversation's running background work (usePaneWorkIndicators); chat panes only. */
   backgroundWork?: BackgroundWorkIndicator | null;
-  kind?: PaneItemKind | 'chat' | 'digest';
+  kind?: PaneItemKind | 'chat';
   /** A temporary chat (ChatNodeState.temporary): a ghost before its title. */
   temporary?: boolean;
   /** The Run this chat was opened from: its face stands for the dot. */
@@ -94,7 +94,6 @@ export default function PaneCaption({
   const zoomable = !!onZoom && canZoom;
   const zoom = () => { if (zoomable) onZoom?.(nodeId); };
 
-  const isDigest = kind === 'digest';
   const kindGlyph = kind === 'launcher' ? '+'
     : kind === 'files' ? '▱'
     : kind === 'review' ? '±'
@@ -103,17 +102,15 @@ export default function PaneCaption({
     : kind === 'terminal' ? '>_'
     : kind === 'browser' ? '◎'
     : null;
-  const dotColor = isDigest
-    ? 'var(--term-digest)'
-    : kind === 'file' || kind === 'files' || kind === 'browser' || kind === 'launcher'
-      ? 'var(--term-accent)'
-      : kind === 'diff' || kind === 'review' || kind === 'terminal'
-        ? 'var(--term-digest)'
+  const dotColor = kind === 'file' || kind === 'files' || kind === 'browser' || kind === 'launcher'
+    ? 'var(--term-accent)'
+    : kind === 'diff' || kind === 'review' || kind === 'terminal'
+      ? 'var(--term-digest)'
       : dotColorFor(streaming, error, focused);
 
   // Entrance animation for the Dot when the pane is newly opened in background.
   // isNew overrides to accent color with a one-shot spring scale animation.
-  const dotStyle: React.CSSProperties = isNew && !isDigest
+  const dotStyle: React.CSSProperties = isNew
     && kind !== 'file' && kind !== 'files' && kind !== 'browser' && kind !== 'launcher'
     && kind !== 'diff' && kind !== 'review' && kind !== 'terminal'
     ? { animation: 'pane-entrance-dot var(--t-slow) cubic-bezier(.34, 1.56, .64, 1) forwards' }
@@ -163,24 +160,10 @@ export default function PaneCaption({
           WebkitAppRegion: 'no-drag',
         } as React.CSSProperties}
       >
-        {agentRun ? <AgentFace seed={agentRun} size={18} mood={streaming ? 'working' : error ? 'failed' : 'idle'} /> : <Dot color={dotColor} size={6} pulse={streaming && !isDigest} extraStyle={{ ...dotStyle, transition: statusChange.instant ? 'none' : 'background-color var(--t-brief) var(--t-ease), box-shadow var(--t-brief) var(--t-ease)' }} />}
+        {agentRun ? <AgentFace seed={agentRun} size={18} mood={streaming ? 'working' : error ? 'failed' : 'idle'} /> : <Dot color={dotColor} size={6} pulse={streaming} extraStyle={{ ...dotStyle, transition: statusChange.instant ? 'none' : 'background-color var(--t-brief) var(--t-ease), box-shadow var(--t-brief) var(--t-ease)' }} />}
         {kindGlyph ? (
           <span aria-hidden style={{ color: dotColor, fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-sm)', fontWeight: 700, flexShrink: 0 }}>{kindGlyph}</span>
         ) : null}
-        {isDigest && (
-          <span
-            aria-hidden
-            style={{
-              color: 'var(--term-digest)',
-              fontWeight: 700,
-              fontSize: 'var(--fs-lg)',
-              lineHeight: 1,
-              flexShrink: 0,
-            }}
-          >
-            §
-          </span>
-        )}
         {temporary && <TemporaryChatGlyph size={14} />}
         {/* 14px semibold (index.css .pane-caption__title); the marks beside it keep the caption's size. */}
         <span
@@ -201,21 +184,6 @@ export default function PaneCaption({
           )}
         </AnimatePresence>
         {extra}
-        {isDigest && (
-          <span
-            className="t-small-heading pane-caption__digest"
-            style={{
-              fontFamily: 'var(--ui-font)',
-              fontSize: 'var(--fs-2xs)',
-              padding: '1px 5px',
-              border: '1px solid var(--term-digest)',
-              color: 'var(--term-digest)',
-              flexShrink: 0,
-            }}
-          >
-            Digest
-          </span>
-        )}
         <AnimatePresence key={`warning-${statusChange.key}`} initial={false}>{error && (
           <GlyphSlot key="warning" size={12} gap={8}>
             <WarningIcon size="sm" data-testid="pane-caption-error" style={{ color: 'var(--term-danger)', flexShrink: 0 }} />

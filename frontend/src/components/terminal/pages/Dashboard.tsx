@@ -28,7 +28,6 @@ import EmptyThreads from '../../EmptyThreads';
 import ResizeHandle from '../../ResizeHandle';
 import TPane from '../TPane';
 import { setPaneDragWidth, usePaneDragWidth, withPaneDragWidth, type PaneDragWidth } from '../paneDragWidth';
-import DigestPane from '../DigestPane';
 import PaneErrorBoundary from '../PaneErrorBoundary';
 import BrowserDock from '../BrowserDock';
 import TerminalHome from './Home';
@@ -148,13 +147,7 @@ export default function TerminalDashboard() {
       openPanes.map((id) => paneItems[id]?.width ?? nodesMap[id]?.paneWidth),
     [openPanes, paneItems],
   );
-  const selectPaneKinds = useCallback(
-    (nodesMap: Record<string, ChatNodeState>) =>
-      openPanes.map((id) => nodesMap[id]?.kind ?? 'chat'),
-    [openPanes],
-  );
   const savedWidths = useStructuralSelector(selectPaneWidths, shallowArrayEqual);
-  const paneKinds = useStructuralSelector(selectPaneKinds, shallowArrayEqual);
   // A drag lays out from its live width (shared with the topbar's caption
   // strip) and saves it once on release.
   const dragWidth = usePaneDragWidth();
@@ -770,8 +763,6 @@ export default function TerminalDashboard() {
                     : paneItems[id].kind === 'workflow-run' ? <WorkflowRunPaneSurface item={paneItems[id]} />
                     : null}
                 </Suspense>
-              ) : paneKinds[i] === 'digest' ? (
-                <DigestPane nodeId={id} contentMaxWidth={effContentWidth} />
               ) : (
                 <ReviewChatContext.Provider value={id}>
                   <TPane nodeId={id} contentMaxWidth={effContentWidth} />

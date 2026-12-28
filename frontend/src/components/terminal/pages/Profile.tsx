@@ -30,7 +30,7 @@ import {
 } from '../../../config/backendConnections';
 import { backendConnectionIdFromApiBase } from '../../../state/agentIdentity';
 import {
-  ArchiveIcon, ChartIcon, ChatIcon, DigestIcon, EditIcon, ExportIcon, KeyIcon, SettingsIcon, TrashIcon, UserIcon, WorkspacesIcon,
+  ArchiveIcon, ChartIcon, ChatIcon, EditIcon, ExportIcon, KeyIcon, SettingsIcon, TrashIcon, UserIcon, WorkspacesIcon,
 } from '../icons';
 
 /**
@@ -112,7 +112,6 @@ export default function ProfilePage({ onNav }: { onNav?: (p: PageId) => void } =
       <div className="profile-shell">
         <SideNav
           onNav={onNav}
-          digestEnabled={prefs.digestEnabled === true}
           providerCount={
             agentStatus?.providers
               ?.filter(p => providerRequiresUserKey(p) && !p.customEndpoint)
@@ -159,11 +158,9 @@ export default function ProfilePage({ onNav }: { onNav?: (p: PageId) => void } =
 
 function SideNav({
   onNav,
-  digestEnabled,
   providerCount,
 }: {
   onNav?: (p: PageId) => void;
-  digestEnabled: boolean;
   providerCount: number;
 }) {
   return (
@@ -202,12 +199,6 @@ function SideNav({
             <span className="profile-sidenav__caret" />
             <ChatIcon /> <span>threads</span>
           </a>
-          {digestEnabled && (
-            <a className="profile-sidenav__item" href="#" onClick={(e) => { e.preventDefault(); onNav?.('digest'); }}>
-              <span className="profile-sidenav__caret" />
-              <DigestIcon /> <span>library</span>
-            </a>
-          )}
         </div>
       </div>
 

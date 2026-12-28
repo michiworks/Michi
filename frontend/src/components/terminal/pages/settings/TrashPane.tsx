@@ -308,6 +308,7 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
   };
   /** Shortening retention deletes older threads at once, so that asks first. */
   const changeRetention = async (days: number) => {
+    if (operation.current) return;
     const doomed = days > 0 && (ttl <= 0 || days < ttl) ? groupsPastRetention(sections, days, Date.now()) : [];
     if (doomed.length && !(await confirmDialog({
       title: `Delete ${plural(doomed.length, 'thread')} now?`,
@@ -315,6 +316,18 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
       confirmLabel: 'Delete and change', danger: true,
     }))) return;
     setPref('trashTTLDays', days);
+    if (!doomed.length) return;
+    // The backend's daily pass would delete them later; confirmed, they go now.
+    operation.current = true;
+    if (mounted.current) { setError(null); setBusy(true); }
+    try {
+      for (const group of doomed) await purgeDeletionAsync(group.id);
+    } catch (reason) {
+      if (mounted.current) setError(`Couldn’t delete every thread: ${reason instanceof Error ? reason.message : 'Request failed'}`);
+    } finally {
+      operation.current = false;
+      if (mounted.current) setBusy(false);
+    }
   };
 
   const retentionOptions = RETENTION_DAYS.includes(ttl) || ttl <= 0 ? RETENTION_DAYS : [...RETENTION_DAYS, ttl].sort((a, b) => a - b);
@@ -387,7 +400,7 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
       ? <div className="settings-history__notice" role="status"><ClockIcon aria-hidden="true" /><span>Showing threads that will be deleted within 3 days.</span><Button size="sm" onClick={() => setFilter('all')}>Show all</Button></div>
       : expiring.length > 0 && <div className="settings-history__notice"><ClockIcon aria-hidden="true" /><span>{plural(expiring.length, 'thread')} will be deleted automatically within 3 days.</span><Button size="sm" onClick={() => setFilter('expiring')}>Show them</Button></div>)}</SettingsNote>
     {error && <ErrorBar text={error} onDismiss={() => setError(null)} />}
-    <div data-history-selecting={selecting || undefined}>{list}</div>
+    <div className="settings-history__list" data-history-selecting={selecting || undefined}>{list}</div>
     {total > 0 && <SettingsSection title="Empty Trash">
       <SettingsRow label="Empty Trash"
         control={<Button danger disabled={!hydrated || busy} onClick={() => { void purge(); }}>{busy ? 'Working…' : 'Empty Trash…'}</Button>} />

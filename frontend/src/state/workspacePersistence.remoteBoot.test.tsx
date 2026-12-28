@@ -16,7 +16,6 @@ const apiMocks = vi.hoisted(() => ({
   fetchAllWorkspacesMeta: vi.fn(),
   fetchTreeMessageSnapshot: vi.fn(async () => ({ messages: [] })),
   fetchTreeMessagePage: vi.fn(),
-  fetchWorkspaces: vi.fn(),
   applyWorkspaceCommands: vi.fn(async () => {}),
   listBackendConnections: vi.fn(async (): Promise<BackendConnectionSummary[]> => []),
 }));

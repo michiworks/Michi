@@ -377,7 +377,7 @@ export const PAGE_BLOCK_CATALOG: { readonly [T in PageBlockType]: PageBlockCatal
     }, ['items']),
     example: { type: 'forgot', items: [
       { title: 'Orbit layout on the Map', state: 'shipped', at: '2026-09-28', detail: 'Map → Layout → Orbit' },
-      { title: 'Digest from a selection', state: 'shipped', at: '2026-10-02', detail: 'Select nodes on the Map and press D' },
+      { title: 'Merge from a selection', state: 'shipped', at: '2026-10-02', detail: 'Select threads on the Map, then Merge' },
       { title: 'Streamdown renderer', state: 'unfinished', detail: 'Code block highlighting is not moved over yet' },
     ] },
     title: own,

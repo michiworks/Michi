@@ -1,7 +1,7 @@
-import { useCallback, useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import { ARCHIVE_GROUP_PREFIX, isArchiveGroupId } from 'michi-shared';
-import { descendants, isBranchEdge } from './tree';
-import type { ChatNodeState, Project, TrimSnapshot } from './chatTypes';
+import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { ARCHIVE_GROUP_PREFIX, isArchiveGroupId, type TrashOperation } from 'michi-shared';
+import type { ChatNodeState, Project } from './chatTypes';
+import { applyTrashOperation, type AppliedTrashOperation } from './trashOperations';
 import { pickLandingTreeId } from './conversationVisibility';
 import {
   emptyWorkspaceTrash as apiEmptyWorkspaceTrash,
@@ -13,8 +13,11 @@ type PaneSetter<T> = (updater: PaneUpdater<T>) => void;
 
 export { isArchiveGroupId };
 
+const newGroupId = (prefix: string, at: number) => `${prefix}-${at}-${Math.random().toString(36).slice(2, 8)}`;
+
 interface UseTrashActionsArgs {
-  projects: Project[];
+  /** The workspaces as they are now: two actions in one tick build on each other. */
+  projectsRef: MutableRefObject<Project[]>;
   nodesRef: MutableRefObject<Record<string, ChatNodeState>>;
   cancelFns: MutableRefObject<Record<string, () => void>>;
   setProjects: Dispatch<SetStateAction<Project[]>>;
@@ -23,7 +26,8 @@ interface UseTrashActionsArgs {
   setFocusedPane: PaneSetter<string | null>;
   setFocusedNodeId: Dispatch<SetStateAction<string | null>>;
   setSelection: Dispatch<SetStateAction<ReadonlySet<string>>>;
-  trashTTLDays: number;
+  /** Sends the operation in place of the rows it changed (workspacePersistence.ts). */
+  recordTrashOperation: (operation: TrashOperation, applied: AppliedTrashOperation<ChatNodeState>) => void;
   activeTreeRootNodeId: (project: Project | null | undefined) => string | null;
   /** See chatStore.tsx for semantics. Optional so tests can mount without it. */
   syncPausedRef?: MutableRefObject<boolean>;
@@ -32,7 +36,7 @@ interface UseTrashActionsArgs {
 }
 
 export function useTrashActions({
-  projects,
+  projectsRef,
   nodesRef,
   cancelFns,
   setProjects,
@@ -41,406 +45,122 @@ export function useTrashActions({
   setFocusedPane,
   setFocusedNodeId,
   setSelection,
-  trashTTLDays,
+  recordTrashOperation,
   activeTreeRootNodeId,
   syncPausedRef,
   bumpStructureVersion,
 }: UseTrashActionsArgs) {
+  /**
+   * Apply a trim, deletion or restore to this window's copy at once and send
+   * the operation (trashOperations.ts, shared/src/trashPlan.ts). Null when it
+   * changes nothing here.
+   */
+  const runTrashOperation = useCallback((
+    projectId: string,
+    operation: TrashOperation,
+    updateProject: (project: Project, nodes: Record<string, ChatNodeState>) => Project = (project) => project,
+  ): string[] | null => {
+    const project = projectsRef.current.find((candidate) => candidate.id === projectId);
+    const applied = project && applyTrashOperation(project, nodesRef.current, operation);
+    if (!applied) return null;
+    const next = { ...nodesRef.current };
+    for (const node of applied.changed) next[node.nodeId] = node;
+    nodesRef.current = next;
+    setNodes(next);
+    bumpStructureVersion?.();
+    recordTrashOperation(operation, applied);
+    setProjects((prev) => prev.map((held) => (held.id === projectId ? updateProject(applied.project, next) : held)));
+    return applied.changed.map((node) => node.nodeId);
+  }, [bumpStructureVersion, nodesRef, projectsRef, recordTrashOperation, setNodes, setProjects]);
+
+  /** Stop what the given nodes run, and take them out of view. */
+  const leaveNodes = useCallback((ids: ReadonlySet<string>) => {
+    ids.forEach((id) => cancelFns.current[id]?.());
+    setOpenPanes((prev) => prev.filter((id) => !ids.has(id)));
+    setFocusedPane((cur) => (cur && ids.has(cur) ? null : cur));
+    setFocusedNodeId((cur) => (cur && ids.has(cur) ? null : cur));
+    setSelection((prev) => {
+      if (![...ids].some((id) => prev.has(id))) return prev;
+      return new Set([...prev].filter((id) => !ids.has(id)));
+    });
+  }, [cancelFns, setFocusedNodeId, setFocusedPane, setOpenPanes, setSelection]);
+
   /** Soft-delete `rootId` and its live descendants as one deletion group;
    *  `updateProject` gets the stamped nodes. Returns the group id. */
   const deleteSubtree = useCallback((
     project: Project,
     rootId: string,
-    updateProject: (project: Project, nodes: Record<string, ChatNodeState>) => Project = (p) => ({ ...p }),
-  ): string => {
-    const live = project.edges.filter(
-      (e) => !nodesRef.current[e.source]?.deletedAt && !nodesRef.current[e.target]?.deletedAt,
-    );
-    const dead = descendants(rootId, live);
-    dead.add(rootId);
-
-    dead.forEach((id) => {
-      cancelFns.current[id]?.();
-    });
-
-    const gid = `del-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    updateProject?: (project: Project, nodes: Record<string, ChatNodeState>) => Project,
+  ): string | null => {
     const at = Date.now();
-    const next = { ...nodesRef.current };
-    dead.forEach((id) => {
-      const cur = next[id];
-      if (!cur) return;
-      next[id] = { ...cur, deletedAt: at, deletionGroupId: gid };
-    });
-    nodesRef.current = next;
-    setNodes(next);
-    bumpStructureVersion?.();
-
-    setProjects((prev) =>
-      prev.map((p) => (p.id === project.id ? updateProject(p, next) : p)),
-    );
-    setOpenPanes((prev) => prev.filter((id) => !dead.has(id)));
-    setFocusedPane((cur) => (cur && dead.has(cur) ? null : cur));
-    setFocusedNodeId((cur) => (cur && dead.has(cur) ? null : cur));
-    setSelection((prev) => {
-      if (!Array.from(dead).some((id) => prev.has(id))) return prev;
-      const nextSelection = new Set(prev);
-      dead.forEach((id) => nextSelection.delete(id));
-      return nextSelection;
-    });
+    const gid = newGroupId('del', at);
+    const deleted = runTrashOperation(project.id, { type: 'node.trash', id: rootId, group_id: gid, at }, updateProject);
+    if (!deleted) return null;
+    leaveNodes(new Set(deleted));
     return gid;
-  }, [
-    bumpStructureVersion,
-    cancelFns,
-    nodesRef,
-    setFocusedNodeId,
-    setFocusedPane,
-    setNodes,
-    setOpenPanes,
-    setProjects,
-    setSelection,
-  ]);
+  }, [leaveNodes, runTrashOperation]);
 
   /** Returns the deletion group id, or null when nothing moved to Trash. */
   const deleteNode = useCallback((nodeId: string): string | null => {
-    const project = projects.find((p) => p.chatIds.includes(nodeId));
+    const project = projectsRef.current.find((p) => p.chatIds.includes(nodeId));
     if (!project) return null;
     const rootOfActive = activeTreeRootNodeId(project);
     if (rootOfActive === nodeId) return null;
     if (project.trees.some((t) => t.rootNodeId === nodeId)) return null;
     return deleteSubtree(project, nodeId);
-  }, [activeTreeRootNodeId, deleteSubtree, projects]);
+  }, [activeTreeRootNodeId, deleteSubtree, projectsRef]);
 
   /**
-   * Single-node trim: send `nodeId` to trash while keeping its descendants
-   * live by reparenting them up. This is the trim the app runs: the next
-   * persistence sync saves it as node.patch commands (parent_node_id,
-   * deleted_at, deletion_group_id, trim_snapshot; backend domainCommands).
-   * The backend's own dbRepository.trimNode has no caller in the app. The
-   * 2-second sync interval is sufficient — trim is non-destructive (only
-   * flips `deletedAt`); a stale snapshot revival window can't lose data.
-   *
-   * Tree-root case (Option A): the first live child in chatIds order (the
-   * stand-in for the oldest; nodes carry no creation time, and a thread
-   * moved here this session lists its nodes out of that order) is promoted
-   * to new root and the rest of the children become siblings under it. The tree's
-   * `rootNodeId` is updated in the same setProjects call.
-   *
-   * No-op when the node is unknown or already trashed (idempotent).
-   *
-   * `gidPrefix` decides the lane: `'trim'` → Trash, `'arch'` → Archived. Both
-   * lanes share this exact algorithm; see `ARCHIVE_GROUP_PREFIX`.
+   * Take one node out and keep its children, which move up to its parent; the
+   * oldest live one becomes the root when it was the root. `gidPrefix` decides
+   * the lane: 'trim' is Trash, 'arch' is Archived. Null when the node is
+   * unknown or already out.
    */
   const pruneNode = useCallback((nodeId: string, gidPrefix: 'trim' | 'arch'): string | null => {
-    const project = projects.find((p) => p.chatIds.includes(nodeId));
-    if (!project) return null;
-    const x = nodesRef.current[nodeId];
-    if (!x || x.deletedAt) return null;
-
-    cancelFns.current[nodeId]?.();
-
-    const childrenIds = Object.values(nodesRef.current)
-      .filter((n) => n.parentNodeId === nodeId && n.nodeId !== nodeId)
-      .map((n) => n.nodeId);
-
-    const treeOfRoot = project.trees.find((t) => t.rootNodeId === nodeId) ?? null;
-    const wasTreeRoot: TrimSnapshot['wasTreeRoot'] = treeOfRoot
-      ? { treeId: treeOfRoot.id }
-      : null;
-
-    const snapshot: TrimSnapshot = {
-      parentId: x.parentNodeId ?? null,
-      childrenIds,
-      wasTreeRoot,
-    };
-
-    const gid = `${gidPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const project = projectsRef.current.find((p) => p.chatIds.includes(nodeId));
+    if (!project || nodesRef.current[nodeId]?.deletedAt) return null;
     const at = Date.now();
-
-    // Resolve the new parent for the children.
-    let newParent: string | null;
-    let newRoot: string | null = null;     // For tree-root case
-    let otherChildren: string[] = [];       // children that go under newRoot in tree-root case
-    if (wasTreeRoot) {
-      // Pick the oldest LIVE child by createdAt-ish proxy (first in chatIds
-      // order — chatIds is creation order, which the existing project layer
-      // treats as the truth-source for "oldest first").
-      const orderedChatIds = project.chatIds;
-      const liveChildrenInOrder = orderedChatIds.filter((id) => {
-        const n = nodesRef.current[id];
-        return n && childrenIds.includes(id) && !n.deletedAt;
-      });
-      newRoot = liveChildrenInOrder[0] ?? null;
-      newParent = newRoot;          // Each non-root child is parented to newRoot
-      otherChildren = childrenIds.filter((id) => id !== newRoot);
-    } else {
-      newParent = x.parentNodeId ?? null;
-    }
-
-    // Update nodes map: stamp X with snapshot + trash markers, reparent
-    // children. For tree-root case the promoted newRoot's parentNodeId
-    // becomes undefined.
-    const nextNodes = { ...nodesRef.current };
-    nextNodes[nodeId] = {
-      ...x,
-      deletedAt: at,
-      deletionGroupId: gid,
-      trimSnapshot: snapshot,
-    };
-    if (wasTreeRoot && newRoot) {
-      const r = nextNodes[newRoot];
-      if (r) {
-        nextNodes[newRoot] = { ...r, parentNodeId: undefined };
-      }
-      for (const cid of otherChildren) {
-        const c = nextNodes[cid];
-        if (c) nextNodes[cid] = { ...c, parentNodeId: newRoot };
-      }
-    } else {
-      for (const cid of childrenIds) {
-        const c = nextNodes[cid];
-        if (c) nextNodes[cid] = { ...c, parentNodeId: newParent ?? undefined };
-      }
-    }
-    nodesRef.current = nextNodes;
-    setNodes(nextNodes);
-    bumpStructureVersion?.();
-
-    // Update project: rewire branch edges (drop X's edges, add bypass edges
-    // from newParent to each surviving child). Tree.rootNodeId update for
-    // tree-root case.
-    setProjects((prev) =>
-      prev.map((p) => {
-        if (p.id !== project.id) return p;
-
-        // Drop branch edges touching the trimmed node, keep cross-tree edges
-        // (merge / link / digest-source) untouched — those are user-managed.
-        const survivingEdges = p.edges.filter(
-          (e) => !isBranchEdge(e) ||
-                 (e.source !== nodeId && e.target !== nodeId),
-        );
-
-        const ensureEdge = (source: string, target: string) => {
-          if (survivingEdges.some(
-            (e) => e.source === source && e.target === target && isBranchEdge(e),
-          )) return;
-          survivingEdges.push({ source, target, kind: 'branch' });
-        };
-
-        if (wasTreeRoot && newRoot) {
-          for (const oid of otherChildren) ensureEdge(newRoot, oid);
-        } else if (newParent) {
-          for (const cid of childrenIds) ensureEdge(newParent, cid);
-        }
-
-        let nextTrees = p.trees;
-        let nextActive = p.activeTreeId;
-        if (wasTreeRoot && treeOfRoot) {
-          if (newRoot) {
-            nextTrees = p.trees.map((t) =>
-              t.id === treeOfRoot.id ? { ...t, rootNodeId: newRoot } : t,
-            );
-          } else {
-            // No live child to promote — drop the tree row.
-            nextTrees = p.trees.filter((t) => t.id !== treeOfRoot.id);
-            if (p.activeTreeId === treeOfRoot.id) nextActive = pickLandingTreeId(nextTrees, nextNodes);
-          }
-        }
-
-        return { ...p, edges: survivingEdges, trees: nextTrees, activeTreeId: nextActive };
-      }),
-    );
-
-    // Pane / focus / selection cleanup — same as deleteNode but only for X.
-    setOpenPanes((prev) => prev.filter((id) => id !== nodeId));
-    setFocusedPane((cur) => (cur === nodeId ? null : cur));
-    setFocusedNodeId((cur) => (cur === nodeId ? null : cur));
-    setSelection((prev) => {
-      if (!prev.has(nodeId)) return prev;
-      const nextSel = new Set(prev);
-      nextSel.delete(nodeId);
-      return nextSel;
-    });
+    const gid = newGroupId(gidPrefix, at);
+    if (!runTrashOperation(project.id, { type: 'node.trim', id: nodeId, group_id: gid, at })) return null;
+    leaveNodes(new Set([nodeId]));
     return gid;
-  }, [
-    bumpStructureVersion,
-    cancelFns,
-    nodesRef,
-    projects,
-    setFocusedNodeId,
-    setFocusedPane,
-    setNodes,
-    setOpenPanes,
-    setProjects,
-    setSelection,
-  ]);
+  }, [leaveNodes, nodesRef, projectsRef, runTrashOperation]);
 
   /** Send a single node to Trash, reparenting its children up. */
   const trimNode = useCallback((nodeId: string) => pruneNode(nodeId, 'trim'), [pruneNode]);
 
-  /**
-   * Archive a single node. Identical mechanics to {@link trimNode} (children
-   * reparent up, restorable via the trimSnapshot) but routed to the Archived
-   * surface and exempt from trash-only purge flows.
-   */
+  /** Archive a single node: a trim routed to Archived, exempt from trash-only purge flows. */
   const archiveNode = useCallback((nodeId: string) => pruneNode(nodeId, 'arch'), [pruneNode]);
 
-  /**
-   * Reverse a single-node trim using the trimSnapshot stored on the node.
-   * Walk up the snapshot's parent chain until hitting a live ancestor (or
-   * null = becomes a tree root). Re-steal any snapshot child that's still
-   * live AND still parented to the resolved target parent. Re-seat the
-   * tree root pointer if the trimmed node was a tree root. Saved the same
-   * way as the trim, through node.patch.
-   *
-   * Returns the restored nodeId on success.
-   */
-  const restoreFromTrimSnapshot = useCallback((nodeId: string): string | null => {
-    const x = nodesRef.current[nodeId];
-    if (!x?.trimSnapshot) return null;
-    const snap = x.trimSnapshot;
-    const project = projects.find((p) => p.chatIds.includes(nodeId));
-    if (!project) return null;
-
-    // Walk-up resolver: find nearest live ancestor.
-    let target: string | null = snap.parentId;
-    const seen = new Set<string>();
-    while (target) {
-      if (seen.has(target)) { target = null; break; }
-      seen.add(target);
-      const a = nodesRef.current[target];
-      if (!a) { target = null; break; }
-      if (!a.deletedAt) break;
-      // Ancestor is also trashed: prefer its trimSnapshot.parentId for the
-      // conceptual chain; fall back to its current parentNodeId for
-      // subtree-deleted ancestors.
-      target = a.trimSnapshot ? a.trimSnapshot.parentId : (a.parentNodeId ?? null);
+  /** The workspace that holds a deletion group, and the group's nodes in its order. */
+  const deletionGroup = useCallback((groupId: string): { projectId: string; ids: string[] } | null => {
+    for (const project of projectsRef.current) {
+      const ids = project.chatIds.filter((id) => nodesRef.current[id]?.deletionGroupId === groupId);
+      if (ids.length > 0) return { projectId: project.id, ids };
     }
+    return null;
+  }, [nodesRef, projectsRef]);
 
-    const stolen: string[] = [];
-    for (const cid of snap.childrenIds) {
-      const c = nodesRef.current[cid];
-      if (!c || c.deletedAt) continue;
-      if ((c.parentNodeId ?? null) !== target) continue;
-      stolen.push(cid);
-    }
-
-    const nextNodes = { ...nodesRef.current };
-    {
-      const cur = nextNodes[nodeId];
-      if (cur) {
-        const { deletedAt, deletionGroupId, trimSnapshot, ...rest } = cur;
-        nextNodes[nodeId] = { ...(rest as ChatNodeState), parentNodeId: target ?? undefined };
-      }
-    }
-    for (const cid of stolen) {
-      const c = nextNodes[cid];
-      if (c) nextNodes[cid] = { ...c, parentNodeId: nodeId };
-    }
-    nodesRef.current = nextNodes;
-    setNodes(nextNodes);
-    bumpStructureVersion?.();
-
-    setProjects((prev) =>
-      prev.map((p) => {
-        if (p.id !== project.id) return p;
-        // Drop the bypass edge target→stolen and re-add target→nodeId,
-        // nodeId→stolen.
-        const filtered = p.edges.filter((e) => {
-          if (!isBranchEdge(e)) return true;
-          if (target && e.source === target && stolen.includes(e.target)) return false;
-          return true;
-        });
-        const ensureEdge = (source: string, t: string) => {
-          if (filtered.some(
-            (e) => e.source === source && e.target === t && isBranchEdge(e),
-          )) return;
-          filtered.push({ source, target: t, kind: 'branch' });
-        };
-        if (target) ensureEdge(target, nodeId);
-        for (const cid of stolen) ensureEdge(nodeId, cid);
-
-        // Tree root re-seat / recreate.
-        let nextTrees = p.trees;
-        let nextActive = p.activeTreeId;
-        if (snap.wasTreeRoot) {
-          const tid = snap.wasTreeRoot.treeId;
-          if (p.trees.some((t) => t.id === tid)) {
-            nextTrees = p.trees.map((t) => t.id === tid ? { ...t, rootNodeId: nodeId } : t);
-          } else {
-            const now = Date.now();
-            nextTrees = [
-              ...p.trees,
-              { id: tid, rootNodeId: nodeId, createdAt: now, lastActiveAt: now },
-            ];
-            if (!p.activeTreeId) nextActive = tid;
-          }
-        }
-        return { ...p, edges: filtered, trees: nextTrees, activeTreeId: nextActive };
-      }),
-    );
-    return nodeId;
-  }, [bumpStructureVersion, nodesRef, projects, setNodes, setProjects]);
-
+  /** Bring a deletion group back. Returns the node it hangs from, or null when nothing came back. */
   const restoreDeletion = useCallback((groupId: string): string | null => {
-    const ids: string[] = [];
-    for (const [id, n] of Object.entries(nodesRef.current)) {
-      if (n.deletionGroupId === groupId) ids.push(id);
-    }
-    if (ids.length === 0) return null;
-
-    // Trim case: there is exactly one node in the group AND it carries a
-    // trimSnapshot. Use the snapshot-driven restore (walk-up + re-steal +
-    // tree pointer) instead of the subtree-restore path.
-    if (ids.length === 1 && nodesRef.current[ids[0]]?.trimSnapshot) {
-      return restoreFromTrimSnapshot(ids[0]);
-    }
-
-    const deletedSet = new Set(ids);
-    let root: string | null = null;
-    for (const id of ids) {
-      const parent = nodesRef.current[id]?.parentNodeId;
-      if (!parent || !deletedSet.has(parent)) {
-        root = id;
-        break;
-      }
-    }
-
-    const next = { ...nodesRef.current };
-    for (const id of ids) {
-      const cur = next[id];
-      if (!cur) continue;
-      const { deletedAt, deletionGroupId, ...rest } = cur;
-      next[id] = rest as ChatNodeState;
-    }
-    nodesRef.current = next;
-    setNodes(next);
-    bumpStructureVersion?.();
-
-    setProjects((prev) =>
-      prev.map((p) => (ids.some((id) => p.chatIds.includes(id)) ? { ...p } : p)),
-    );
-    return root;
-  }, [bumpStructureVersion, nodesRef, restoreFromTrimSnapshot, setNodes, setProjects]);
+    const group = deletionGroup(groupId);
+    if (!group) return null;
+    const root = group.ids.find((id) => !group.ids.includes(nodesRef.current[id]?.parentNodeId ?? '')) ?? null;
+    return runTrashOperation(group.projectId, { type: 'trash.restore', id: groupId, at: Date.now() }) ? root : null;
+  }, [deletionGroup, nodesRef, runTrashOperation]);
 
   /**
-   * Move a single-node trim group between Archived and Trash. Archive and
-   * trim share the same mechanics and differ only by the group id's prefix,
-   * so relabelling keeps the node's trimSnapshot and either lane restores it
-   * the same way. `at` restarts the deletion clock: Trash's retention counts
-   * from the move. Returns the group's new id, or null when nothing moved.
+   * Move a single-node trim group between Archived and Trash: the group id's
+   * prefix is the lane, so either one restores it the same way. `at` restarts
+   * the deletion clock: Trash's retention counts from the move. Returns the
+   * group's new id, or null when nothing moved.
    */
   const moveDeletionGroupLane = useCallback((groupId: string, lane: 'trash' | 'archive', at = Date.now()): string | null => {
-    const ids = Object.entries(nodesRef.current).filter(([, n]) => n.deletionGroupId === groupId).map(([id]) => id);
-    if (ids.length !== 1 || !nodesRef.current[ids[0]]?.trimSnapshot) return null;
-    if (isArchiveGroupId(groupId) === (lane === 'archive')) return null;
+    const group = deletionGroup(groupId);
+    if (!group) return null;
     const nextId = `${lane === 'archive' ? ARCHIVE_GROUP_PREFIX : 'trim-'}${groupId.replace(/^[a-z]+-/, '')}`;
-    const next = { ...nodesRef.current, [ids[0]]: { ...nodesRef.current[ids[0]], deletionGroupId: nextId, deletedAt: at } };
-    nodesRef.current = next;
-    setNodes(next);
-    bumpStructureVersion?.();
-    setProjects((prev) => prev.map((p) => (p.chatIds.includes(ids[0]) ? { ...p } : p)));
-    return nextId;
-  }, [bumpStructureVersion, nodesRef, setNodes, setProjects]);
+    return runTrashOperation(group.projectId, { type: 'trash.relabel', id: groupId, group_id: nextId, at }) ? nextId : null;
+  }, [deletionGroup, runTrashOperation]);
 
   /** Drop nodes the backend purged from this window: their rows, edges and the trees they root. */
   const dropPurgedNodes = useCallback((ids: ReadonlySet<string>) => {
@@ -567,28 +287,6 @@ export function useTrashActions({
     },
     [nodesRef, emptyTrash, syncPausedRef],
   );
-
-  useEffect(() => {
-    const sweep = () => {
-      if (!trashTTLDays || trashTTLDays <= 0) return;
-      const cutoff = Date.now() - trashTTLDays * 86400000;
-      const gidToOldest = new Map<string, number>();
-      for (const n of Object.values(nodesRef.current)) {
-        if (!n.deletionGroupId || !n.deletedAt) continue;
-        if (isArchiveGroupId(n.deletionGroupId)) continue; // archived lane never auto-purges
-        const cur = gidToOldest.get(n.deletionGroupId);
-        if (cur === undefined || n.deletedAt < cur) {
-          gidToOldest.set(n.deletionGroupId, n.deletedAt);
-        }
-      }
-      gidToOldest.forEach((at, gid) => {
-        if (at < cutoff) purgeDeletion(gid);
-      });
-    };
-    sweep();
-    const handle = setInterval(sweep, 3600_000);
-    return () => clearInterval(handle);
-  }, [nodesRef, purgeDeletion, trashTTLDays]);
 
   return {
     deleteSubtree,

@@ -171,7 +171,7 @@ test('a merge ignores values of another kind or too large, times more than a day
     composerFontSize: { value: Number.NaN, at: now, by },
     showSidebarTimestamps: { value: 'true', at: now, by },
     terminalAccentOverrides: { value: ['#ff0000'], at: now, by },
-    digestEnabled: { value: { on: true }, at: now, by },
+    enableFollowUps: { value: { on: true }, at: now, by },
     terminalPalette: { value: 'x'.repeat(257), at: now, by },
     userInstructions: { value: 'x'.repeat(USER_INSTRUCTIONS_MAX_LENGTH + 1), at: now, by },
     sidebarDensity: { value: 'compact', at: now + DAY + 1, by },
@@ -181,6 +181,8 @@ test('a merge ignores values of another kind or too large, times more than a day
     bogus: { value: 1, at: now, by },
     // Retired (Pane dividers, 2026-12-21): another machine's value is ignored.
     paneRules: { value: false, at: now, by },
+    // Retired (Digest, 2026-12-24).
+    digestEnabled: { value: true, at: now, by },
   }), { now });
   assert.deepEqual(ignored, []);
   assert.equal(inode(), before, 'nothing was written');

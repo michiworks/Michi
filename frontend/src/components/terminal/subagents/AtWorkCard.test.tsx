@@ -7,16 +7,26 @@ import { agentResourceKey } from '../../../state/agentIdentity';
 import type { ChatNodeState, SubagentInfo, ToolCallState } from '../../../state/chatTypes';
 import { DEFAULT_PREFS } from '../../../state/prefs';
 import * as workflowDomain from '../../../state/workflowDomain';
-import { readBackgroundTaskOutput } from '../../../services/api/workflowRuns';
+import { readBackgroundTaskOutput, stopBackgroundTask } from '../../../services/api/workflowRuns';
 import { OPEN_BACKGROUND_WORK_EVENT, type OpenBackgroundWorkDetail } from '../backgroundWork/backgroundWorkEvents';
 import { PaneMessageList } from '../PaneMessageList';
+import * as runActions from '../agentRuns/useRunActions';
+import { FindQueryContext, usePaneFindFolds } from '../findFolds';
 import { AtWorkCard, COMMAND_DONE_HOLD_MS } from './AtWorkCard';
+import { MessageSubagentsMeta } from './SubagentRoster';
 
 vi.mock('../../MarkdownContent', () => ({ default: ({ text }: { text: string }) => <span>{text}</span> }));
 vi.mock('../../../services/api/workflowRuns', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../services/api/workflowRuns')>(),
   readBackgroundTaskOutput: vi.fn(async () => ({ output: 'one\ntwo\nthree\nfour\nfive\n\u001b[32msix\u001b[0m\n', totalBytes: 30, truncated: false })),
+  stopBackgroundTask: vi.fn(async () => undefined),
 }));
+
+const faces = vi.hoisted(() => ({ drawn: 0 }));
+vi.mock('../backgroundWork/WorkFace', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../backgroundWork/WorkFace')>();
+  return { ...real, WorkFace: (props: Parameters<typeof real.WorkFace>[0]) => { faces.drawn += 1; return real.WorkFace(props); } };
+});
 
 const START = Date.UTC(2026, 11, 24, 5, 0, 0);
 const agent = (sessionId: string, patch: Partial<SubagentInfo> = {}): SubagentInfo => ({
@@ -37,11 +47,13 @@ function withTasks(next: readonly BackgroundTaskInfo[]) {
 
 const cards = () => screen.queryAllByTestId('at-work-card');
 const rows = () => screen.queryAllByTestId('at-work-row');
-/** Each row as [mark, name, second line]. */
+/** Each seat as [mark, name, second line]. */
 const said = () => rows().map((row) => {
-  const button = row.querySelector<HTMLElement>('.work-row')!;
-  return [button.dataset.mark, button.querySelector('.work-row__text')!.lastChild!.textContent, button.querySelector('.work-row__second')?.textContent ?? null];
+  return [row.dataset.mark, row.querySelector('.seat__title')!.textContent, row.querySelector('.seat__second')?.textContent ?? null];
 });
+/** What a seat opened to. */
+const body = (row: HTMLElement) => document.getElementById(row.getAttribute('aria-controls')!)!;
+const more = () => [...document.querySelectorAll('.seat-more')].map((line) => line.textContent);
 const head = (name: string) => screen.getByRole('button', { name: new RegExp(name) });
 
 function drawerRequests() {
@@ -64,7 +76,7 @@ describe('AtWorkCard', () => {
     expect(said()).toEqual([
       ['running', 'Check a', 'Read settings.ts'],
       ['running', 'Run sync', null],
-      ['done', 'Check c', null],
+      ['done', 'Check c', 'Two found'],
       ['failed', 'Check b', 'Context limit reached'],
     ]);
     expect(screen.getByRole('region', { name: '3 agents, 1 background command' })).toBeTruthy();
@@ -72,14 +84,64 @@ describe('AtWorkCard', () => {
     expect(cards()[0].querySelector('[data-spinner], .term-dot-i--run')).toBeNull();
   });
 
-  it('with more than six, shows what failed and runs first and opens the rest in place', () => {
+  it('with more than six, seats what is not done and folds the done ones to a line of faces', () => {
     withTasks([]);
     render(<AtWorkCard nodeId="n1" workspaceId="ws" agents={[...['a', 'b', 'c', 'd', 'e'].map((id) => done(id)), failed('f'), agent('g'), agent('h')]} />);
-    expect(said().map(([, name]) => name)).toEqual(['Check f', 'Check g', 'Check h', 'Check a', 'Check b', 'Check c']);
-    fireEvent.click(screen.getByRole('button', { name: '2 more' }));
-    expect(said().map(([, name]) => name).slice(6)).toEqual(['Check d', 'Check e']);
-    // The keyboard goes on from the first row it opened.
-    expect(document.activeElement).toBe(head('Check d'));
+    expect(said().map(([, name]) => name)).toEqual(['Check f', 'Check g', 'Check h']);
+    expect(more()).toEqual(['5 done']);
+    expect(document.querySelectorAll('.seat-more .bgw-face[data-state="done"]')).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: '5 done' }));
+    expect(said().map(([, name]) => name).slice(3)).toEqual(['Check a', 'Check b', 'Check c', 'Check d', 'Check e']);
+    // The keyboard goes on from the first seat it opened, and back to the line.
+    expect(document.activeElement).toBe(head('Check a'));
+    fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
+    expect(rows()).toHaveLength(3);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '5 done' }));
+  });
+
+  it('seats at most six, and counts the rest by state with at most twelve faces a line', () => {
+    withTasks([]);
+    const many = (state: typeof done, name: string, count: number) => Array.from({ length: count }, (_, i) => state(`${name}${i}`));
+    render(<AtWorkCard nodeId="n1" workspaceId="ws" agents={[...many(done, 'd', 14), ...many(agent, 'r', 9), failed('f')]} />);
+    expect(said().map(([mark]) => mark)).toEqual(['failed', 'running', 'running', 'running', 'running', 'running']);
+    expect(more()).toEqual(['4 running', '14 done']);
+    expect([...document.querySelectorAll('.seat-more')].map((line) => line.querySelectorAll('.bgw-face').length)).toEqual([4, 12]);
+  });
+
+  it('keeps every seat in its place at six, whatever becomes of it', () => {
+    withTasks([]);
+    const six = [done('a'), agent('b'), failed('c'), done('d'), agent('e'), agent('f')];
+    render(<AtWorkCard nodeId="n1" workspaceId="ws" agents={six} />);
+    expect(said().map(([, name]) => name)).toEqual(six.map(({ sessionId }) => `Check ${sessionId}`));
+    expect(more()).toEqual([]);
+  });
+
+  it('is the ground itself with one seat', () => {
+    withTasks([]);
+    const view = render(<AtWorkCard nodeId="n1" agents={[agent('a')]} />);
+    expect(cards()[0].dataset.solo).toBe('');
+    view.unmount();
+    render(<AtWorkCard nodeId="n1" agents={[agent('a'), agent('b')]} />);
+    expect(cards()[0].dataset.solo).toBeUndefined();
+  });
+
+  it('unfolds the done ones while find looks for what one of them found', async () => {
+    withTasks([]);
+    function Finding({ query }: { query: string }) {
+      const find = usePaneFindFolds(true);
+      const { onSearch } = find;
+      React.useEffect(() => onSearch(query), [onSearch, query]);
+      return <FindQueryContext.Provider value={find.query}><AtWorkCard nodeId="n1" agents={[...['a', 'b', 'c', 'd', 'e'].map((id) => done(id, { result: `Report ${id}` })), agent('g'), agent('h')]} /></FindQueryContext.Provider>;
+    }
+    const view = render(<Finding query="nothing" />);
+    await act(async () => {});
+    expect(rows()).toHaveLength(2);
+    view.rerender(<Finding query="report d" />);
+    await act(async () => {});
+    expect(rows()).toHaveLength(7);
+    view.rerender(<Finding query="nothing" />);
+    await act(async () => {});
+    expect(rows()).toHaveLength(2);
   });
 
   it('opens an agent in place on its latest three steps, and the drawer from there', () => {
@@ -95,10 +157,12 @@ describe('AtWorkCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
     expect(opened).toEqual([{ nodeId: 'n1', focus: { kind: 'subagent', sessionId: 'a' } }]);
     fireEvent.click(head('Check b'));
-    expect(rows()[1].querySelector('.at-work__words')?.textContent).toBe('Context limit reached\ntrace');
-    expect(rows()[1].textContent).toContain('Read 9.ts');
+    expect(body(rows()[1]).querySelector('.at-work__words')?.textContent).toBe('Context limit reached\ntrace');
+    expect(body(rows()[1]).textContent).toContain('Read 9.ts');
+    // Its runtime started it: nothing here stops it or opens it as a chat.
+    expect(screen.queryByRole('button', { name: /^(Stop|Open as chat)$/ })).toBeNull();
     fireEvent.click(head('Check c'));
-    expect(rows()[2].querySelector('.at-work__words')?.textContent).toBe('Found\ntwo readers');
+    expect(body(rows()[2]).querySelector('.at-work__words')?.textContent).toBe('Found\ntwo readers');
   });
 
   it('reads a command\'s output only once its row is open, and shows its last lines', async () => {
@@ -108,6 +172,11 @@ describe('AtWorkCard', () => {
     expect(readBackgroundTaskOutput).not.toHaveBeenCalled();
     fireEvent.click(head('Run build'));
     expect((await screen.findByLabelText('Latest output')).textContent).toBe('two\nthree\nfour\nfive\nsix');
+    // What was read stays on its seat once it is shut.
+    expect(said()).toEqual([['running', 'Run build', 'six']]);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(stopBackgroundTask).toHaveBeenCalledWith('ws', 'n1', 'build');
+    await act(async () => {});
     fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
     expect(opened).toEqual([{ nodeId: 'n1', focus: { kind: 'command', taskId: 'build' } }]);
   });
@@ -116,10 +185,13 @@ describe('AtWorkCard', () => {
     vi.useFakeTimers({ now: START + 192_000 });
     withTasks([task('build')]);
     render(<AtWorkCard nodeId="n1" workspaceId="ws" tail={{ streaming: false }} />);
-    const time = () => rows()[0].querySelector('.at-work__time, .work-row__end')!.firstElementChild!.textContent;
+    const time = () => rows()[0].querySelector('.seat__end')!.firstElementChild!.textContent;
     expect(time()).toBe('3m 12s');
+    const drawn = faces.drawn;
     act(() => { vi.advanceTimersByTime(2_000); });
     expect(time()).toBe('3m 14s');
+    // Only the time: a tick renders no seat.
+    expect(faces.drawn).toBe(drawn);
   });
 
   it('keeps a completed command\'s check for a moment, and drops a failed one at once', () => {
@@ -147,10 +219,30 @@ describe('AtWorkCard', () => {
     const request = { id: 'i1', kind: 'permission', status: 'pending', request: { title: 'npm test' } } as unknown as AgentRunInteractionDtoV1;
     vi.spyOn(agentDomain, 'useOptionalAgentDomain').mockReturnValue({
       state: { ...agentDomain.initialAgentDomainState, runs: { [key]: { backendConnectionId: 'local', value } }, interactionsByRun: { [key]: [request] } },
-      loadRuns: vi.fn(), reconcileRun: vi.fn(), subscribeWorkspace: vi.fn(), cancel: vi.fn(), dispatch: vi.fn(),
+      loadRuns: vi.fn(), reconcileRun: vi.fn(async () => {}), subscribeWorkspace: vi.fn(), cancel: vi.fn(), dispatch: vi.fn(),
     } as agentDomain.AgentDomainContextValue);
     render(<AtWorkCard nodeId="n1" agents={[agent('agent-run:local:run-1')]} />);
     expect(said()).toEqual([['waiting', 'Map the prefs', 'Waiting for you: npm test']]);
+    // Opened, it offers what the drawer does, by the same handlers.
+    const open = vi.fn(), stop = vi.fn();
+    vi.spyOn(runActions, 'useOpenRunAsChat').mockReturnValue({ open, opening: false, error: null });
+    vi.spyOn(runActions, 'useStopRun').mockReturnValue({ stop, stopping: false, error: { headline: 'Couldn’t confirm the stop', detail: 'offline' } });
+    fireEvent.click(head('Map the prefs'));
+    expect(within(body(rows()[0])).getAllByRole('button').map((button) => button.textContent)).toEqual(['Open as chat', 'Stop', 'Open in Background work']);
+    fireEvent.click(screen.getByRole('button', { name: 'Open as chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect([open.mock.calls.length, stop.mock.calls.length]).toEqual([1, 1]);
+    expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm the stop');
+  });
+});
+
+describe('the count of the done', () => {
+  it('leads with at most six of their faces', () => {
+    const roster = Array.from({ length: 8 }, (_, i) => done(`d${i}`));
+    render(<MessageSubagentsMeta subagents={roster} />);
+    const meta = screen.getByTestId('message-subagents-meta');
+    expect(meta.querySelectorAll('.bot-face')).toHaveLength(6);
+    expect(meta.textContent).toBe('8 agents');
   });
 });
 

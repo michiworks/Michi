@@ -1,4 +1,5 @@
 import type { WorkspaceCommand } from '../services/api';
+import { assertNever } from '../utils/assertNever';
 
 /**
  * Splitting one workspace's command batch into chunks the backend accepts,
@@ -10,7 +11,7 @@ import type { WorkspaceCommand } from '../services/api';
  * - per command: a node's tree exists and its parent is in the same tree; an
  *   edge's endpoints exist (branch/link: in one tree); a context's origin node
  *   exists; trees need their workspace row (foreign key);
- * - per batch: every upserted tree's root node is in that tree, and the
+ * - per batch: every written tree's root node is in that tree, and the
  *   workspace's active tree exists.
  * So a chunk keeps together what one batch must hold at its end, and chunks
  * run in dependency order: the workspace row (with its active tree), trees
@@ -45,18 +46,30 @@ export function chunkWorkspaceCommands(commands: readonly WorkspaceCommand[], ma
   const nodes = new Map<string, WorkspaceCommand[]>();
   const edgeUpserts: WorkspaceCommand[] = [];
   const contextUpserts: WorkspaceCommand[] = [];
+  const operations: WorkspaceCommand[] = [];
   const deletes: Record<'edge.delete' | 'context.delete' | 'tree.delete', WorkspaceCommand[]> = {
     'edge.delete': [], 'context.delete': [], 'tree.delete': [],
   };
   for (const command of commands) {
     switch (command.type) {
-      case 'workspace.upsert': workspace.push(command); break;
-      case 'tree.upsert': trees.set(entityId(command), [...(trees.get(entityId(command)) ?? []), command]); break;
+      case 'workspace.upsert':
+      case 'workspace.create':
+      case 'workspace.patch': workspace.push(command); break;
+      case 'tree.upsert':
+      case 'tree.create':
+      case 'tree.patch': trees.set(entityId(command), [...(trees.get(entityId(command)) ?? []), command]); break;
       case 'node.upsert':
       case 'node.patch': nodes.set(entityId(command), [...(nodes.get(entityId(command)) ?? []), command]); break;
       case 'edge.upsert': edgeUpserts.push(command); break;
       case 'context.upsert': contextUpserts.push(command); break;
-      default: deletes[command.type].push(command);
+      case 'edge.delete':
+      case 'context.delete':
+      case 'tree.delete': deletes[command.type].push(command); break;
+      case 'node.trim':
+      case 'node.trash':
+      case 'trash.restore':
+      case 'trash.relabel': operations.push(command); break;
+      default: assertNever(command.type);
     }
   }
 
@@ -97,6 +110,8 @@ export function chunkWorkspaceCommands(commands: readonly WorkspaceCommand[], ma
   for (const nodeId of nodes.keys()) visit(nodeId);
 
   const units: WorkspaceCommand[][] = [
+    // Made in this order, and before what the other writes describe.
+    ...operations.map((command) => [command]),
     [...workspace, ...activeTreeUnit],
     ...treeUnits,
     ...nodeUnits,

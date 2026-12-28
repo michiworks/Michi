@@ -35,6 +35,36 @@ test('New Bot asks for a face, a name, what it looks after, where and a model, a
   await expect(page.getByRole('region', { name: 'Main chat', exact: true }).getByRole('heading', { name: 'Planner', exact: true })).toBeVisible();
 });
 
+test('New Bot offers the projects used last, and the rest in a list that Esc closes on its own', async ({ page }) => {
+  const mock = createBotsMock({ projects: ['Chats', 'Status', 'Garden', 'Tickets', 'Atlas'] });
+  await bootBots(page, mock);
+  await openBots(page);
+  await page.getByRole('button', { name: 'New Bot', exact: true }).click();
+  const form = page.locator('.bot-surface-form');
+  const where = form.getByRole('group', { name: 'Where' });
+  await expect(where.getByRole('button', { pressed: true })).toHaveText(['Every project']);
+  await expect(where.getByRole('button')).toHaveText(['Every project', 'Michi', 'Chats', 'Status', 'Garden', '2 more']);
+  await where.getByRole('button', { name: '2 more' }).click();
+  const list = page.getByRole('dialog', { name: 'Projects' });
+  await expect(list.getByRole('combobox')).toBeFocused();
+  await expect(list).toBeInViewport({ ratio: 1 });
+  // Where it is laid out, whatever its entrance has reached.
+  const left = await list.evaluate((el: HTMLElement) => el.offsetLeft);
+  await list.getByRole('option', { name: 'Tickets' }).click();
+  await page.keyboard.type('atl');
+  await expect(list.getByRole('option')).toHaveCount(1);
+  expect(await list.evaluate((el: HTMLElement) => el.offsetLeft)).toBe(left);
+  await page.keyboard.press('Enter');
+  await expect(where.getByRole('button', { pressed: true })).toHaveText(['Tickets', 'Atlas']);
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(form).toBeVisible();
+  await expect(where.getByRole('button', { name: 'More' })).toBeFocused();
+  await form.getByRole('textbox', { name: 'Name', exact: true }).fill('Planner');
+  await form.getByRole('button', { name: 'Create Planner', exact: true }).click();
+  await expect.poll(() => mock.sent('profiles').map((req) => req.body.scope)).toEqual([[{ workspaceId: 'w-Tickets' }, { workspaceId: 'w-Atlas' }]]);
+});
+
 test('a Bot’s page saves a field as it is left, with the revision it read; Michi keeps its name and face', async ({ page }) => {
   const mock = createBotsMock();
   await bootBots(page, mock);

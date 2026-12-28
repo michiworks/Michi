@@ -1,24 +1,12 @@
 /* ── The agents and background commands at work (AtWorkCard.tsx) ─────────────
-   Rows (WorkRow.css) on the raised ground; what a row opens to starts under
-   its words and ends under its time. */
+   Seats (Seat.css) on the raised ground; here, what a seat opens to and the
+   faces of those folded away. */
 
-.at-work { margin: 12px 0 8px; padding-block: 10px; font-family: var(--ui-font); }
-/* The rows' own 4px stay outside the ground's padding, so marks stand on its edge. */
-.at-work__rows { margin: 0 -4px; padding: 0; list-style: none; }
-.at-work__time { display: inline-flex; align-items: center; gap: 8px; }
-.at-work__more { color: var(--term-muted); }
+.at-work { margin: 12px 0 8px; }
 
-/* Opened, the body says it whole; a request that waits stays on the row. */
-.at-work .work-row[aria-expanded='true'] .work-row__second:not([data-tone='waiting']) { display: none; }
-
-.at-work .work-fold__body {
-  padding: 2px 24px 8px 28px;
-  color: var(--term-muted);
-  font-size: var(--fs-md);
-  line-height: 18px;
-}
 .at-work__steps { margin: 0; padding: 0; list-style: none; }
-.at-work__steps > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 4px 0; }
+.at-work__steps > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 2px 0; }
+.at-work__steps > li:last-child > span:first-child { color: var(--term-fg); }
 .at-work__steps > li[data-failed] > span:first-child { color: var(--term-danger-text); }
 .at-work__steps > li > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .at-work__steps > li > span:last-child { font-variant-numeric: tabular-nums; }
@@ -34,7 +22,8 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
 }
-.at-work__words[data-tone='failed'] { color: var(--term-danger-text); }
+.at-work__words[data-tone='failed'], .at-work__alert { color: var(--term-danger-text); }
+.at-work__alert { padding: 4px 0 2px; overflow-wrap: anywhere; }
 .at-work__output {
   margin: 2px 0 4px;
   overflow: hidden;
@@ -45,21 +34,20 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.at-work__open {
-  min-height: 24px;
-  margin: 2px 0 0 -4px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: var(--ui-radius);
-  background: transparent;
-  color: var(--term-muted);
-  font: inherit;
-  cursor: pointer;
-}
-.at-work__open:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-@media (hover: hover) {
-  .at-work__open:hover { background: color-mix(in srgb, var(--term-fg) 6%, transparent); color: var(--term-fg); }
-}
-@media (pointer: coarse) {
-  .at-work__open { min-height: 44px; }
-}
+
+/* Open, the whole result or reason takes the place of its first line. */
+.at-work .seat[aria-expanded='true']:is([data-mark='done'], [data-mark='failed'])[data-subagent-id] .seat__second { display: none; }
+.at-work .seat[aria-expanded='true']:is([data-mark='done'], [data-mark='failed'])[data-subagent-id] .seat__lead { grid-row: 1; }
+
+/* A command's tile; the drawer's own style comes only with the drawer. */
+.at-work .bgw-tile { display: grid; flex: none; place-items: center; border-radius: var(--ui-radius); background: var(--term-alt2); color: var(--term-mid); }
+
+/* On a line of the rest a face says its state; what is done steps back. */
+.at-work .seat-more .bot-face { color: var(--term-run); }
+.at-work .seat-more .bgw-face[data-state='failed'] .bot-face { color: var(--term-danger-text); }
+.at-work .seat-more .bgw-face[data-state='waiting'] .bot-face { color: var(--term-waiting); }
+.at-work .seat-more .bgw-face:is([data-state='done'], [data-state='stopped']) .bot-face { color: var(--term-faint); }
+.at-work .seat-more[aria-expanded='true'] .seat-more__chev-g { transform: rotate(-90deg); transform-box: fill-box; transform-origin: center; }
+
+/* In the answer's meta line, once all are Done (MessageSubagentsMeta). */
+.at-work-faces { display: inline-flex; flex: none; align-items: center; align-self: center; gap: 3px; }

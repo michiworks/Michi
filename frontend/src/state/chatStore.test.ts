@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import { reduceProject, Project } from './chatStore';
 import type { ChatNodeState } from './chatTypes';
 import { hydrateSavedState, hydrateBackendWorkspaces } from './chatHydration';
+import { isVisibleConversationNode } from './conversationVisibility';
 
 describe('hydrateSavedState', () => {
   const baseState = {
@@ -219,8 +220,21 @@ describe('hydrateBackendWorkspaces', () => {
         });
     });
 
-    it('preserves persisted digest JSON and uses preferred active project when available', () => {
-        const digest = {
+    it('keeps a digest saved in this browser as the same text, whether the snapshot held an object or that text', () => {
+        const digest = { sources: ['n1'], content: '# Digest' };
+        const hydrate = (saved: unknown) => hydrateSavedState({
+            version: 6, activeProjectId: 'p1',
+            projects: [{ id: 'p1', name: 'A', createdAt: 1, chatIds: ['d1'], edges: [], trees: [], activeTreeId: null }],
+            nodes: { d1: { nodeId: 'd1', projectId: 'p1', kind: 'digest', status: 'idle', messages: [], digest: saved } },
+        }).nodes.d1?.digest;
+        const text = hydrate(digest);
+        expect(text).toBe(JSON.stringify(digest));
+        expect(hydrate(text)).toBe(text);
+    });
+
+    it('hydrates a workspace that still holds a digest, keeps it as saved, shows it nowhere, and uses the preferred active project', () => {
+        // Digest was removed 2026-12-24; its rows stay in the database.
+        const digest = JSON.stringify({
             sources: ['n1'],
             sourceFingerprints: { n1: 'abc' },
             content: '# Digest',
@@ -228,7 +242,7 @@ describe('hydrateBackendWorkspaces', () => {
             status: 'streaming',
             error: 'old',
             customPrompt: 'tight',
-        };
+        });
         const result = hydrateBackendWorkspaces([
             {
                 workspace: { id: 'p1', name: 'A', created_at: 1, active_tree_id: 't1' },
@@ -241,7 +255,7 @@ describe('hydrateBackendWorkspaces', () => {
             {
                 workspace: { id: 'p2', name: 'B', created_at: 2, active_tree_id: 't2' },
                 trees: [{ id: 't2', workspace_id: 'p2', root_node_id: 'd1', created_at: 2, last_active_at: 2 }],
-                nodes: [{ id: 'd1', workspace_id: 'p2', kind: 'digest', status: 'idle', digest: JSON.stringify(digest), created_at: 2 }],
+                nodes: [{ id: 'd1', workspace_id: 'p2', kind: 'digest', status: 'idle', digest, created_at: 2 }],
                 edges: [{ id: 'e1', workspace_id: 'p2', source_node_id: 'n1', target_node_id: 'd1', kind: 'digest-source' }],
                 messages: [],
                 artifacts: [],
@@ -250,15 +264,12 @@ describe('hydrateBackendWorkspaces', () => {
 
         expect(result.activeProjectId).toBe('p2');
         expect(result.nodes.d1.kind).toBe('digest');
-        expect(result.nodes.d1.digest).toMatchObject({
-            sources: ['n1'],
-            sourceFingerprints: { n1: 'abc' },
-            content: '# Digest',
-            generatedAt: 500,
-            status: 'idle',
-            customPrompt: 'tight',
-        });
-        expect(result.nodes.d1.digest?.error).toBeUndefined();
+        // Verbatim, so a save writes back what was read.
+        expect(result.nodes.d1.digest).toBe(digest);
+        expect(result.projects.find((p) => p.id === 'p2')?.edges).toEqual([
+            expect.objectContaining({ source: 'n1', target: 'd1', kind: 'digest-source' }),
+        ]);
+        expect(isVisibleConversationNode(result.nodes.d1)).toBe(false);
     });
 });
 

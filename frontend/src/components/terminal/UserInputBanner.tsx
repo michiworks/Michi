@@ -473,7 +473,7 @@ function freezeCard(card: HTMLElement, height: number): HTMLElement {
   }
   const look = getComputedStyle(card);
   const ghost = card.cloneNode(true) as HTMLElement;
-  // Not an `.ask-card`: lookups for the live card (focusPendingRequest, tests)
+  // Not an `.ask-card`: lookups for the live card in tests
   // must not find it. Its own box comes from the card's computed style.
   ghost.className = 'ask-card-ghost';
   ghost.setAttribute('aria-hidden', 'true');

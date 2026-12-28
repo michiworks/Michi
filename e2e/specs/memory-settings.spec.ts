@@ -76,7 +76,7 @@ test('Your memories lists topics where they apply; a topic shows its summary and
   const memory = library();
   await boot(page, memory);
   const settings = await openSettings(page, 'Memory');
-  await expect(settings.getByText('6 memories · 4 topics')).toBeVisible();
+  await expect(settings.getByRole('button', { name: 'Your memories' })).toHaveAccessibleDescription(/^6 memories · 4 topics/);
   await openYourMemories(page);
 
   const everywhere = settings.getByRole('region', { name: /^Everywhere/ });
@@ -309,7 +309,7 @@ test('a temporary chat starts from Home: the ghost changes Home, the first messa
   await ghost.click();
   await expect(page.getByRole('button', { name: 'Temporary chat', exact: true, pressed: true })).toBeVisible();
   await expect(home.locator('.michi-home-eyebrow')).toHaveText('Temporary chat');
-  await expect(home.getByRole('heading', { level: 1 })).toHaveText('_ Nothing here goes into memory.');
+  await expect(home.getByRole('heading', { level: 1 })).toHaveText('Nothing here goes into memory.');
   await expect(home.getByText('Memory is off here, and other chats can’t read it. This can’t be changed after you send.')).toBeVisible();
   const homeComposer = home.locator(CONVERSATION_COMPOSER);
   await expect(homeComposer).toHaveCSS('border-top-style', 'dashed');
@@ -362,7 +362,7 @@ test('on a phone, the ghost starts a temporary chat too, and its note wraps insi
     await boot(page, memory);
     await page.getByRole('button', { name: 'Temporary chat', exact: true }).tap();
     const home = page.locator('.home-page');
-    await expect(home.getByRole('heading', { level: 1 })).toHaveText('_ Nothing here goes into memory.');
+    await expect(home.getByRole('heading', { level: 1 })).toHaveText('Nothing here goes into memory.');
     await page.screenshot({ path: info.outputPath('phone-home-temporary-chat.png') });
     const homeComposer = home.locator(CONVERSATION_COMPOSER);
     await homeComposer.locator('[contenteditable="true"]').fill('Compare two job offers');

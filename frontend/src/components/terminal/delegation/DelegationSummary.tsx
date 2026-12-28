@@ -3,7 +3,6 @@ import { useRuntimeCatalog } from '../../../hooks/useRuntimeCatalog';
 import { modelDisplayLabel } from '../../../lib/modelLabel';
 import { REASONING_LABELS } from '../PaneComposerToolbarLeft';
 import type { DelegationProfileV1, DelegationRuleV1 } from '../../../services/api/delegationPolicies';
-import { ModelAvatar } from '../multiModel/ModelAvatar';
 import { accessSummary, modelIdLabel, taskClassLabel, tierLabel } from './delegationPresentation';
 
 /** A profile's runtime and model as people say them: the catalog's name for the model, else its id as words (never "openai.gpt-6.2-astra"). */
@@ -20,19 +19,18 @@ export function profileLabel(labels: { runtime: string; model: string | null }):
   return labels.model ? `${labels.runtime} ${labels.model}` : labels.runtime;
 }
 
-/** Where a route goes: the model's avatar and name, then a pill for the reasoning and one for the service tier, when they are not the default. */
-export function ProfileTarget({ profile, connectionId }: { profile: DelegationProfileV1; connectionId: string }) {
+/** What a profile sets that is not its runtime's default: "Extra high", "Ultrafast". */
+function profileSettings(profile: DelegationProfileV1): string[] {
+  return [
+    profile.reasoning && (REASONING_LABELS[profile.reasoning] ?? profile.reasoning),
+    profile.serviceTier && tierLabel(profile.serviceTier),
+  ].filter((part): part is string => !!part);
+}
+
+/** "GPT-6.1 Sol · Extra high · Ultrafast": a seat's second line, whose avatar says the runtime. */
+export function ProfileModel({ profile, connectionId }: { profile: DelegationProfileV1; connectionId: string }) {
   const labels = useProfileLabels(profile, connectionId);
-  return (
-    <>
-      <span className="dp-target" title={profileLabel(labels)}>
-        <ModelAvatar small runtimeId={profile.runtimeId} label={labels.runtime} />
-        <span className="dp-model">{labels.model ?? labels.runtime}</span>
-      </span>
-      {profile.reasoning && <span className="mm-pill">{REASONING_LABELS[profile.reasoning] ?? profile.reasoning}</span>}
-      {profile.serviceTier && <span className="mm-pill">{tierLabel(profile.serviceTier)}</span>}
-    </>
-  );
+  return <>{[labels.model ?? labels.runtime, ...profileSettings(profile)].join(' · ')}</>;
 }
 
 /** A profile as one line of words, "Codex GPT-6.1 Sol": the runtime and model, as the compact rows say. */
@@ -43,11 +41,7 @@ export function ProfileName({ profile, connectionId }: { profile: DelegationProf
 /** "Codex GPT-6.1 Sol · Extra high · Ultrafast": the runtime and model, then what is not their default. */
 export function ProfileSummary({ profile, connectionId }: { profile: DelegationProfileV1; connectionId: string }) {
   const labels = useProfileLabels(profile, connectionId);
-  return <>{[
-    profileLabel(labels),
-    profile.reasoning && (REASONING_LABELS[profile.reasoning] ?? profile.reasoning),
-    profile.serviceTier && tierLabel(profile.serviceTier),
-  ].filter(Boolean).join(' · ')}</>;
+  return <>{[profileLabel(labels), ...profileSettings(profile)].join(' · ')}</>;
 }
 
 /** "Simple research → Codex GPT-6.1 Sol · Extra high · Ultrafast · Read-only"; a narrowed route ends "· Workspace folder · 1 folder". */

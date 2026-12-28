@@ -1,12 +1,14 @@
 import type { BotRuntimeProfile } from 'michi-shared';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
+import { useAgentStatusOf } from '../../../hooks/useLocalAgentStatus';
 import { useOptionalChatProjects } from '../../../state/chatStore';
 
-/** Bots run on the local backend, even while a remote workspace is in view. */
-export function useBotRuntime() {
+/** What the machine a Bot lives on runs, whichever machine's workspace is in view. */
+export function useBotRuntime(connectionId: string) {
   const projects = useOptionalChatProjects();
-  const local = !projects?.agentStatusConnectionId || projects.agentStatusConnectionId === LOCAL_BACKEND_CONNECTION_ID;
-  const status = local ? projects?.agentStatus ?? null : null;
+  const inView = (projects?.agentStatusConnectionId || LOCAL_BACKEND_CONNECTION_ID) === connectionId;
+  const own = useAgentStatusOf(connectionId, !inView);
+  const status = inView ? projects?.agentStatus ?? null : own;
   const runtimeId = status?.runtime ?? '';
   const defaultRuntime: BotRuntimeProfile = {
     runtimeId,

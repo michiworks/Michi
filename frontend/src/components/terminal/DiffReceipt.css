@@ -1,0 +1,73 @@
+/* ── "± 3 files changed +20 −11" (DiffReceipt.tsx) ───────────────────────────
+   Shut, one line under the answer. Opened, the line is the title of a raised
+   ground (.chat-ground, WorkRow.css) and the files stand under it. The sign
+   gives its place to the ground's padding, so the words do not move sideways;
+   the ground's height comes and goes with its two disclosures. */
+
+.diff-receipt {
+  box-sizing: border-box;
+  margin-top: 2px;
+  padding: 2px 0;
+  color: var(--term-mid);
+  font-family: var(--ui-font);
+  font-size: var(--fs-sm);
+  transition: background-color var(--t-collapse) ease-out;
+}
+.diff-receipt.chat-ground { padding: 2px 0; }
+.diff-receipt__room { height: 10px; }
+
+.diff-receipt__head {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.diff-receipt.chat-ground > .diff-receipt__head { padding-inline: 16px; color: var(--term-fg); }
+.diff-receipt__sign { flex: none; margin-right: 8px; opacity: .7; }
+.diff-receipt.chat-ground .diff-receipt__sign { display: none; }
+.diff-receipt__words { flex: 1; min-width: 0; }
+.diff-receipt.chat-ground .diff-receipt__words { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+.diff-receipt.chat-ground .diff-receipt__title { font-weight: 600; }
+.diff-receipt__totals { white-space: nowrap; }
+.diff-receipt__added { color: var(--term-digest); }
+.diff-receipt__removed { color: var(--term-danger-text); }
+.diff-receipt__turn { flex: none; margin-left: 8px; color: var(--term-muted); }
+
+.diff-receipt__files { padding: 6px 8px 8px; }
+.diff-receipt__file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.diff-receipt__file:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.diff-receipt__name { min-width: 0; overflow-wrap: anywhere; }
+.diff-receipt__counts { color: var(--term-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.diff-receipt__bar { display: flex; gap: 2px; }
+.diff-receipt__bar > i { width: 8px; height: 8px; background: var(--term-line); }
+.diff-receipt__bar > i[data-kind='add'] { background: var(--term-digest); }
+.diff-receipt__bar > i[data-kind='del'] { background: var(--term-danger-text); }
+.diff-receipt__files > .seat-more { width: 100%; padding-inline: 8px; }
+@media (hover: hover) {
+  .diff-receipt__file:hover { background: color-mix(in srgb, var(--term-fg) 6%, transparent); }
+}
+@media (pointer: coarse) {
+  .diff-receipt__file { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .diff-receipt { transition: none; }
+}

@@ -147,7 +147,11 @@ function stepOf(node: WorkflowNodeDto | undefined, status: MultiModelStepStatus,
   if (node.startedAt !== undefined) step.startedAt = node.startedAt;
   if (node.endedAt !== undefined) step.endedAt = node.endedAt;
   // The synthesis reaches the caller chat as its own turn: its row does not repeat it.
-  if (!synthesis && status === 'completed' && node.result) step.summary = oneLine(node.result, MULTI_MODEL_LIMITS.summary);
+  if (!synthesis && status === 'completed' && node.result) {
+    step.summary = oneLine(node.result, MULTI_MODEL_LIMITS.summary);
+    // As much of the answer as the run carries: what its seat opens to.
+    step.excerpt = node.result;
+  }
   const error = clampText(node.error, MULTI_MODEL_LIMITS.error);
   if (error) step.error = error;
   const now = MULTI_MODEL_STEP_IN_FLIGHT.has(status) ? clampText(node.statusMessage ?? node.currentTool, MULTI_MODEL_LIMITS.now) : undefined;
@@ -160,6 +164,8 @@ export interface CompareRunModel {
   run: WorkflowRunDtoV1;
   /** The synthesis role as a row: its model, then (from Start) its one step. Null when the plan names none. */
   synthesis: MultiModelThreadView | null;
+  /** What the synthesis says, once written: the chat's card shows it, the drawer's row does not. */
+  synthesisText?: string;
   /** Rows whose step failed and can run again (branches and the synthesis). */
   retryable: ReadonlySet<string>;
   /** Branch rows whose step is queued, running or waiting, with the effect key Stop sends. */
@@ -214,6 +220,7 @@ export function compareRunModel(run: WorkflowRunDtoV1): CompareRunModel | null {
   const synthRole = plan.roles.find((role) => role.key === SYNTHESIS_KEY);
   const synthesis = synthRole ? row(synthRole, true) : null;
   const synthesisStep = synthesis?.steps[0];
+  const synthesisResult = synthesisStep ? roleNode(run, SYNTHESIS_KEY)?.result : undefined;
   const view: MultiModelRunView = {
     version: 1,
     phase,
@@ -245,6 +252,7 @@ export function compareRunModel(run: WorkflowRunDtoV1): CompareRunModel | null {
   return {
     run: { ...run, multiModel: view, ...(run.approvals ? { approvals: mapped } : {}) },
     synthesis,
+    ...(synthesisStep?.status === 'completed' && synthesisResult ? { synthesisText: synthesisResult } : {}),
     retryable,
     stoppable,
     replaceable,

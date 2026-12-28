@@ -12,24 +12,22 @@ export const navPageEvent = defineWindowEvent<{ page: PageId }>('michi:nav-page'
   return typeof page === 'string' && page ? { page: page as PageId } : null;
 });
 
-/** Open the export panel: a thread, chosen nodes, or a digest's own text; the active thread without one. */
+/** Open the export panel: a thread or chosen nodes; the active thread without one. */
 export interface ExportPanelRequest {
   projectId?: string;
   treeId?: string;
   nodeIds?: string[];
-  digestNodeId?: string;
 }
 
 const id = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
 
 export const exportPanelEvent = defineWindowEvent<ExportPanelRequest>('michi:toggle-export-panel', (detail) => {
   if (!detail || typeof detail !== 'object') return {};
-  const { projectId, treeId, nodeIds, digestNodeId } = detail as Record<string, unknown>;
+  const { projectId, treeId, nodeIds } = detail as Record<string, unknown>;
   return {
     projectId: id(projectId),
     treeId: id(treeId),
     nodeIds: Array.isArray(nodeIds) ? nodeIds.filter((nodeId): nodeId is string => typeof nodeId === 'string' && !!nodeId) : undefined,
-    digestNodeId: id(digestNodeId),
   };
 });
 

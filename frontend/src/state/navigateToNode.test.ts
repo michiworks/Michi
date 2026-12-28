@@ -8,11 +8,10 @@ function project(id: string, overrides: Partial<Project> = {}): Project {
   return {
     id,
     name: id,
-    chatIds: ['r1', 'a', 'r2', 'b', 'digest'],
+    chatIds: ['r1', 'a', 'r2', 'b', 'loose'],
     edges: [
       { source: 'r1', target: 'a' },
       { source: 'r2', target: 'b' },
-      { source: 'b', target: 'digest', kind: 'digest-source' },
     ],
     trees: [tree('t1', 'r1'), tree('t2', 'r2')],
     activeTreeId: 't1',
@@ -62,36 +61,19 @@ describe('navigateToNode', () => {
     expect(d.setFocusedNodeId).toHaveBeenCalledWith('x');
   });
 
-  it('opens a digest in its source\'s thread, which no branch edge reaches', () => {
-    const d = deps([project('w1')], 'w1');
-    navigateToNode(d, 'digest');
-    expect(d.openPaneInTree).toHaveBeenCalledWith('w1', 't2', 'digest');
-    expect(d.activateTree).toHaveBeenCalledWith('t2', 'w1');
-    expect(d.openPane).not.toHaveBeenCalled();
-    expect(d.setFocusedNodeId).toHaveBeenCalledWith('digest');
-  });
-
-  it('opens a digest of another workspace there, not in the shown slot', () => {
-    const d = deps([project('w0', { chatIds: ['z'], edges: [], trees: [tree('tz', 'z')], activeTreeId: 'tz' }), project('w1')], 'w0');
-    navigateToNode(d, 'digest');
-    expect(d.selectProject).toHaveBeenCalledWith('w1');
-    expect(d.openPaneInTree).toHaveBeenCalledWith('w1', 't2', 'digest');
-    expect(d.openPane).not.toHaveBeenCalled();
-  });
-
-  it('returns a digest to the thread it was recorded in', () => {
+  it('returns a node no branch edge reaches to the thread it was recorded in', () => {
     const d = deps([project('w1', { activeTreeId: 't2' })], 'w1');
-    navigateToNode(d, 'digest', 'w1', 't1');
-    expect(d.openPaneInTree).toHaveBeenCalledWith('w1', 't1', 'digest');
+    navigateToNode(d, 'loose', 'w1', 't1');
+    expect(d.openPaneInTree).toHaveBeenCalledWith('w1', 't1', 'loose');
     expect(d.activateTree).toHaveBeenCalledWith('t1', 'w1');
   });
 
-  it('opens a digest without a live source thread in the workspace\'s shown thread', () => {
-    const d = deps([project('w0', { chatIds: ['z'], edges: [], trees: [tree('tz', 'z')], activeTreeId: 'tz' }), project('w1', { edges: [] })], 'w0');
-    navigateToNode(d, 'digest');
+  it('opens a node without a thread in its workspace\'s shown thread', () => {
+    const d = deps([project('w0', { chatIds: ['z'], edges: [], trees: [tree('tz', 'z')], activeTreeId: 'tz' }), project('w1')], 'w0');
+    navigateToNode(d, 'loose');
     expect(d.selectProject).toHaveBeenCalledWith('w1');
-    expect(d.openPaneInTree).toHaveBeenCalledWith('w1', 't1', 'digest');
-    expect(d.setFocusedNodeId).toHaveBeenCalledWith('digest');
+    expect(d.openPaneInTree).toHaveBeenCalledWith('w1', 't1', 'loose');
+    expect(d.setFocusedNodeId).toHaveBeenCalledWith('loose');
   });
 
   it('opens an id no workspace holds in the current slot', () => {

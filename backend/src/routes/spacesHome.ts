@@ -13,9 +13,7 @@ import { allTasks, editAllTasksViews } from '../services/pages/allTasks';
 import { spaceActivity } from '../services/pages/homeActivity';
 import { homeSource } from '../services/pages/homeSources';
 import { addLayoutRule, deleteLayoutRule, getLayoutPreferences, listLayoutRules, saveLayoutPreferences } from '../services/pages/layoutRules';
-import {
-  createProgressCard, dismissProgressCard, listHomeProgressCards, listPageProgressCards, markProgressCardSeen,
-} from '../services/pages/progressCards';
+import { recordStartedConversation } from '../services/pages/startedConversations';
 import { pageBody as body, pageErrors, pageId as id, pageQuery as query, route } from './pageRouteKit';
 
 const owner = (req: Request): string => (req as Request & { user?: { id?: string } }).user?.id ?? LOCAL_AGENT_OWNER_ID;
@@ -54,7 +52,7 @@ const sectionKey = (value: unknown): HomeSectionKey | null => {
   return value as HomeSectionKey;
 };
 
-/** Spaces Home, workspace home pages, layout rules, Home sections, Space activity and progress cards. Mount at /api. */
+/** Spaces Home, workspace home pages, layout rules, Home sections, Space activity. Mount at /api. */
 export function setupSpacesHomeRoutes(deps: SpacesHomeRouteDeps = {}): Router {
   const router = Router();
   const now = () => (deps.clock ?? Date.now)();
@@ -124,9 +122,12 @@ export function setupSpacesHomeRoutes(deps: SpacesHomeRouteDeps = {}): Router {
     const opt = (name: string) => req.query[name] === undefined ? undefined : id(req.query[name], name);
     res.json(homeSource({ ownerUserId: owner(req), nodeId: opt('nodeId'), messageId: opt('messageId') }));
   }));
-  router.get('/spaces-home/progress-cards', route((req, res) => {
+  router.post('/started-conversations', route((req, res) => {
     query(req, []);
-    res.json({ items: listHomeProgressCards(owner(req), now()) });
+    const data = body(req, ['threadNodeId', 'startedFromPageId']);
+    recordStartedConversation({ ownerUserId: owner(req), threadNodeId: id(data.threadNodeId, 'threadNodeId'),
+      startedFromPageId: id(data.startedFromPageId, 'startedFromPageId'), now: now() });
+    res.status(201).json({});
   }));
 
   router.get('/workspaces/:workspaceId/home', route((req, res) => {
@@ -164,27 +165,6 @@ export function setupSpacesHomeRoutes(deps: SpacesHomeRouteDeps = {}): Router {
     query(req, []);
     body(req, []);
     res.json({ items: deleteLayoutRule(id(req.params.pageId, 'pageId'), owner(req), id(req.params.ruleId, 'ruleId'), now()) });
-  }));
-
-  router.get('/pages/:pageId/progress-cards', route((req, res) => {
-    query(req, []);
-    res.json({ items: listPageProgressCards(id(req.params.pageId, 'pageId'), owner(req), now()) });
-  }));
-  router.post('/progress-cards', route((req, res) => {
-    query(req, []);
-    const data = body(req, ['threadNodeId', 'startedFromPageId']);
-    res.status(201).json(createProgressCard({ ownerUserId: owner(req), threadNodeId: id(data.threadNodeId, 'threadNodeId'),
-      startedFromPageId: id(data.startedFromPageId, 'startedFromPageId'), now: now() }));
-  }));
-  router.post('/progress-cards/:threadNodeId/seen', route((req, res) => {
-    query(req, []);
-    body(req, []);
-    res.json(markProgressCardSeen(owner(req), id(req.params.threadNodeId, 'threadNodeId'), now()));
-  }));
-  router.post('/progress-cards/:threadNodeId/dismiss', route((req, res) => {
-    query(req, []);
-    body(req, []);
-    res.json(dismissProgressCard(owner(req), id(req.params.threadNodeId, 'threadNodeId'), now()));
   }));
 
   router.use(pageErrors('Unable to complete Spaces Home request'));

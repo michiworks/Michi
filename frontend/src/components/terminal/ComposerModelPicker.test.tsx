@@ -18,6 +18,7 @@ const caps = { modes: true, permissions: true, models: true, providerModels: fal
   supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh'] as const,
   apiKeys: false, nativeResume: false, warmSessions: true, saveContext: true, spawnBranches: true };
 const props = (): ComposerModelPickerProps => ({
+  connectionId: undefined,
   anchor: { x: 100, y: 650, anchorBottom: 610 },
   agentStatus: { runtime: 'codex', label: 'Codex', model: 'fast', reasoning: 'medium', hasRequiredKey: true,
     availableRuntimes: [{ id: 'codex', label: 'Codex', available: true }], capabilities: { ...caps, supportedReasoningLevels: [...caps.supportedReasoningLevels] } },

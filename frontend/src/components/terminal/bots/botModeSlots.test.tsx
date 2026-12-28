@@ -6,6 +6,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotProfile, BotRoutine, BotsSnapshot } from 'michi-shared';
+import { setKnownBackendConnections } from '../../../config/backendConnections';
 import { HttpResponseError } from '../../../services/api/httpError';
 import type { BotConversationProps } from './work/BotConversation';
 import type { BotTaskViewProps } from './work/BotTaskView';
@@ -17,12 +18,17 @@ const api = vi.hoisted(() => ({
 }));
 const env = vi.hoisted(() => ({
   phone: false, structureComplete: true,
+  issues: [] as Array<{ connectionId: string; retrying: boolean }>, pastGrace: false,
   nodes: {} as Record<string, { title?: string; botId?: string; parentNodeId?: string; status?: string; messages: unknown[] }>,
 }));
-const shell = vi.hoisted(() => ({ confirmDialog: vi.fn(), recordUndo: vi.fn() }));
+const shell = vi.hoisted(() => ({ confirmDialog: vi.fn(), recordUndo: vi.fn(), retryRemoteConnection: vi.fn() }));
 
 vi.mock('../../../services/api/botWork', async (original) => ({ ...(await original<object>()), ...api }));
 vi.mock('../../../state/bots/botsChangedFeed', () => ({ subscribeBotsChanged: () => () => {} }));
+vi.mock('../../../state/remoteRecovery', async (original) => ({
+  ...(await original<object>()), retryRemoteConnection: shell.retryRemoteConnection,
+  useRemoteRecoveryIssues: () => env.issues, useVisibleRemoteRecoveryIssues: () => (env.pastGrace ? env.issues : []),
+}));
 vi.mock('./work/BotMadeView', () => ({ BotMadeView: ({ pageId }: { pageId: string }) => <div data-testid="made">{pageId}</div> }));
 vi.mock('../../ui/ConfirmDialog', () => ({ confirmDialog: shell.confirmDialog }));
 vi.mock('../../../state/undoStack', () => ({ recordUndo: shell.recordUndo }));
@@ -32,16 +38,19 @@ vi.mock('../../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: { reduceMotion: 'on', botsNeedsYouOnly: false }, setPref: vi.fn() }),
   usePanelWidth: () => null,
 }));
-vi.mock('../../../state/chatStore', async () => {
+vi.mock('../../../state/chatStore', async (original) => {
+  const { shallowArrayEqual } = await original<typeof import('../../../state/chatStore')>();
   const { BOT_AGENT_STATUS: agentStatus } = await import('./botTestFixtures');
   return {
+    shallowArrayEqual,
     useNodesSelector: (selector: (nodes: typeof env.nodes) => unknown) => selector(env.nodes),
+    useStructuralSelector: (selector: (nodes: typeof env.nodes) => unknown) => selector(env.nodes),
     useOptionalChatNodeReader: () => (nodeId: string) => env.nodes[nodeId],
     useOptionalChatProjects: () => ({
       agentStatus, agentStatusConnectionId: 'local',
       projects: [
         { id: 'w-michi', name: 'michi', cwd: '/code/michi', folders: [{ path: '/code/michi' }, { path: '/code/michi/docs' }, { path: '/elsewhere' }] },
-        { id: 'w-far', name: 'far', backendConnectionId: 'remote-1' },
+        { id: 'remote:remote-1:w-far', name: 'far', backendConnectionId: 'remote-1' },
       ],
     }),
   };
@@ -74,11 +83,21 @@ const { reloadWork, resetWorkStoreForTests } = await import('../../../state/bots
 const { BOT_ROUTE_STORAGE_KEY, dispatchBotRoute, forgetBotRouteForTests, getBotRoute } = await import('../../../state/bots/botRoute');
 const { openBotConversation } = await import('../../../state/bots/botDestination');
 
+/** remote-1's own Bot, as this window names it. */
+const far = (id: string) => `remote:remote-1:${id}`;
+const DOT = bot(far('dot'), 'Dot', 5, { nodeId: far('n-dot'), scope: [{ workspaceId: far('w-far') }] });
 const MICHI = bot('michi', 'Michi', 0, { builtin: true });
 let snapshot: BotsSnapshot;
+/** What remote-1 answers; null for a Michi from before Bots. */
+let remote: BotsSnapshot | Error | null;
 const serve = (patch: Partial<BotsSnapshot> = {}) => {
   snapshot = { ...snapshot, ...patch };
-  api.fetchBotsSnapshot.mockResolvedValue(snapshot);
+  api.fetchBotsSnapshot.mockImplementation(async (connectionId: string) => {
+    if (connectionId === 'local') return snapshot;
+    if (remote instanceof Error) throw remote;
+    if (!remote) throw new HttpResponseError('Not found', 404);
+    return remote;
+  });
 };
 const patchBot = (id: string, patch: Partial<BotProfile>) => snapshot.bots.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry));
 
@@ -103,6 +122,10 @@ const pick = (name: string) => fireEvent.click(list().getByText(name).closest('b
 beforeEach(() => {
   env.phone = false;
   env.structureComplete = true;
+  env.issues = [];
+  env.pastGrace = false;
+  remote = null;
+  setKnownBackendConnections([{ id: 'remote-1', name: 'Build box', transport: 'direct', createdAt: 1, updatedAt: 1 }] as unknown as Parameters<typeof setKnownBackendConnections>[0]);
   env.nodes = { 'n-show': { title: 'Show it', botId: 'front', messages: [] }, branch: { title: 'Another way', botId: 'builder', parentNodeId: 'n-builder', messages: [] } };
   window.sessionStorage.removeItem(BOT_ROUTE_STORAGE_KEY);
   forgetBotRouteForTests();
@@ -114,6 +137,15 @@ beforeEach(() => {
   serve();
 });
 afterEach(cleanup);
+
+describe('a Bot’s row in the sidebar', () => {
+  it('says that it replies while it answers in its own conversation', async () => {
+    env.nodes['n-tester'] = { status: 'streaming', botId: 'tester', messages: [] };
+    await open();
+    expect(row('Tester').textContent).toContain('Replying');
+    expect(row('Travel').textContent).not.toContain('Replying');
+  });
+});
 
 describe('what a click in the sidebar shows', () => {
   it('lands on the first Bot with nothing on the right, then on the Bot clicked', async () => {
@@ -202,7 +234,7 @@ describe('what a click in the sidebar shows', () => {
   });
 
   it('says it could not load, and Retry reads again', async () => {
-    api.fetchBotsSnapshot.mockRejectedValue(new Error('offline'));
+    api.fetchBotsSnapshot.mockImplementation(async (connectionId: string) => { throw connectionId === 'local' ? new Error('offline') : new HttpResponseError('Not found', 404); });
     await open();
     const note = screen.getByRole('status');
     expect(note.textContent).toContain('Couldn’t load Bots');
@@ -369,14 +401,105 @@ describe('New Bot', () => {
     expect(currentRows()).toEqual([]);
     const surface = screen.getByRole('region', { name: 'New Bot' });
     fireEvent.change(within(surface).getByRole('textbox', { name: 'Name' }), { target: { value: 'Scout' } });
-    api.createBotProfile.mockImplementation(async (input: { name: string }) => {
+    api.createBotProfile.mockImplementation(async (_connectionId: string, input: { name: string }) => {
       const made = bot('scout', input.name, 2);
       serve({ bots: [...snapshot.bots, made] });
       return made;
     });
     await act(async () => { fireEvent.click(within(surface).getByRole('button', { name: /^(Create|Make)/ })); });
-    expect(api.createBotProfile.mock.calls[0][0]).toMatchObject({ name: 'Scout' });
+    expect(api.createBotProfile.mock.calls[0]).toEqual(['local', expect.objectContaining({ name: 'Scout' })]);
     expect(getBotRoute()).toMatchObject({ botId: 'scout', making: false, side: [] });
+  });
+});
+
+describe('with a remote machine', () => {
+  const empty: BotsSnapshot = { bots: [], tasks: [], decisions: [], now: {}, made: [], talk: [], suggestions: [] };
+  const group = (name: string) => screen.queryByRole('region', { name: `Bots on ${name}` });
+  const down = (retrying = false) => { env.issues = [{ connectionId: 'remote-1', retrying }]; };
+  beforeEach(() => { remote = { ...empty, bots: [DOT] }; });
+
+  it('lists each machine’s Bots under its name, and says in the head of a remote one where it is', async () => {
+    await open();
+    expect(within(group('This computer') ?? group('Mac')!).getByText('Travel')).toBeTruthy();
+    expect(within(group('Build box')!).queryByText('Travel')).toBeNull();
+    expect(within(group('Build box')!).queryByRole('button', { name: 'New Bot' })).toBeNull();
+    expect(document.querySelector('.bot-mode__machine')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Dot, on Build box' }));
+    expect(conversation('main').dataset).toMatchObject({ conversation: far('n-dot'), bot: far('dot') });
+    expect(document.querySelector('.bot-mode__machine')?.textContent).toContain('Build box');
+    expect(document.querySelector('.bot-mode__place')?.textContent).toBe('far');
+  });
+
+  it('stays one list called Bots when the remote has none, or runs a Michi from before them', async () => {
+    remote = empty;
+    await open();
+    expect(screen.getByRole('region', { name: 'Bots' })).toBeTruthy();
+    remote = null;
+    await act(() => reloadWork());
+    expect(screen.getByRole('region', { name: 'Bots' })).toBeTruthy();
+    expect(row('Travel')).toBeTruthy();
+  });
+
+  it('says so when a remote’s Bots cannot be read, with this machine’s as they were, and Retry reads only it', async () => {
+    remote = new Error('boom');
+    await open();
+    expect(screen.getByRole('button', { name: 'Travel' })).toBeTruthy();
+    const reads = api.fetchBotsSnapshot.mock.calls.length;
+    remote = { ...empty, bots: [DOT] };
+    await act(async () => { fireEvent.click(within(group('Build box')!).getByRole('button', { name: 'Retry' })); });
+    expect(within(group('Build box')!).getByText('Dot')).toBeTruthy();
+    expect(api.fetchBotsSnapshot.mock.calls.slice(reads).map(([connectionId]) => connectionId)).toEqual(['remote-1']);
+  });
+
+  it('keeps an offline machine’s Bots, asleep, and says once that it is offline; a short drop says nothing', async () => {
+    down();
+    const { unmount } = await open();
+    expect(within(group('Build box')!).queryByText('Offline')).toBeNull();
+    unmount();
+    env.pastGrace = true;
+    await open();
+    expect(within(group('Build box')!).getAllByText('Offline')).toHaveLength(1);
+    const dot = screen.getByRole('button', { name: 'Dot, on Build box, offline' });
+    expect(dot.querySelector('[data-mood]')?.getAttribute('data-mood')).toBe('asleep');
+    fireEvent.click(dot);
+    expect(document.querySelector('.bot-mode__caption [data-mood]')?.getAttribute('data-mood')).toBe('asleep');
+  });
+
+  it('a window that comes back on a remote Bot waits for its machine, and offers Reconnect when it is offline', async () => {
+    window.sessionStorage.setItem(BOT_ROUTE_STORAGE_KEY, JSON.stringify({ botId: far('dot'), side: [] }));
+    forgetBotRouteForTests();
+    remote = new Error('unavailable');
+    down();
+    await open();
+    expect(getBotRoute().botId).toBe(far('dot'));
+    expect(screen.getByText('Build box is offline')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+    expect(shell.retryRemoteConnection).toHaveBeenCalledWith('remote-1');
+  });
+
+  it('falls back to this machine’s first Bot when the remote one is gone', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Dot, on Build box' }));
+    remote = empty;
+    await act(() => reloadWork('remote-1'));
+    expect(getBotRoute().botId).toBe('travel');
+  });
+
+  it('makes a Bot on the machine that was picked, with that machine’s projects', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'New Bot' }));
+    const surface = within(screen.getByRole('region', { name: 'New Bot' }));
+    expect(surface.getByRole('button', { name: 'michi' })).toBeTruthy();
+    fireEvent.click(surface.getByRole('button', { name: 'michi' }));
+    fireEvent.click(within(surface.getByRole('group', { name: 'Runs on' })).getByRole('button', { name: 'Build box' }));
+    expect(surface.queryByRole('button', { name: 'michi' })).toBeNull();
+    expect(surface.getByRole('button', { name: 'far' }).getAttribute('aria-pressed')).toBe('false');
+    // This machine has a Travel; that one does not.
+    fireEvent.change(surface.getByRole('textbox', { name: 'Name' }), { target: { value: 'Travel' } });
+    api.createBotProfile.mockResolvedValue(bot(far('travel'), 'Travel', 2));
+    await act(async () => { fireEvent.click(surface.getByRole('button', { name: /^Create/ })); });
+    expect(api.createBotProfile.mock.calls[0]).toEqual(['remote-1', expect.not.objectContaining({ scope: expect.anything() })]);
+    expect(getBotRoute().botId).toBe(far('travel'));
   });
 });
 

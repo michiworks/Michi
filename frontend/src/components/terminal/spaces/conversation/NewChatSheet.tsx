@@ -29,7 +29,7 @@ const NONE: never[] = [];
 
 /**
  * The sheet "Start a task in [workspace]": one message starts an ordinary
- * conversation on the user's global settings; its progress shows on the page.
+ * conversation on the user's global settings.
  */
 export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope: SpaceConversationScope }) {
   const { projects, activeProjectId, agentStatus } = useChatProjects();
@@ -88,7 +88,6 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
     requestSpaceConversation({
       text,
       workspaceId: chosen.id,
-      workspaceName: chosen.name,
       backendConnectionId: scope.backendConnectionId,
       startedFromPageId: scope.pageId,
     });
@@ -167,7 +166,7 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
         )}
         toolbarRight={(
           <>
-            <span className="space-new-chat__hint">Follow progress here; the full chat and replies are on the chat page</span>
+            <span className="space-new-chat__hint">Follow the chat and replies on the chat page</span>
             {dictation.button && <DictationButton dictation={dictation.button} phone={phone} />}
             <Button variant="primary" size="sm" disabled={!canStart && !dictation.active} onClick={dictation.submitOr(start)}>Start</Button>
           </>

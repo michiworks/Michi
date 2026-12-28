@@ -145,6 +145,8 @@ export interface WorkWord {
   attachments?: WorkAttachment[];
   /** Said on a page its Bot made. */
   on?: WorkSpot;
+  /** Its Bot passed this on from its own conversation: the reply that did, to find what the person typed there. */
+  from?: { nodeId: string; messageId: string };
 }
 
 /** The note a comment on a made page is, and where it is pinned. */

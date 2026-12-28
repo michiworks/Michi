@@ -1,6 +1,4 @@
 import { taskMap, topTask, type BotConversationPlace, type BotsSnapshot, type DecisionDto } from 'michi-shared';
-import { LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
-import { entityConnectionId } from '../../config/backendIdentity';
 import { fetchConversationPlace } from '../../services/api/botWork';
 import { navPageEvent } from '../appEvents';
 import { requestMessageJump } from '../sourceNav/sourceNav';
@@ -95,20 +93,19 @@ export function openBotConversation(nodeId: string, opts: { messageId?: string }
 /**
  * Opens a Bot's conversation from anywhere in Michi (a notification, Today,
  * a link, search; owner 2026-12-18): the Bots area comes on screen and shows
- * it. `botId` is the conversation's own (ChatNodeState.botId): with none, or
- * for another machine's conversation (Bots live on this window's backend),
- * the answer is false at once and the caller opens it as before. Otherwise
- * the open is taken. Bot mode on screen answers from what it has read, so a
- * branch made a moment ago opens before the backend knows it; else the
- * backend is asked. A conversation Bot mode has no place for (an archived
- * Bot's, a failed read) goes to `ordinary`. Call it only while Settings ›
- * Experimental › Bots is on.
+ * it. `botId` is the conversation's own (ChatNodeState.botId): with none the
+ * answer is false at once and the caller opens it as before. Otherwise the
+ * open is taken, for a Bot of any machine. Bot mode on screen answers from
+ * what it has read, so a branch made a moment ago opens before the backend
+ * knows it; else the backend of its machine is asked. A conversation Bot mode
+ * has no place for (an archived Bot's, a failed read) goes to `ordinary`.
+ * Call it only while Settings › Experimental › Bots is on.
  */
 export function revealBotConversation(
   nodeId: string,
   opts: { botId: string | null | undefined; messageId?: string; ordinary: () => void },
 ): boolean {
-  if (!opts.botId || entityConnectionId(nodeId) !== LOCAL_BACKEND_CONNECTION_ID) return false;
+  if (!opts.botId) return false;
   const reveal = (place: BotConversationPlace) => {
     navPageEvent.dispatch({ page: 'bots' });
     showPlace(place, nodeId, opts.messageId);

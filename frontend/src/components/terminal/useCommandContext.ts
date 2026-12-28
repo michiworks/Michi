@@ -4,7 +4,6 @@ import type { useChatStore } from '../../state/chatStore';
 import type { ChatNodeState } from '../../state/chatTypes';
 import { selectionActionState } from '../../lib/treeContextMenu';
 import { startNewCompanionConversation, type CommandContext, type CompanionCommands, type PageId } from '../../state/commands';
-import { requestDigest } from '../../lib/digestPrompt';
 import { usePrefs } from '../../state/prefs';
 import { isSystemWorkspace } from '../../state/assistant/systemWorkspace';
 import { adoptCompanionSnapshot, useCompanion, useCompanionAssistant } from '../../state/companion/companionStore';
@@ -40,9 +39,7 @@ export function useCommandContext(
     cancelStream,
     openTerminalPane,
   } = source;
-  const palettePrefs = usePrefs().prefs;
-  const digestEnabled = palettePrefs.digestEnabled === true;
-  const botModeEnabled = palettePrefs.enableBotMode === true;
+  const botModeEnabled = usePrefs().prefs.enableBotMode === true;
   const companionState = useCompanion();
   const assistant = useCompanionAssistant();
   // The agent's rows (DESIGN-v2 §1.2). Chat needs only the conversation, not
@@ -114,13 +111,6 @@ export function useCommandContext(
           onClose();
         }).catch(() => {});
       },
-      digestFromSelection: () => {
-        if (!activeProject) return;
-        const ids = Array.from(selection);
-        requestDigest(activeProject.id, ids);
-        onClose();
-      },
-      digestEnabled,
       botModeEnabled,
       exportSelection: () => {
         exportPanelEvent.dispatch({});

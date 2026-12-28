@@ -27,10 +27,10 @@ const node = (latest: ChatNodeState['messages'][number]): ChatNodeState => ({
 /** The list's frame for one message: its MessageBlock and inline roster. */
 const frame = (messageId: string) => document.querySelector(`.terminal-message-frame[data-msg-id="${messageId}"]`) as HTMLElement;
 
-/** How many of a card's rows carry each mark. */
+/** How many of a card's seats carry each mark. */
 function marks(card: HTMLElement | null) {
   const counts: Record<string, number> = {};
-  for (const row of card?.querySelectorAll<HTMLElement>('.work-row[data-mark]') ?? []) counts[row.dataset.mark!] = (counts[row.dataset.mark!] ?? 0) + 1;
+  for (const row of card?.querySelectorAll<HTMLElement>('.seat[data-mark]') ?? []) counts[row.dataset.mark!] = (counts[row.dataset.mark!] ?? 0) + 1;
   return counts;
 }
 
@@ -100,9 +100,9 @@ describe('PaneMessageList inline subagents', () => {
       { id: 'a2', role: 'assistant', text: 'Bucket 3 is done.', toolCalls: [], subagents: [done('3'), agent('8'), agent('5'), agent('2')] },
     ]);
     const roster = inlineRoster(state, 'a2');
-    // Six rows, those running first, then "2 more".
+    // Six seats, those running, then what is left by state.
     expect(marks(roster)).toEqual({ running: 6 });
-    fireEvent.click(within(roster!).getByRole('button', { name: '2 more' }));
+    fireEvent.click(within(roster!).getByRole('button', { name: '1 running' }));
     expect(marks(roster)).toEqual({ running: 7, done: 1 });
     expect(within(frame('a1')).queryByTestId('at-work-card')).toBeNull();
   });

@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import React from 'react';
 import { cleanup, render } from '@testing-library/react';
 import type { ToolCallState } from '../../state/chatTypes';
 import { LineRun, type LineRunItem } from './AgentLineBlocks';

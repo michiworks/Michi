@@ -156,7 +156,6 @@
 .wm-heading { margin: 0; padding: 18px 0 5px; line-height: 1.4; }
 .wm-heading__count { font-weight: 400; font-variant-numeric: tabular-nums; }
 .wm-rows { margin: 0 -12px; padding: 0; list-style: none; }
-.wm-rows--first { margin-top: 10px; }
 .wm-rows--branches { margin: 0 0 0 24px; }
 .wm-row {
   position: relative;
@@ -229,7 +228,6 @@
   .wm-line-in { animation: none; }
 }
 :root[data-reduce-motion='on'] .wm-line-in { animation: none; }
-.wm-row__meta { flex: none; font-size: var(--fs-lg); color: var(--term-muted); white-space: nowrap; }
 .wm-row__branches.t-text-btn { flex: none; z-index: 1; gap: 3px; padding: 4px 6px; margin: 0 -6px; color: var(--term-muted); font-variant-numeric: tabular-nums; }
 .wm-row__type {
   flex: none;
@@ -424,7 +422,6 @@ button.wm-folder__name:active { background: var(--ws-card-up); }
   .wm-row .wm-row__title { max-width: none; }
   .wm-row__line { grid-area: line; font-size: var(--fs-xl); }
   .wm-row__type { grid-area: type; margin-right: 10px; }
-  .wm-row__meta { display: none; }
   .wm-row > .ws-state { grid-area: state; margin-left: 8px; }
   .wm-row > .wm-row__branches.t-text-btn { grid-area: branches; min-width: 44px; min-height: 44px; margin: 0; justify-content: center; }
   .wm-row > .wm-row__end { display: contents; }

@@ -154,8 +154,8 @@ describe('PaneMessageList Agent Runs', () => {
     const woken = render(list());
     const card = screen.getByTestId('at-work-card');
     // What it does now comes from the Run's own feed.
-    expect(card.querySelector('.work-row__text')?.textContent).toBe('In progress: Steer button redesign');
-    expect(card.querySelector('.work-row__second')?.textContent).toContain('Read');
+    expect(card.querySelector('.seat__name')?.textContent).toBe('In progress: Steer button redesign');
+    expect(card.querySelector('.seat__second')?.textContent).toContain('Read');
     // The call that started it has no line: only the turn's other step is left of its run.
     expect(screen.queryByRole('button', { name: /exec agent/ })).toBeNull();
     woken.unmount();

@@ -117,6 +117,11 @@ function profile(lines: Array<{ topic: string; text: string; refs: string[] }>):
 const titles = (root: HTMLElement = document.body) => Array.from(root.querySelectorAll('.settings-history__title')).map((title) => title.textContent);
 const group = (name: RegExp) => screen.getByRole('region', { name });
 const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
+/** The big number at the top and what it counts, as the button's description says them. */
+async function memoriesLine() {
+  const button = await screen.findByRole('button', { name: 'Your memories' });
+  return document.getElementById(button.getAttribute('aria-describedby')!.split(' ')[0])?.textContent;
+}
 async function openManage() {
   fireEvent.click(await screen.findByRole('button', { name: 'Your memories' }));
   await heading('Your memories');
@@ -170,7 +175,7 @@ describe('Settings › Memory › Your memories', () => {
 
   it('counts memories and topics on Settings, then lists topics where they apply, a topic named in any case once', async () => {
     render(<MemoryPane />);
-    expect(await screen.findByText('4 memories · 2 topics')).toBeTruthy();
+    expect(await memoriesLine()).toBe('4 memories · 2 topics');
     await openManage();
     expect(titles(group(/^Everywhere/))).toEqual(['Answers']);
     expect(titles(group(/^Alpha/))).toEqual(['Code style']);
@@ -367,7 +372,7 @@ describe('Settings › Memory › Your memories', () => {
     }
     backend.records = Array.from({ length: 250 }, (_, index) => memory(`mem-${index}`, `Memory ${index}`, { createdAt: index, topic: index < 200 ? 'Many' : 'Few' }));
     render(<><Feed /><MemoryPane /></>);
-    expect(await screen.findByText('250 memories · 2 topics')).toBeTruthy();
+    expect(await memoriesLine()).toBe('250 memories · 2 topics');
     expect(api.listMemories).toHaveBeenCalledTimes(2);
     await openManage();
     const search = screen.getByRole('searchbox', { name: 'Search memories' });
@@ -411,7 +416,7 @@ describe('Settings › Memory', () => {
     await waitFor(() => expect(toggle.hasAttribute('aria-disabled')).toBe(false));
     expect(api.saveMemorySettings).toHaveBeenCalledWith('off');
     expect(toggle.getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByText('4 memories · 2 topics')).toBeTruthy();
+    expect(await memoriesLine()).toBe('4 memories · 2 topics');
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
     expect(api.saveMemorySettings).toHaveBeenLastCalledWith('auto');
@@ -447,12 +452,16 @@ describe('Settings › Memory', () => {
 
   it('says why learning is held, offers Try again only where it helps, and has no switch where the backend can’t learn', async () => {
     const base = { enabled: true, paused: false, lastRunAt: null, lastError: null, todayTokens: 0, dailyTokenLimit: 1000 };
-    backend.extraction = { ...base, state: 'stopped', stateReason: 'Runs stopped after 5 failures in “Docs”.' };
+    backend.extraction = { ...base, state: 'stopped', lastError: 'model timed out', stateReason: 'Runs stopped after 5 failures in “Docs”.' };
     const { unmount } = render(<MemoryPane />);
     const learn = await screen.findByRole('switch', { name: 'Learn from conversations' });
     const row = learn.closest('.settings-row') as HTMLElement;
     await waitFor(() => expect(row.textContent).toContain('Stopped after repeated failures'));
-    expect(row.textContent).toContain('Runs stopped after 5 failures in “Docs”.');
+    // One line on the page; what went wrong is one press away, by keyboard and touch too.
+    const why = row.querySelector('details')!;
+    expect([why.open, why.querySelector('summary')?.textContent]).toEqual([false, 'Details']);
+    expect(why.querySelector('pre')?.textContent).toBe('Runs stopped after 5 failures in “Docs”.\nLast error: model timed out');
+    expect(within(row).queryByRole('alert')).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'Try again' }));
     expect(api.setMemoryExtractionPaused).toHaveBeenLastCalledWith(false);
     // Let the read Try again started land: a remount joins a read still on its way.

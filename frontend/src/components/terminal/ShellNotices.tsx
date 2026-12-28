@@ -1,6 +1,7 @@
 import { LayoutGroup } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import AskUserNotice from './AskUserNotice';
+import FailedTurnsNotice from './FailedTurnsNotice';
 import InterruptedTurnsNotice from './InterruptedTurnsNotice';
 import { NoticeAnnounceContext } from './shellNoticeParts';
 import { RemoteSignInNotices } from '../RemoteAuthenticationDialog';
@@ -34,8 +35,9 @@ function noticeBoxes(stack: HTMLElement): Box[] {
 /**
  * The corner where Michi keeps what waits on the user: the agents' questions
  * and tool approvals, one queue oldest first (AskUserNotice), tasks that
- * stopped before finishing (InterruptedTurnsNotice) and remote sign-ins that
- * background work needs (RemoteSignInNotices).
+ * stopped before finishing (InterruptedTurnsNotice), several chats that failed
+ * unseen (FailedTurnsNotice) and remote sign-ins that background work needs
+ * (RemoteSignInNotices).
  * Pinned under the topbar's right end, where toasts appear, but unlike a
  * toast a notice stays until its state resolves: the question is answered,
  * the task resumed or dismissed. Each can be shrunk to a tab; something new
@@ -107,6 +109,7 @@ export default function ShellNotices() {
           <NoticeAnnounceContext.Provider value={announce}>
             <AskUserNotice />
             <InterruptedTurnsNotice />
+            <FailedTurnsNotice />
             <RemoteSignInNotices />
           </NoticeAnnounceContext.Provider>
         </LayoutGroup>

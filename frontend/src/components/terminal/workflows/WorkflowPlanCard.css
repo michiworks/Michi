@@ -1,54 +1,34 @@
-/* A script workflow's plan before Start (WorkflowPlanCard.tsx): the workflow
-   card's ground and rows (WorkflowRunCard.css), a step's models at the end of
-   its row, and Start, Cancel and View script under them. */
-.wf-plan-steps {
+/* A script workflow's plan before Start (WorkflowPlanCard.tsx): the running
+   card's columns (WorkflowRunCard.css), a seat per role that names its model,
+   and Start, Cancel and View script under them. */
+.wf-head__mark { display: grid; flex-shrink: 0; place-items: center; width: 16px; height: 16px; color: var(--term-faint); }
+.wf-head__mark[data-mark='waiting'] { color: var(--term-waiting); }
+/* What a step does. */
+.wf-plan-says {
+  display: -webkit-box;
   margin: 0;
-  padding: 0;
-  list-style: none;
-}
-/* A plan's steps are what it proposes, read as content; only their ring is quiet. */
-.wf-plan .work-row[data-mark='pending'] {
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  color: var(--term-fg);
-}
-.wf-plan .work-row__end {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  column-gap: 4px;
-}
-/* A role's model: words that open the picker. Its ::after is the tap area. */
-.wf-plan-model {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
+  overflow: hidden;
   color: var(--term-muted);
-  font: inherit;
-  line-height: 20px;
-  text-align: start;
+  font: 400 var(--fs-md)/18px var(--ui-font);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
-button.wf-plan-model { cursor: pointer; transition: color var(--t-quick) var(--t-ease); }
-button.wf-plan-model::after { content: ''; position: absolute; inset: -4px -2px; }
-.wf-plan-model[data-unavailable] { color: var(--term-waiting-text); }
-.wf-plan-model[aria-expanded='true'],
-button.wf-plan-model:not(:disabled):active { color: var(--term-fg); }
-@media (hover: hover) {
-  button.wf-plan-model:not(:disabled):hover { color: var(--term-fg); }
+.wf-plan .wf-stage__head { padding-top: 0; }
+.wf-plan .seat__mark { color: var(--term-faint); }
+.wf-plan .seat[data-unavailable] .seat__sub { color: var(--term-waiting-text); }
+.wf-plan .seat:disabled { cursor: not-allowed; opacity: .5; }
+@container seats (width >= 600px) {
+  .wf-plan-says { padding: 0 2px; }
 }
-button.wf-plan-model:disabled { cursor: not-allowed; opacity: .5; }
-.wf-plan-model:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
 .wf-plan-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: 14px 0 0 24px;
+  margin-top: 12px;
 }
 .wf-plan-script-toggle { align-self: center; margin-left: auto; }
 
@@ -86,16 +66,4 @@ button.wf-plan-model:disabled { cursor: not-allowed; opacity: .5; }
   min-width: 100%;
   background: color-mix(in srgb, var(--term-digest) 16%, transparent);
   color: var(--term-fg);
-}
-
-/* A narrow card: a step's models go under its words, and the buttons to the ground's edge. */
-@container (max-width: 559px) {
-  .wf-plan .work-row__end { grid-row: 2; grid-column: 2; justify-content: flex-start; white-space: normal; }
-  .wf-plan-actions { margin-left: 0; }
-}
-@media (pointer: coarse) {
-  button.wf-plan-model::after { inset: -10px -2px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  button.wf-plan-model { transition: none; }
 }

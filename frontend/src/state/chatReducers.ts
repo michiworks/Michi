@@ -844,7 +844,7 @@ export function reduceNodes(
       // If the main response (or an enabled sidecar) produced no title, derive
       // one from the first user message at completion. Display-only labels do
       // not fill n.title while streaming, so they cannot block agent metadata.
-      // Only chat nodes; digests title themselves from regenerated content.
+      // Only chat nodes.
       const fallbackTitle =
         !hasTitle && !extractedTitle && n.kind === 'chat'
           ? deriveTitleFromUserText(n.messages.find((m) => m.role === 'user')?.text)
@@ -1185,135 +1185,6 @@ export function reduceNodes(
       if (merged.length === prev.length) return nodes;
       return { ...nodes, [action.nodeId]: { ...n, consumedLinks: merged } };
     }
-    case 'create-digest': {
-      return {
-        ...nodes,
-        [action.nodeId]: {
-          nodeId: action.nodeId,
-          kind: 'digest',
-          chatId: null,
-          projectId: action.projectId,
-          messages: [],
-          followUps: [],
-          status: 'idle',
-          digest: {
-            sources: action.sources,
-            sourceFingerprints: {},
-            content: '',
-            generatedAt: 0,
-            viewedAt: 0,
-            status: 'idle',
-          },
-        },
-      };
-    }
-    case 'digest-started': {
-      const n = nodes[action.nodeId];
-      if (!n || n.kind !== 'digest' || !n.digest) return nodes;
-      return {
-        ...nodes,
-        [action.nodeId]: {
-          ...n,
-          digest: {
-            ...n.digest,
-            status: 'streaming',
-            error: undefined,
-            content: '',
-            generation: { startedAt: Date.now(), thought: '', activity: 'Preparing digest...' },
-          },
-        },
-      };
-    }
-    case 'digest-chunk': {
-      const n = nodes[action.nodeId];
-      if (!n || n.kind !== 'digest' || !n.digest) return nodes;
-      if (n.digest.status !== 'streaming') return nodes;
-      return {
-        ...nodes,
-        [action.nodeId]: {
-          ...n,
-          digest: {
-            ...n.digest,
-            content: n.digest.content + action.text,
-            generation: n.digest.generation
-              ? { ...n.digest.generation, activity: 'Writing digest...' }
-              : undefined,
-          },
-        },
-      };
-    }
-    case 'digest-thought':
-    case 'digest-status': {
-      const n = nodes[action.nodeId];
-      if (!n?.digest?.generation || n.digest.status !== 'streaming') return nodes;
-      const generation = n.digest.generation;
-      return {
-        ...nodes,
-        [action.nodeId]: {
-          ...n,
-          digest: {
-            ...n.digest,
-            generation: action.type === 'digest-thought'
-              ? { ...generation, thought: generation.thought + action.text, activity: 'Thinking...' }
-              : { ...generation, activity: action.text },
-          },
-        },
-      };
-    }
-    case 'digest-generated': {
-      const n = nodes[action.nodeId];
-      if (!n || n.kind !== 'digest' || !n.digest) return nodes;
-      return {
-        ...nodes,
-        [action.nodeId]: {
-          ...n,
-          digest: {
-            ...n.digest,
-            status: 'idle',
-            error: undefined,
-            generation: undefined,
-            content: action.content,
-            sourceFingerprints: action.sourceFingerprints,
-            generatedAt: action.generatedAt,
-            sources: action.sources ?? n.digest.sources,
-          },
-        },
-      };
-    }
-    case 'digest-error': {
-      const n = nodes[action.nodeId];
-      if (!n || n.kind !== 'digest' || !n.digest) return nodes;
-      return {
-        ...nodes,
-        [action.nodeId]: {
-          ...n,
-          digest: { ...n.digest, status: 'error', error: action.message, generation: undefined },
-        },
-      };
-    }
-    case 'digest-set-prompt': {
-      const n = nodes[action.nodeId];
-      if (!n || n.kind !== 'digest' || !n.digest) return nodes;
-      return {
-        ...nodes,
-        [action.nodeId]: {
-          ...n,
-          digest: { ...n.digest, customPrompt: action.customPrompt || undefined },
-        },
-      };
-    }
-    case 'digest-viewed': {
-      const n = nodes[action.nodeId];
-      if (!n || n.kind !== 'digest' || !n.digest) return nodes;
-      if (n.digest.viewedAt >= action.viewedAt) return nodes;
-      return {
-        ...nodes,
-        [action.nodeId]: {
-          ...n,
-          digest: { ...n.digest, viewedAt: action.viewedAt },
-        },
-      };
-    }
     case 'node-viewed': {
       const n = nodes[action.nodeId];
       if (!n) return nodes;
@@ -1341,8 +1212,7 @@ export function reduceNodes(
     }
     case 'mark-all-read': {
       // Clear unread on every chat node with a completion the user has not
-      // seen (mirrors isNodeUnread). Digest nodes track their own
-      // read model (digest.viewedAt) and are left alone. Returns the same
+      // seen (mirrors isNodeUnread; legacy digest nodes never count). Returns the same
       // reference when nothing was unread so consumers skip a re-render.
       let next: Record<string, ChatNodeState> | null = null;
       for (const id in nodes) {
@@ -1359,17 +1229,15 @@ export function reduceNodes(
       if (!n) return nodes;
       const next = action.title.trim();
       if (!next || n.title === next) return nodes;
-      // Once a chat node has a title, lock it. Subsequent turns must not
-      // rewrite the sidebar label out from under the user. Digest nodes are
-      // exempt — their title is derived from regenerated content.
-      if (n.kind === 'chat' && n.title && n.title.trim().length > 0) return nodes;
+      // Once a node has a title, lock it. Subsequent turns must not
+      // rewrite the sidebar label out from under the user.
+      if (n.title && n.title.trim().length > 0) return nodes;
       return {
         ...nodes,
         [action.nodeId]: {
           ...n,
           title: next,
           automaticTitle: next,
-          ...(n.kind === 'digest' ? { titleNeedsPersistence: true } : {}),
         },
       };
     }

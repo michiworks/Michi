@@ -47,9 +47,9 @@ import type { AgentSession } from './types';
  * of every navigable workspace's conversations). No other conversation of
  * that workspace gets one: a Companion check-in (n-cmph- nodes) builds its
  * own resident pack (contextBuilder consumer 'checkin') and passes it with
- * its turn. Pages maintenance turns (chatHub passes no request for them),
- * Agent Runs (a headless owner; their driver sends no host context) and
- * digests (sent outside chatHub) get none.
+ * its turn. Pages maintenance turns (chatHub passes no request for them)
+ * and Agent Runs (a headless owner; their driver sends no host context) get
+ * none.
  *
  * Owner and workspace come from the turn chatHub runs, never from the model:
  * the owner the route or server caller gave it (cloud), or the local user

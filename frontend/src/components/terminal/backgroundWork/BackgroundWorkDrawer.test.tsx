@@ -41,11 +41,11 @@ vi.mock('../../../services/api/multiModelRuns', async () => {
 });
 
 const actions = vi.hoisted(() => ({
-  getAgentRunChanges: vi.fn(), settleAgentRunChanges: vi.fn(), openAgentRunAsChat: vi.fn(), respondAgentRunInteraction: vi.fn(async () => undefined),
+  getAgentRunChanges: vi.fn(), openAgentRunAsChat: vi.fn(), respondAgentRunInteraction: vi.fn(async () => undefined),
 }));
 vi.mock('../../../services/api/agentRunActions', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../services/api/agentRunActions')>(),
-  getAgentRunChanges: actions.getAgentRunChanges, settleAgentRunChanges: actions.settleAgentRunChanges, openAgentRunAsChat: actions.openAgentRunAsChat,
+  getAgentRunChanges: actions.getAgentRunChanges, openAgentRunAsChat: actions.openAgentRunAsChat,
 }));
 vi.mock('../../../services/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../services/api')>(),
@@ -254,24 +254,17 @@ describe('the list', () => {
     expect(rowIds('done')).toEqual([]);
   });
 
-  it('puts what needs the person on top: what asks, then failures, then changes', async () => {
-    actions.getAgentRunChanges.mockImplementation(async ({ id }: { id: string }) => ({ version: 1, runId: id, status: id === 'clean' ? 'discarded' : 'pending', files: [{ path: 'a.ts', added: 3, removed: 1 }], conflicts: [] }));
+  it('puts what needs the person on top: what asks, then failures', async () => {
     const { giveRuns } = setup({ nodeId: 'root' }, [run({ approvals: [{ id: 'appr', nodeId: 'beta', title: 'Read beta.txt', options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }], requestedAt: 1 }] })], quietNodes());
     await giveRuns(
-      { run: agentRun('changed', { status: AgentRunStatus.Completed, completedAt: 90, activeAttemptId: null }) },
-      { run: agentRun('clean', { status: AgentRunStatus.Completed, completedAt: 95, activeAttemptId: null }) },
       { run: agentRun('broken', { status: AgentRunStatus.Failed, completedAt: 80, activeAttemptId: null, stopReason: { code: 'x', message: 'Ran out of context' } }) },
       { run: agentRun('asker', { status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.UserInput }),
         interactions: [{ version: 1, id: 'i1', runId: 'asker', attemptId: 'at', kind: 'user_input', status: 'pending', request: { question: 'Wrap or scroll?' }, response: null, createdAt: 20, resolvedAt: null }] },
     );
-    expect(section('needs')!.getAttribute('aria-label')).toBe('Needs you, 4');
-    expect(cards()).toEqual([['asker', 'asks'], ['wfr_1', 'asks'], ['broken', 'failed'], ['changed', 'changes']]);
+    expect(section('needs')!.getAttribute('aria-label')).toBe('Needs you, 3');
+    expect(cards()).toEqual([['asker', 'asks'], ['wfr_1', 'asks'], ['broken', 'failed']]);
     expect(card('asker').textContent).toContain('Wrap or scroll?');
     expect(card('broken').textContent).toContain('Ran out of context');
-    expect(card('changed').textContent).toContain('1 file +3 −1');
-    expect(within(card('changed')).getByRole('button', { name: 'Apply' })).toBeTruthy();
-    // No other item asks for changes: only what could be on a card is read.
-    expect(rowIds()).not.toContain('changed');
   });
 
   it('does not ask about a failure while the conversation works, or once it went on', async () => {
@@ -308,16 +301,17 @@ describe('the list', () => {
     expect(rowIds('running')).toContain('wfr_1');
   });
 
-  it('applies a Run\'s changes from its card, and Review goes inside', async () => {
-    const changes = { version: 1, runId: 'changed', status: 'pending', files: [{ path: 'a.ts', added: 3, removed: 1 }], conflicts: [] };
-    actions.getAgentRunChanges.mockResolvedValue(changes);
-    actions.settleAgentRunChanges.mockResolvedValue({ ...changes, status: 'applied' });
+  it('leaves a finished Run\'s changes to its parent agent: done, with the files to read and nothing to press', async () => {
+    actions.getAgentRunChanges.mockResolvedValue({ version: 1, runId: 'changed', status: 'pending', files: [{ path: 'a.ts', added: 3, removed: 1 }], conflicts: [] });
     const { giveRuns } = setup({ nodeId: 'root' }, [], quietNodes());
     await giveRuns({ run: agentRun('changed', { status: AgentRunStatus.Completed, completedAt: 90, activeAttemptId: null }) });
-    fireEvent.click(within(card('changed')).getByRole('button', { name: 'Review' }));
-    expect(within(screen.getByTestId('background-work-changes')).getByText('a.ts')).toBeTruthy();
-    await act(async () => { fireEvent.click(within(screen.getByTestId('background-work-changes')).getByRole('button', { name: 'Apply' })); });
-    expect(actions.settleAgentRunChanges).toHaveBeenCalledWith({ backendConnectionId: 'local', id: 'changed' }, 'ws', 'apply');
+    expect(cards()).toEqual([]);
+    fireEvent.click(screen.getByTestId('background-work-done'));
+    await act(async () => { fireEvent.click(rows(section('done')).find((row) => idOf(row) === 'changed')!); });
+    const changes = screen.getByTestId('background-work-changes');
+    expect(changes.textContent).toContain('1 file +3 −1');
+    expect(within(changes).getByText('a.ts')).toBeTruthy();
+    expect(within(changes).queryAllByRole('button')).toEqual([]);
   });
 
   it('opens a failed Run as a chat, and closes at once', async () => {

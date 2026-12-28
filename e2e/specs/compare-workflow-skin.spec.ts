@@ -7,7 +7,7 @@ import {
 
 /**
  * A Compare on the script workflow engine (scriptPlan.card 'compare') drawn
- * as the compare skin: three branches, a Synthesis row with its own model,
+ * as the compare skin: a seat per branch, a Synthesis with its own model,
  * Start / Cancel; before Start a branch's Remove, its context tag, Add model
  * and a model swap (POST compare/edit); after it a branch's Stop (its step's
  * stop route), Replace model (POST compare/replace) and a failed row's
@@ -59,6 +59,15 @@ const READY_ROLES: WorkflowScriptRoleViewV1[] = compareRoles(CONTEXTS, COMPARE_R
 
 const planRow = (card: Locator, key: string) => card.locator(`[data-testid="mm-plan-row"][data-key="${key}"]`);
 const runRow = (card: Locator, key: string) => card.locator(`[data-testid="mm-row"][data-key="${key}"]`);
+/** The end of a seat: the controls and Runs beside its button. */
+const footOf = (card: Locator, key: string) => card.locator(`[data-testid="mm-seat-foot"][data-key="${key}"]`);
+/** Opens the seat where it is; what it opened to. */
+async function openSeat(card: Locator, key: string): Promise<Locator> {
+  const seat = card.locator(`button.seat[data-key="${key}"]`);
+  await seat.click();
+  await expect(seat).toHaveAttribute('aria-expanded', 'true');
+  return card.locator(`[id="${await seat.getAttribute('aria-controls')}"]`);
+}
 /** A picker's option: its runtime's group, then its model's label, exactly. */
 const pickerOption = (picker: Locator, runtime: string, label: string) => picker.getByRole('group', { name: runtime, exact: true })
   .locator('button.mm-picker__opt', { has: picker.page().locator('.michi-menu-label', { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) });
@@ -153,19 +162,21 @@ test.describe('the compare skin', () => {
     await expect(rows.nth(0)).toContainText('GPT-6.1 Sol');
     await expect(rows.nth(1)).toContainText('Fable 5.1');
     await expect(rows.nth(2)).toContainText('Gemini 4 Argon');
-    const synthesis = card.locator('.mm-plan-synth', { hasText: 'Synthesis' });
-    await expect(synthesis.getByTestId('mm-plan-row')).toContainText('Opus 5.5');
-    // The Synthesis row lines up with the branch rows above it.
-    const [branch, synth] = await Promise.all([rows.nth(2).boundingBox(), rows.nth(3).boundingBox()]);
-    expect(Math.abs(branch!.x - synth!.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(branch!.width - synth!.width)).toBeLessThanOrEqual(1);
-    // Each branch: its context tag, Replace and Remove (on hover); the Synthesis row only Replace; Add model under the branches.
+    const synthesis = planRow(card, 'synth');
+    await expect(synthesis).toContainText('Synthesis');
+    await expect(synthesis).toContainText('Opus 5.5');
+    // Three across, the Synthesis under them from the first one's left edge to the last one's right.
+    const [first, last, synth] = await Promise.all([0, 2, 3].map((index) => rows.nth(index).boundingBox()));
+    expect(Math.abs(first!.y - last!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(first!.x - synth!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(last!.x + last!.width - (synth!.x + synth!.width))).toBeLessThanOrEqual(1);
+    // Each branch: the seat replaces its model, its context tag and Remove at its end; the Synthesis only the first.
     for (const key of ['t1', 't2', 't3']) {
-      await expect(planRow(card, key).getByRole('button', { name: CONTEXT_TAG })).toHaveText(tagOf(proposed(), key));
+      await expect(footOf(card, key).getByRole('button', { name: CONTEXT_TAG })).toHaveText(tagOf(proposed(), key));
     }
     await expect(card.getByRole('button', { name: /^Remove / })).toHaveCount(3);
     await expect(card.getByRole('button', { name: /^Replace / })).toHaveCount(4);
-    await expect(synthesis.getByRole('button')).toHaveCount(1);
+    await expect(footOf(card, 'synth').getByRole('button')).toHaveCount(0);
     await expect(card.getByRole('button', { name: '＋ Add model' })).toBeEnabled();
     // No review step: a compare has none.
     await expect(card).not.toContainText('Review');
@@ -199,9 +210,8 @@ test.describe('the compare skin', () => {
     });
     const { card, requests, errors } = await open(page, proposed(), { next: { compareEdit: swapped } });
     const row = planRow(card, 'synth');
-    // Replace shows on the row's hover (fine pointers), as on a branch row.
-    await row.hover();
-    await row.getByRole('button', { name: /^Replace / }).click();
+    await expect(row).toHaveAttribute('aria-label', /^Replace /);
+    await row.click();
     const picker = page.getByRole('dialog', { name: /^Replace .* · ready models only$/ });
     await expect(picker).toBeVisible();
     await pickerOption(picker, 'Claude', 'Sonnet 5').click();
@@ -218,8 +228,7 @@ test.describe('the compare skin', () => {
     const without = () => run({ revision: 4, scriptPlan: comparePlan({ planRevision: 2, roles: ROLES.filter((role) => role.key !== 't2') }) });
     const { card, requests, errors } = await open(page, proposed(), { next: { compareEdit: without } });
     const row = planRow(card, 't2');
-    await row.hover();
-    await row.getByRole('button', { name: 'Remove Kiro · Fable 5.1' }).click();
+    await footOf(card, 't2').getByRole('button', { name: 'Remove Kiro · Fable 5.1' }).click();
     await expect.poll(() => requests.map((request) => request.command)).toEqual(['compareEdit']);
     expect(requests[0].path).toBe(`/workflow-scripts/${RUN_ID}/compare/edit`);
     expect(requests[0].body).toEqual({ expectedRevision: 1, op: 'remove', key: 't2' });
@@ -258,7 +267,7 @@ test.describe('the compare skin', () => {
   test('(j) a click on a branch\'s context tag switches its context and explains it', async ({ page }) => {
     const forked = () => run({ revision: 4, scriptPlan: comparePlan({ planRevision: 2, roles: compareRoles({ ...CONTEXTS, t2: 'fork' }) }) });
     const { card, requests, errors } = await open(page, proposed(), { next: { compareEdit: forked } });
-    const row = planRow(card, 't2');
+    const row = footOf(card, 't2');
     const tag = row.getByRole('button', { name: CONTEXT_TAG });
     await expect(tag).toHaveText('Fresh');
     await expect(tag).toHaveAttribute('title', EXPLAINED.Fresh);
@@ -269,9 +278,9 @@ test.describe('the compare skin', () => {
     const now = tagOf(forked(), 't2');
     await expect(tag).toHaveText(now);
     await expect(tag).toHaveAttribute('aria-expanded', 'true');
-    await expect(row.locator('.ctxx')).toHaveText(EXPLAINED[now]);
+    await expect(row.locator('.mm-explain')).toHaveText(EXPLAINED[now]);
     // The Synthesis row has no context to switch.
-    await expect(planRow(card, 'synth').getByRole('button', { name: CONTEXT_TAG })).toHaveCount(0);
+    await expect(footOf(card, 'synth').getByRole('button', { name: CONTEXT_TAG })).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
@@ -280,17 +289,19 @@ test.describe('the compare skin', () => {
     const { card, requests, errors } = await open(page, running(), { next: { stepStop: stopped } });
     const row = runRow(card, 't3');
     await expect(row).toContainText('Reading the extraction code');
-    // Only the running branch has a Stop of its own; the footer's stops the run.
-    await expect(card.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(1);
+    // Only the running branch has a Stop of its own, where it opens; the head's stops the run.
     await expect(card.getByRole('button', { name: 'Stop all' })).toBeVisible();
-    await row.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect((await openSeat(card, 't1')).getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+    await (await openSeat(card, 't3')).getByRole('button', { name: 'Stop', exact: true }).click();
     await expect.poll(() => requests.map((request) => request.command)).toEqual(['stepStop']);
     const effectKey = (T3_RUNNING as WorkflowNodeDto & { effectKey: string }).effectKey;
     expect(requests[0].path).toBe(`/workflow-scripts/${RUN_ID}/steps/${encodeURIComponent(effectKey)}/stop`);
     expect(requests[0].body).toEqual({});
-    await expect(row.locator('.st')).toHaveText('Stopped');
-    await expect(row.getByRole('button', { name: 'Replace model' })).toBeVisible();
-    await expect(card.getByRole('button', { name: /^Stop/ })).toHaveCount(0);
+    await expect(row).toHaveAttribute('data-mark', 'stopped');
+    await expect(row.locator('.seat__second')).toHaveText('Stopped');
+    await expect(footOf(card, 't3').getByRole('button', { name: 'Replace model' })).toBeVisible();
+    // The seat's own name begins with its state ("Stopped: Pi"): the two controls by their whole names.
+    await expect(card.getByRole('button', { name: /^Stop( all)?$/ })).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
@@ -301,10 +312,11 @@ test.describe('the compare skin', () => {
       nodes: [...PHASES, compareNode('t1', { parentId: 'phase:1', status: 'running', runtime: 'claude', phaseIndex: 1, startedAt: NOW - 1_000, attempt: 2 }), T2_FAILED, T3_RUNNING],
     });
     const { card, requests, errors } = await open(page, failed(), { next: { compareReplace: replaced } });
-    // The answered and the failed branch, not the running one.
-    await expect(card.getByRole('button', { name: 'Replace model' })).toHaveCount(2);
-    await expect(runRow(card, 't3').getByRole('button', { name: 'Replace model' })).toHaveCount(0);
-    await runRow(card, 't1').getByRole('button', { name: 'Replace model' }).click();
+    // On the failed branch's seat, in the answered one, neither on nor in the running one.
+    await expect(card.getByRole('button', { name: 'Replace model' })).toHaveCount(1);
+    await expect(footOf(card, 't2').getByRole('button', { name: 'Replace model' })).toBeVisible();
+    await expect((await openSeat(card, 't3')).getByRole('button', { name: 'Replace model' })).toHaveCount(0);
+    await (await openSeat(card, 't1')).getByRole('button', { name: 'Replace model' }).click();
     const picker = page.getByRole('dialog', { name: 'Replace Codex · GPT-6.1 Sol · ready models only' });
     await expect(picker).toBeVisible();
     await pickerOption(picker, 'Claude', 'Sonnet 5').click();
@@ -312,7 +324,7 @@ test.describe('the compare skin', () => {
     expect(requests[0].path).toBe(`/workflow-scripts/${RUN_ID}/compare/replace`);
     expect(requests[0].body).toEqual({ key: 't1', pick: { runtimeId: 'claude', providerId: null, modelId: 'claude-sonnet-5' } });
     await expect(runRow(card, 't1')).toContainText('Sonnet 5');
-    await expect(runRow(card, 't1').locator('.st')).toHaveText('Answering');
+    await expect(runRow(card, 't1')).toHaveAttribute('data-mark', 'running');
     expect(errors).toEqual([]);
   });
 
@@ -321,8 +333,8 @@ test.describe('the compare skin', () => {
     const { card, errors } = await open(page, trusted());
     await expect(card).toHaveAttribute('data-phase', 'running');
     await expect(card.getByTestId('mm-start-time')).toBeVisible();
-    const line = card.locator('.mm-foot__meta > span[title="Same permissions as this chat"]');
-    await expect(line).toHaveText(permissionOf(trusted()) ? ['· Trust'] : []);
+    const line = card.locator('.mm-made > span[title="Same permissions as this chat"]');
+    await expect(line).toHaveText(permissionOf(trusted()) ? ['Trust'] : []);
     expect(errors).toEqual([]);
   });
 
@@ -355,7 +367,7 @@ test.describe('the compare skin', () => {
       agentRuns: [agentRun(child.id, 'Trace how the worker resumes after a crash.', { parentNodeId: 'n-t3', title })],
     });
     const card = message.getByTestId('multi-model-card');
-    const row = runRow(card, 't3');
+    const row = footOf(card, 't3');
     const childButton = row.getByRole('button', { name: `${title}, Running` });
     await expect(childButton).toBeVisible();
     await settle(page, card);
@@ -389,21 +401,31 @@ test.describe('the compare skin', () => {
     const { card, message, errors } = await open(page, completed());
     await expect(card).toHaveAttribute('data-phase', 'completed');
     await expect(card.getByTestId('mm-chip')).toContainText('Done');
-    // The answers side by side, a column per branch; the Synthesis keeps its row.
+    // The answers side by side, a seat per branch; the Synthesis under them with what it says.
     const columns = card.getByTestId('mm-col');
     await expect(columns).toHaveCount(3);
     await expect(columns.nth(0)).toContainText('Idle batching');
     await expect(columns.nth(2)).toContainText('Batch when idle, with a ceiling');
     await expect(card.getByTestId('mm-row')).toHaveCount(1);
-    // Each column keeps what its row offers once the branch answered: Replace model.
-    for (let index = 0; index < 3; index += 1) await expect(columns.nth(index).getByRole('button', { name: 'Replace model' })).toBeVisible();
-    await expect(card).toContainText('Synthesis');
+    await expect(runRow(card, 'synth')).toContainText('Batch when idle: dedupe across turns, with a five minute ceiling.');
+    // The three lead down to it on a line, until one is open under its row.
+    await expect(card.locator('.mm-join')).toBeVisible();
+    const places = () => columns.evaluateAll((els) => els.map((el) => { const box = el.getBoundingClientRect(); return [Math.round(box.left), Math.round(box.width)]; }));
+    const before = await places();
+    // An answered branch offers Replace model where it opens; a row holds one open at a time, and every seat keeps its place.
+    for (const key of ['t2', 't3', 't1']) {
+      await expect((await openSeat(card, key)).getByRole('button', { name: 'Replace model' })).toBeVisible();
+      await expect(card.locator('button.seat[aria-expanded="true"]')).toHaveCount(1);
+      expect(await places()).toEqual(before);
+    }
+    await expect(card.locator('.mm-join')).toBeHidden();
+    await expect(card).toContainText('The rest of the answer.');
     await expect(card.getByRole('button', { name: 'Retry' })).toHaveCount(0);
     await expect(message.getByTestId('workflow-run-card')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
-  test('a finished branch\'s column keeps the Agent Run it spawned, which opens in place', async ({ page }) => {
+  test('a finished branch\'s seat keeps the Agent Run it spawned, which opens in place', async ({ page }) => {
     const branch: RunSummaryV1 = {
       version: 1, id: `say:${RUN_ID}:${T3.effectKey}`, executor: 'thread', skin: 'compare',
       workspaceId: WS, rootRunId: RUN_ID, parentRunId: RUN_ID, nodeId: 'n-t3',
@@ -420,10 +442,10 @@ test.describe('the compare skin', () => {
     });
     const card = message.getByTestId('multi-model-card');
     await expect(card).toHaveAttribute('data-phase', 'completed');
-    const column = card.locator('[data-testid="mm-col"][data-key="t3"]');
+    const column = footOf(card, 't3');
     const childButton = column.getByRole('button', { name: `${title}, Done` });
     await expect(childButton).toBeVisible();
-    // The Run sits in its branch's column, the columns still three across.
+    // The Run sits at the end of its branch's seat, the seats still three across.
     const [columnBox, childBox] = await Promise.all([column.boundingBox(), childButton.boundingBox()]);
     expect(childBox!.x).toBeGreaterThanOrEqual(columnBox!.x);
     expect(childBox!.x + childBox!.width).toBeLessThanOrEqual(columnBox!.x + columnBox!.width + 0.5);
@@ -439,13 +461,15 @@ test.describe('the compare skin', () => {
 
   test('(f) the same run in the Background work drawer', async ({ page }) => {
     const { card, errors } = await open(page, failed());
-    await card.getByTestId('mm-row').first().click();
+    await (await openSeat(card, 't1')).getByRole('button', { name: 'Open in Background work' }).click();
     const drawer = page.getByRole('dialog', { name: 'Background work' });
     await expect(drawer).toBeVisible();
     const item = drawer.getByTestId('background-work-multi');
     await expect(item).toHaveCount(1);
     await expect(item.getByTestId('multi-model-card')).toBeVisible();
-    await expect(item.getByTestId('mm-row')).toHaveCount(4);
+    // Its rows there, as before: no seats.
+    await expect(item.locator('.trow[data-testid="mm-row"]')).toHaveCount(4);
+    await expect(item.locator('.seat')).toHaveCount(0);
     await expect(item).toContainText('Synthesis');
     await expect(item.getByRole('button', { name: 'Retry' })).toBeVisible();
     expect(errors).toEqual([]);
@@ -478,7 +502,7 @@ test.describe('the compare skin', () => {
     await expect(card.getByRole('button', { name: /Add model/ })).toBeVisible();
     // The v1 flow line: a review round, then the Synthesis this chat writes.
     await expect(card).toContainText('Review ×1');
-    await expect(card.locator('.mm-flow')).toHaveAttribute('aria-label', 'Answer, review ×1, then the synthesis, written by Claude Code');
+    await expect(card.locator('.mm-flow .sr-only')).toHaveText('Answer, review ×1, then the synthesis, written by Claude Code');
     await expect(card.getByRole('button', { name: 'Start 2 branches' })).toBeEnabled();
     expect(chat.errors).toEqual([]);
   });
@@ -501,9 +525,9 @@ for (const width of WIDTHS) {
         await shoot(page, message, `a-plan-${tag}`);
 
         // The context tags, the second branch's explained (a click switches it; this mock keeps the plan).
-        const contextTag = planRow(card, 't2').getByRole('button', { name: CONTEXT_TAG });
+        const contextTag = footOf(card, 't2').getByRole('button', { name: CONTEXT_TAG });
         await contextTag.click();
-        await expect(planRow(card, 't2').locator('.ctxx')).toBeVisible();
+        await expect(footOf(card, 't2').locator('.mm-explain')).toBeVisible();
         await expect(contextTag).toBeEnabled();
         if (!width.phone) await page.mouse.move(0, 0);
         await shoot(page, message, `b-plan-context-${tag}`);
@@ -536,7 +560,7 @@ for (const width of WIDTHS) {
 
         feed.set(failed());
         await expect(card.getByRole('button', { name: 'Retry' })).toBeVisible({ timeout: 10_000 });
-        await card.getByTestId('mm-row').first().click();
+        await (await openSeat(card, 't1')).getByRole('button', { name: 'Open in Background work' }).click();
         const drawer = page.getByRole('dialog', { name: 'Background work' });
         await expect(drawer).toBeVisible();
         await expect(drawer.getByTestId('background-work-multi').getByTestId('multi-model-card')).toBeVisible();

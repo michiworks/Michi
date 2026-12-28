@@ -181,6 +181,18 @@ describe('Settings › Skills', () => {
     expect(screen.getByRole('heading', { name: 'No matching skills' })).toBeTruthy();
   });
 
+  it('counts the skills by source at the top, every source in its place before its runtime answers', async () => {
+    backend.pending = ['codex'];
+    render(<Host />);
+    const top = () => screen.getByRole('region', { name: 'Skills by source' });
+    await screen.findByRole('region', { name: 'Skills by source' });
+    const legend = () => within(top()).getAllByRole('listitem').map((item) => item.textContent);
+    expect(top().textContent).toContain('9 skills');
+    expect(legend()).toEqual(['Library 1', 'Claude 8', 'Codex …']);
+    backend.pending = [];
+    await waitFor(() => expect(legend()).toEqual(['Library 1', 'Claude 8', 'Codex 1']), { timeout: 5000 });
+    expect(top().textContent).toContain('10 skills');
+  });
   it('tells a runtime that couldn’t list from one with a few unreadable skills', async () => {
     backend.runtime = backend.runtime.filter((skill) => skill.runtimeId !== 'codex');
     backend.errors = [

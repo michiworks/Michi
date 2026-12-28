@@ -66,13 +66,13 @@ export interface MarkdownFeatureProfile {
   httpsLinksOnly?: boolean;
   /**
    * true: the @mention chips of a user message (`span.mention-chip[data-mention]`,
-   * from highlightMentions) render as buttons, so the keyboard reaches them;
+   * from createMentionHighlighter) render as buttons, so the keyboard reaches them;
    * the message's own click handler opens them. Default false.
    */
   mentionButtons?: boolean;
   /**
    * true: raw HTML renders as the text written, so a user message shows
-   * `<Button>` as typed; only highlightMentions' mention chips stay elements
+   * `<Button>` as typed; only createMentionHighlighter's chips stay elements
    * (remarkLiteralHtml). Default false.
    */
   literalHtml?: boolean;

@@ -113,14 +113,14 @@ test('a background agent reads stopped once the feed stops listing it, and stays
   try {
     const badge = page.getByTestId('pane-background-work-badge');
     const row = message.getByTestId('at-work-row');
-    const head = row.getByRole('button').first();
+    const card = message.getByTestId('at-work-card');
 
     // The first connection's snapshot listed the agent and the client is
     // reconnecting: its last word still says the agent runs.
     await expect.poll(connections).toBe(2);
     await expect(badge).toHaveText('1');
     await expect(badge).toHaveAttribute('aria-label', '1 subagent running. Show background work');
-    await expect(head).toHaveAccessibleName(/^In progress: Run the slow suite/);
+    await expect(row).toHaveAccessibleName(/^In progress: Run the slow suite/);
     // The card has it, so the call that started it draws no line.
     await expect(message.getByTestId('subagent-card')).toHaveCount(0);
 
@@ -128,15 +128,15 @@ test('a background agent reads stopped once the feed stops listing it, and stays
     // the process that ran it ended before it reported back.
     releaseSecond();
     await expect(badge).toHaveCount(0);
-    await expect(head).toHaveAccessibleName(/^Stopped: Run the slow suite/);
-    await head.click();
-    await expect(row).toContainText(SUBAGENT_UNTRACKED_ERROR.split('\n')[0]);
+    await expect(row).toHaveAccessibleName(/^Stopped: Run the slow suite/);
+    await row.click();
+    await expect(card).toContainText(SUBAGENT_UNTRACKED_ERROR.split('\n')[0]);
 
     // That connection ended too and the backend is unreachable now: the
     // agent started before the disconnect, so it stays stopped.
     await expect.poll(connections).toBeGreaterThanOrEqual(3);
     await expect(badge).toHaveCount(0);
-    await expect(head).toHaveAccessibleName(/^Stopped: Run the slow suite/);
+    await expect(row).toHaveAccessibleName(/^Stopped: Run the slow suite/);
     expect(errors).toEqual([]);
   } finally {
     releaseSecond();
@@ -173,15 +173,15 @@ test('an agent the backend records as ended reads stopped with its reason, whate
   await expect(message).toBeVisible();
   const badge = page.getByTestId('pane-background-work-badge');
   const row = message.getByTestId('at-work-row');
-  const head = row.getByRole('button').first();
+  const card = message.getByTestId('at-work-card');
 
   await expect(badge).toHaveCount(0);
-  await expect(head).toHaveAccessibleName(/^Stopped: Run the slow suite/);
-  await head.click();
-  await expect(row).toContainText(SUBAGENT_SESSION_ENDED_ERROR.split('\n')[0]);
+  await expect(row).toHaveAccessibleName(/^Stopped: Run the slow suite/);
+  await row.click();
+  await expect(card).toContainText(SUBAGENT_SESSION_ENDED_ERROR.split('\n')[0]);
   // Later connections list it live again without its end: still stopped.
   await expect.poll(() => connections).toBeGreaterThanOrEqual(2);
   await expect(badge).toHaveCount(0);
-  await expect(head).toHaveAccessibleName(/^Stopped: Run the slow suite/);
+  await expect(row).toHaveAccessibleName(/^Stopped: Run the slow suite/);
   expect(errors).toEqual([]);
 });

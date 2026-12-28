@@ -151,7 +151,6 @@ function ScheduledJobDefaults() {
   const busyAgentRuns = SCHEDULED_JOB_AGENT_RUNS.find(value => pending.has(value));
   return <>
     <SettingsRow label="Default scheduled job thread"
-      description="Applies to new jobs."
       control={settings && <Segmented label="Default scheduled job thread" value={settings.sessionMode} disabled={busyMode !== undefined} onChange={(sessionMode) => save('sessionMode', sessionMode)} opts={[
           { value: 'persistent', label: 'One ongoing thread' },
           { value: 'fresh', label: 'New thread each run' },

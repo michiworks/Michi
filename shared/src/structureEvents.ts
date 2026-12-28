@@ -4,7 +4,7 @@
  * The backend pushes one `workspace_structure_changed` frame on every
  * window's background feed when workspaces, trees or threads are created,
  * renamed, moved, archived, deleted or restored, and when a workspace's
- * Instructions change (`updated`). Frames are invalidation
+ * settings, folders, pins or tree roots change (`updated`). Frames are invalidation
  * signals, not state: a window re-reads the affected workspaces. `epoch`
  * names the backend process and `seq` counts frames within it (per owner in
  * cloud mode), so a window that sees a new epoch or skips a number re-reads
@@ -27,7 +27,7 @@ export type WorkspaceStructureOp =
   | 'deleted'
   | 'restored'
   | 'purged'
-  /** A workspace's Instructions changed. */
+  /** Settings, folders, pins or a tree root changed. */
   | 'updated';
 
 export interface WorkspaceStructureChange {

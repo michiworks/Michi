@@ -113,7 +113,7 @@ export function createSpacesHomeMock(options: SpacesHomeMockOptions = {}): Space
         await json(route, { items, total: items.length });
         return true;
       }
-      if (method === 'GET' && (path === '/spaces-home/activity' || path === '/spaces-home/progress-cards')) return answer({ items: [] });
+      if (method === 'GET' && path === '/spaces-home/activity') return answer({ items: [] });
       const workspaceHome = path.match(/^\/workspaces\/([^/]+)\/home$/);
       if (method === 'GET' && workspaceHome) {
         const workspaceId = decodeURIComponent(workspaceHome[1]);
@@ -148,9 +148,8 @@ export function createSpacesHomeMock(options: SpacesHomeMockOptions = {}): Space
         if (rest === '/changes') return answer({ changes: [], nextAfter: 0, nextBefore: null, hasMore: false });
         if (rest === '/layout-preferences') return answer({ text: '', revision: 0, updatedAt: null, updatedBy: null });
         if (rest === '/activity-seen') return answer({ lastSeenChangeSeq: 0 });
-        if (rest === '/progress-cards' || rest === '/layout-rules') return answer({ items: [] });
+        if (rest === '/layout-rules') return answer({ items: [] });
       }
-      if (method === 'GET' && /^\/pages\/[^/]+\/progress-cards$/.test(path)) return answer({ items: [] });
       return false;
     },
   };

@@ -44,7 +44,7 @@ async function openSettings(page: Page) {
   await expect(settings).toBeVisible();
   const advanced = settings.getByRole('button', { name: /Advanced/i });
   if (await advanced.getAttribute('aria-expanded') === 'false') await advanced.click();
-  await expect(settings.getByRole('combobox', { name: 'Pane width mode' })).toBeVisible();
+  await expect(settings.getByRole('radiogroup', { name: 'Pane width mode' })).toBeVisible();
   await expect.poll(async () => {
     const box = (await settings.boundingBox())!;
     return box.x + box.width;
@@ -57,15 +57,17 @@ async function motionCount(page: Page) {
       .filter(animation => animation.effect?.getKeyframes().some(frame => 'transform' in frame || 'clipPath' in frame || 'opacity' in frame)).length);
 }
 
+const modeRadio = (page: Page, mode: Mode) => page.getByRole('radiogroup', { name: 'Pane width mode' }).locator(`input[value="${mode}"]`);
+
 async function setMode(page: Page, mode: Mode) {
   await openSettings(page);
-  await page.getByRole('combobox', { name: 'Pane width mode' }).selectOption(mode);
+  await modeRadio(page, mode).check();
   await page.getByRole('slider', { name: 'Default pane width' }).evaluate((input: HTMLInputElement) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '800');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await leaveSettings(page);
-  await expect(page.getByRole('combobox', { name: 'Pane width mode' })).toBeHidden();
+  await expect(page.getByRole('radiogroup', { name: 'Pane width mode' })).toBeHidden();
 }
 
 async function assertWidths(page: Page, mode: Mode, count: number) {
@@ -192,7 +194,7 @@ test.describe('pane width modes', () => {
       await page.reload();
       await expect(page.locator('.terminal-shell')).toBeVisible();
       await openSettings(page);
-      await expect(page.getByRole('combobox', { name: 'Pane width mode' })).toHaveValue(mode);
+      await expect(modeRadio(page, mode)).toBeChecked();
       expect(errors).toEqual([]);
     });
   }

@@ -49,7 +49,7 @@ import { LiveThreadCards } from './NativeThreadCards';
 import { useHomeNavigation } from './home/useHomeNavigation';
 import type { PageChangeDto } from 'michi-shared';
 import type { OpenNativePageRoute } from './SpacesPage';
-import { NewChatSheetSlot, PageProgressCards } from './conversation/SpaceConversationSlot';
+import { NewChatSheetSlot } from './conversation/SpaceConversationSlot';
 import { openNewChatSheet } from '../../../state/spaceConversations/store';
 import { useLayoutRulesMenu } from './layoutRules/LayoutRulesMenu';
 import { usePageArrival } from './usePageArrival';
@@ -585,7 +585,6 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource }: {
     {(pageState.error || actionError) && <p className="space-doc__notice" role="alert">{actionError || pageState.error} <button type="button" className="michi-doc-link-btn" onClick={() => { setActionError(null); pageState.refresh(); }}>Retry</button></p>}
     {pageState.stale && <p className="space-doc__notice" role="status">This page is showing its last saved version. Reconnect and retry before editing.</p>}
     {archivedWorkspace && <p className="space-doc__notice" role="status">This workspace is archived. The page is read-only.</p>}
-    <PageProgressCards scope={conversationScope} />
     <AnimatePresence initial={false}>
     {panel === 'pages' && <PanelReveal column={pageColumn} key="pages"><section className="space-panel space-panel--pages" aria-label="Page outline">{panelHeader('Page outline')}<SpaceOutline
       pages={pageTree}

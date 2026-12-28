@@ -34,6 +34,10 @@ describe('compareRunModel', () => {
     ]);
     // A completed answer is one line; a failure keeps its reason; a running step says what it does.
     expect(view.threads[0].steps[0].summary).toBe('Idle batching: dedupe and save tokens. The rest of the answer.');
+    // The seat it opens to has as much of it as the run carries.
+    expect(view.threads[0].steps[0].excerpt).toBe(startedCompareRun().nodes.find((node) => node.agentName === 't1')!.result);
+    expect(view.threads[1].steps[0].excerpt).toBeUndefined();
+    expect(model.synthesisText).toBeUndefined();
     expect(view.threads[1].steps[0].error).toBe('Kiro exited (code 1)');
     expect(view.threads[2].steps[0].now).toBe('Running rg -n extraction');
     expect(rowsOf([model.synthesis!])).toEqual([['synth', 'Claude Code · Opus 5.5', 'pending', null]]);
@@ -42,13 +46,16 @@ describe('compareRunModel', () => {
     expect([...model.retryable]).toEqual(['t2']);
   });
 
-  it('reads the synthesis step: writing, then written without its text, failed with Retry', () => {
+  it('reads the synthesis step: writing, then written with its text beside the row, failed with Retry', () => {
     const base = startedCompareRun({ approvals: [] });
     const withSynth = (patch: Parameters<typeof compareNode>[1]) => compareRunModel({ ...base, nodes: [...base.nodes, compareNode('synth', { parentId: 'phase:2', phaseIndex: 2, startedAt: 1_000, ...patch })] })!;
     expect(withSynth({ status: 'running' }).run.multiModel!.synthesis.status).toBe('running');
     const written = withSynth({ status: 'completed', endedAt: 9_000, result: 'The synthesis, which the chat shows.' });
     expect(written.synthesis!.steps[0]).toMatchObject({ status: 'completed', startedAt: 1_000, endedAt: 9_000 });
+    // The drawer's row does not say it; the chat's seat does.
     expect(written.synthesis!.steps[0].summary).toBeUndefined();
+    expect(written.synthesisText).toBe('The synthesis, which the chat shows.');
+    expect(withSynth({ status: 'running', result: 'Half of' }).synthesisText).toBeUndefined();
     expect(written.run.multiModel!.synthesis).toMatchObject({ status: 'completed', endedAt: 9_000 });
     const failed = withSynth({ status: 'failed', error: 'Claude exited' });
     expect(failed.run.multiModel!.synthesis).toMatchObject({ status: 'failed', error: 'Claude exited' });

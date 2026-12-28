@@ -17,7 +17,6 @@ vi.mock('../../services/api', async (importOriginal) => {
     listAgentModes: vi.fn().mockResolvedValue({ availableModes: [], defaultModeId: null }),
     fetchAllWorkspacesMeta: vi.fn().mockResolvedValue([]),
     fetchTreeMessages: vi.fn().mockResolvedValue([]),
-    fetchWorkspaces: vi.fn().mockResolvedValue([]),
     warmCwd: vi.fn().mockResolvedValue(undefined),
   };
 });

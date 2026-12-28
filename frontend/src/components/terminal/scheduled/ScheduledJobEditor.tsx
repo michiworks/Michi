@@ -20,7 +20,7 @@ import { ModalShell } from '../../ui/ModalShell';
 import { Button, Checkbox } from '../../ui/controls';
 import { Radio } from '../pages/settings/controls';
 import { createScheduledJob, previewScheduledJobSchedule, updateScheduledJob } from '../../../services/api/scheduledJobs';
-import { applyWorkspaceCommands } from '../../../services/api/persistence';
+import { applyWorkspaceCommands, fetchPersistenceCapabilities, supportsWorkspaceWrites } from '../../../services/api/persistence';
 import { serializeWorkspaceRow } from '../../../state/workspacePersistence';
 import type { Project } from '../../../state/chatTypes';
 import { PERMISSION_CHOICES } from '../ComposerPermissionControl';
@@ -271,7 +271,8 @@ function ScheduleFields({ draft, connectionId, onChange, error }: { draft: Sched
  */
 function AgentFields({ value, onChange }: { value: JobFormValue; onChange: (next: JobFormValue) => void }) {
   // The agents offered are those of the machine that runs the job.
-  const catalog = useRuntimeFieldCatalog(backendConnectionIdForWorkspace(value.workspaceId));
+  const connectionId = backendConnectionIdForWorkspace(value.workspaceId);
+  const catalog = useRuntimeFieldCatalog(connectionId);
   const { providers, models, retry } = useRuntimeProfileChoices(value, catalog);
   const modelsError = retry ? catalog?.errorsFor?.[catalogKey(value.runtimeId, value.providerId)] ?? 'Unable to load runtime options' : null;
   const status = catalog?.status ?? null;
@@ -312,7 +313,7 @@ function AgentFields({ value, onChange }: { value: JobFormValue; onChange: (next
             effort={effort.adjustable ? effortFraction(effort.levels, effort.value) : undefined} open={!!menu} labelledBy={labelId}
             emptyLabel="Pick a runtime" onToggle={(anchor) => setMenu((open) => open ? null : anchor)} />
           <AnimatePresence>{menu && (
-            <ComposerModelPicker anchor={menu} agentStatus={status} resolvedBinding={binding} catalogCapabilities={capabilities}
+            <ComposerModelPicker anchor={menu} connectionId={connectionId} agentStatus={status} resolvedBinding={binding} catalogCapabilities={capabilities}
               providerModels={models ?? []} providers={providers ?? []} modelsLoading={models === undefined && !retry} modelsError={modelsError}
               onRetryModels={() => retry?.()} onClose={() => setMenu(null)}
               // A model belongs to one runtime: switching starts from the new runtime's defaults.
@@ -414,8 +415,9 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
         // then retry once.
         const project = projects.find((candidate) => candidate.id === input.workspaceId);
         if (!project || !(reason instanceof Error) || !/Workspace not found/.test(reason.message)) throw reason;
+        const capabilities = await fetchPersistenceCapabilities(projectConnectionId(project), { configureTransport: false }).catch(() => null);
         await applyWorkspaceCommands(project.id, `sched-ws-${project.id}-${Date.now()}`, [
-          { type: 'workspace.upsert', payload: serializeWorkspaceRow(project) },
+          { type: supportsWorkspaceWrites(capabilities) ? 'workspace.create' : 'workspace.upsert', payload: serializeWorkspaceRow(project) },
         ]);
         saved = await submit();
       }

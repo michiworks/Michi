@@ -10,7 +10,7 @@ vi.mock('../../hooks/useBackendScope', () => ({ useBackendScope: () => ({ base: 
 const caps = { modes: false, permissions: true, models: true, providerModels: true, reasoning: true,
   supportedReasoningLevels: ['low', 'high'] as ('low' | 'high')[], apiKeys: true, nativeResume: false, warmSessions: true, saveContext: true, spawnBranches: true };
 const provider = (id: string, hasKey: boolean) => ({ id, label: id, hasKey, keyLabel: 'Key', envVars: [], defaultModel: 'm', supportsReasoning: true });
-const props = (): ComposerModelPickerProps => ({ anchor: { x: 1, y: 1 },
+const props = (): ComposerModelPickerProps => ({ connectionId: undefined, anchor: { x: 1, y: 1 },
   agentStatus: { runtime: 'pi', label: 'Pi', hasRequiredKey: true, capabilities: caps, availableRuntimes: [
     { id: 'pi', label: 'Pi', available: true }, { id: 'codex', label: 'Codex', available: true }, { id: 'missing', label: 'Missing', available: false }] },
   resolvedBinding: { runtime: 'pi', provider: 'google', model: 'm', reasoning: 'high', source: 'node' },

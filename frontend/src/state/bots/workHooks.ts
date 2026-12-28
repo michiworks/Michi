@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { remoteConnectionIdsOf } from '../../config/backendConnections';
 import { needsYou, taskMap, topTask, type BotMadePage, type BotProfile, type DecisionDto } from 'michi-shared';
+import { useOptionalChatProjects } from '../chatStore';
 import { keep } from './workKeep';
 import {
-  getWorkStore, openWork, subscribeWorkStore, watchRoutines, watchTree,
+  getWorkStore, openWork, setWorkMachines, subscribeWorkStore, watchRoutines, watchTree, workStatusOf,
   type RoutinesEntry, type WorkStatus, type WorkStoreState, type WorkTreeEntry,
 } from './workStore';
 
@@ -26,13 +28,13 @@ function useWork<K, T>(select: (state: WorkStoreState, key: K) => T, key: K): T 
   return useSyncExternalStore(subscribeWorkStore, read, read);
 }
 
-const selectStatus = (state: WorkStoreState) => state.status;
+const selectMachines = (state: WorkStoreState) => state.machines;
 const selectBots = (state: WorkStoreState) => state.snapshot.bots;
 const selectNeedsYou = (state: WorkStoreState) => needsYou(state.snapshot);
 const selectBot = (state: WorkStoreState, id: string | null) => state.snapshot.bots.find((bot) => bot.id === id) ?? null;
 
 const selectMade = (state: WorkStoreState, id: string) => state.snapshot.made.find((page) => page.id === id) ?? null;
-const selectMadeGone = (state: WorkStoreState, id: string | null) => id !== null && state.status === 'ready' && !selectMade(state, id);
+const selectMadeGone = (state: WorkStoreState, id: string | null) => id !== null && workStatusOf(state, id) === 'ready' && !selectMade(state, id);
 
 const inSnapshot = (state: WorkStoreState, id: string | null) => state.snapshot.tasks.find((task) => task.id === id);
 
@@ -52,19 +54,24 @@ function selectTree(state: WorkStoreState, id: string | null): WorkTreeEntry {
   };
 }
 
-/** The snapshot was read, or could not be, and does not carry the task. */
+/** Its machine was read, or could not be, and does not carry the task. */
 const selectAbsent = (state: WorkStoreState, id: string | null) =>
-  id !== null && (state.status === 'ready' || state.status === 'error') && !inSnapshot(state, id);
+  id !== null && ['ready', 'error', 'absent'].includes(workStatusOf(state, id)) && !inSnapshot(state, id);
 
 const NO_ROUTINES: RoutinesEntry = { status: 'loading', routines: [] };
 const selectRoutines = (state: WorkStoreState, botId: string | null) => (botId !== null && state.routines[botId]) || NO_ROUTINES;
 
-/** Bot mode calls it: the snapshot is read and kept current while `open`. */
+/** Bot mode calls it: the Bots of this machine, and of each remote one whose workspaces this window shows, are read and kept current while `open`. */
 export function useWorkOpen(open = true): void {
+  const projects = useOptionalChatProjects()?.projects;
+  const remotes = remoteConnectionIdsOf((projects ?? []).filter((project) => !project.deletedAt)).join('\n');
+  useEffect(() => { if (open) setWorkMachines(remotes ? remotes.split('\n') : []); }, [open, remotes]);
   useEffect(() => (open ? openWork() : undefined), [open]);
 }
 
-export const useWorkStatus = (): WorkStatus => useWork(selectStatus, null);
+/** How the machine that has `id` was read; without an id, this one. */
+export const useWorkStatus = (id: string | null = null): WorkStatus => useWork(workStatusOf, id);
+export const useWorkMachines = (): WorkStoreState['machines'] => useWork(selectMachines, null);
 export const useBotProfiles = (): BotProfile[] => useWork(selectBots, null);
 export const useBot = (id: string | null): BotProfile | null => useWork(selectBot, id);
 export const useNeedsYou = (): DecisionDto[] => useWork(selectNeedsYou, null);

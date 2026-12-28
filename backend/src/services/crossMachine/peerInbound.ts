@@ -49,7 +49,6 @@ import { getAgentConfig, resolveRuntimeProfile } from '../agentConfig';
 import { readChatPermissionSettings } from '../chatPermissions';
 import { resolveNewThreadProfile } from '../threadProfile';
 import { workConversationWorktrees, type WorkConversationWorktreePort } from '../workConversationWorktree';
-import { hiddenTemporaryChat } from '../memory/temporaryChat';
 import { threadTurnReceipt } from '../threadMessageWakeStore';
 import { BACKEND_RESTARTED_ERROR } from '../turnPersistence.recipes';
 import { readOutput } from '../paneInspectionOutput';

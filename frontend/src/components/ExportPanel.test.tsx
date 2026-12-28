@@ -20,8 +20,8 @@ describe('Export', () => {
     expect(body.startsWith('## Tree')).toBe(true);
   });
 
-  it('shows a digest, which has no such lines, whole', () => {
-    expect(transcriptPreview('# Digest\n\nText')).toEqual({ head: null, body: '# Digest\n\nText' });
+  it('shows a document without those lines whole', () => {
+    expect(transcriptPreview('# Notes\n\nText')).toEqual({ head: null, body: '# Notes\n\nText' });
   });
 
   it('is titled Export, with Save as… and Close in its header and no other Close', () => {

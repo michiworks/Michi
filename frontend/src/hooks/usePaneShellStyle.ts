@@ -40,7 +40,7 @@ export interface PaneShell {
 }
 
 /**
- * The shared container of all pane types (TPane, DigestPane, FilePane, and
+ * The shared container of all pane types (TPane, FilePane, and
  * any future pane). Encapsulates:
  *
  *  - flex column layout

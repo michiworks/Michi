@@ -1,14 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { openThreadFromSidebar, openThreadView, paletteRow } from '../fixtures/shell';
+import { openThreadFromSidebar, openMap, paletteRow } from '../fixtures/shell';
 
-async function boot(page: Page, palette = 'bone', reduceMotion = false, digestEnabled = false) {
+async function boot(page: Page, palette = 'bone', reduceMotion = false) {
   await installMockApi(page);
-  await page.addInitScript(({ palette, reduceMotion, digestEnabled }) => {
+  await page.addInitScript(({ palette, reduceMotion }) => {
     const now = Date.now();
     localStorage.setItem('michi:migrated', '1');
     localStorage.setItem('michi:v1:prefs', JSON.stringify({
-      onboardingCompletedAt: 1, terminalPalette: palette, reduceMotion, digestEnabled,
+      onboardingCompletedAt: 1, terminalPalette: palette, reduceMotion,
       sidebarView: 'structure', sidebarCollapsed: false,
       sidebarExpanded: { workspaces: { design: true }, threads: {}, branches: {} },
     }));
@@ -24,7 +24,7 @@ async function boot(page: Page, palette = 'bone', reduceMotion = false, digestEn
     }));
     sessionStorage.setItem('michi:panes:open', '{}');
     sessionStorage.setItem('michi:panes:focus', '{}');
-  }, { palette, reduceMotion, digestEnabled });
+  }, { palette, reduceMotion });
   await page.goto('/');
   await expect(page.locator('.home-page')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
@@ -67,44 +67,33 @@ test('narrow toolbar retains view navigation, keyboard escape and focus', async 
   await expect(page.locator('.terminal-dashboard [data-pane-kind="review"]')).toBeVisible();
 });
 
-test('a phone opens Map and Digest from Search without keyboard shortcuts and returns to its chat', async ({ browser, baseURL }) => {
+test('a phone opens Map from Search without keyboard shortcuts and returns to its chat', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {
-    await boot(page, 'bone', false, true);
+    await boot(page);
     await openThreadFromSidebar(page, 'A quieter way to work');
     const topbar = page.locator('.terminal-topbar');
-    for (const view of ['map', 'digest'] as const) {
-      await openThreadView(page, view);
-      await expect(topbar).toHaveAttribute('data-page', view);
-      await expect(page.getByRole('button', { name: /^Switch pane or view,/ })).toContainText(
-        `${view === 'map' ? 'Map' : 'Digest'} · A quieter way to work`,
-      );
-      await page.getByRole('button', { name: 'Go back', exact: true }).tap();
-      await expect(topbar).toHaveAttribute('data-page', 'dashboard');
-      await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
-    }
-    // The title menu remains another touch entry to Digest.
-    await page.getByRole('button', { name: /^Switch pane or view,/ }).tap();
-    await page.getByRole('button', { name: 'Digest', exact: true }).tap();
-    await expect(topbar).toHaveAttribute('data-page', 'digest');
+    await openMap(page);
+    await expect(topbar).toHaveAttribute('data-page', 'map');
+    await expect(page.getByRole('button', { name: /^Switch pane or view,/ })).toContainText('Map · A quieter way to work');
+    await page.getByRole('button', { name: 'Go back', exact: true }).tap();
+    await expect(topbar).toHaveAttribute('data-page', 'dashboard');
+    await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
   } finally { await context.close(); }
 });
 
-test('desktop keeps Map in the command palette and Digest on its shortcut without topbar buttons', async ({ page }) => {
+test('desktop keeps Map in the command palette without a topbar button', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await boot(page, 'bone', false, true);
+  await boot(page);
   await openThreadFromSidebar(page, 'A quieter way to work');
   const topbar = page.locator('.terminal-topbar');
   await expect(topbar.getByRole('button', { name: 'Map', exact: true })).toHaveCount(0);
-  await expect(topbar.getByRole('button', { name: 'Digest', exact: true })).toHaveCount(0);
   await expect(topbar.locator('.shell-badge-dot')).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByPlaceholder('Find or do anything').fill('Map');
   await paletteRow(page, 'Map').click();
   await expect(topbar).toHaveAttribute('data-page', 'map');
-  await page.keyboard.press('ControlOrMeta+d');
-  await expect(topbar).toHaveAttribute('data-page', 'digest');
 });
 
 test('system reduced motion also disables the narrow toolbar entrance', async ({ page }) => {

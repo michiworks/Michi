@@ -164,9 +164,8 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
     ...entries('update', undefined, [
       { label: 'Michi on this machine', keywords: ['check for updates', 'update now', 'version', 'revision'] },
     ]),
-    // Digest's shortcut is found through the Digest switch above, on or off.
     ...entries('shortcuts', 'Composer', [{ label: 'Dictate', keywords: ['dictation', 'microphone', 'hold', 'toggle'] }]),
-    ...shortcutGroups(name).flatMap((group) => group.bindings.filter((binding) => !binding.digest).map((binding) => ({
+    ...shortcutGroups(name).flatMap((group) => group.bindings.map((binding) => ({
       page: 'shortcuts' as const, group: group.title, label: binding.label, description: binding.keys, keywords: ['shortcut', 'keyboard'],
     }))),
     ...entries('account', undefined, [{ label: 'Account', description: 'Who is signed in, and Sign out.', keywords: ['sign out', 'email'] }]),
@@ -182,7 +181,6 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Trust', description: 'Which workflows run without a plan card.', keywords: ['trust', 'revoke', 'plan card', 'recipe'] },
     ]),
     ...entries('experimental', undefined, [
-      { label: 'Digest', description: 'Synthesize selected chats into a source-tracked document. Off by default.', keywords: ['digest', 'summary', 'synthesis', 'features.digest'] },
     ]),
   ];
 }

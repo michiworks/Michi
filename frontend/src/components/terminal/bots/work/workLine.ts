@@ -34,11 +34,11 @@ export function workLine(task: WorkTaskDto, { tasks, now, at }: {
 
 const startOfDay = (at: number) => { const day = new Date(at); day.setHours(0, 0, 0, 0); return day.getTime(); };
 
-/** "today", "tomorrow", "yesterday", then a date: for what is due and what is asked again. */
-export function dayWord(at: number, now: number): string {
+/** "today", "tomorrow", "yesterday", then a date: for what is due and what is asked again. `weekday`: where there is little room, "Mon". */
+export function dayWord(at: number, now: number, weekday: 'long' | 'short' = 'long'): string {
   const days = Math.round((startOfDay(at) - startOfDay(now)) / 86_400_000);
   if (days === 0) return 'today';
   if (days === 1) return 'tomorrow';
   if (days === -1) return 'yesterday';
-  return new Date(at).toLocaleDateString('en-US', days > 1 && days < 7 ? { weekday: 'long' } : { month: 'short', day: 'numeric' });
+  return new Date(at).toLocaleDateString('en-US', days > 1 && days < 7 ? { weekday } : { month: 'short', day: 'numeric' });
 }

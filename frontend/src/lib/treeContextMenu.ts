@@ -2,8 +2,6 @@ import type { MenuSection } from '../components/ContextMenu';
 import type { ChatNodeState, Project } from '../state/chatStore';
 import { findTreeIdForNode, MERGE_ONE_THREAD } from '../state/tree';
 
-import { requestDigest } from './digestPrompt';
-
 export interface TreeMenuActions {
   openPane: (id: string) => void;
   createBlankChild: (parentId: string) => Promise<unknown> | void;
@@ -19,14 +17,12 @@ export interface TreeMenuActions {
   archiveNode: (id: string) => void;
   /** Merge ≥2 nodes into a new woven chat node. */
   createMergedChat: (sourceIds: string[]) => Promise<string>;
-  /** Create a digest covering the given chat nodes. */
-  createDigest: (projectId: string, sourceIds: string[], customPrompt?: string) => Promise<string>;
   /** Open the export panel for the given nodes. */
   openExportPanel: (ids: string[]) => void;
   /** Archive a tree by its tree id. Used by the multi-select menu when every
    *  selected node is the root of a live tree. */
   archiveTree: (treeId: string) => void;
-  /** Open the pane for the given node (called after creating a digest). */
+  /** Open the pane for the given node (called after a merge). */
   focusOrOpen: (id: string) => void;
   /** Begin inline rename for a node. Without it the menu offers no Rename. */
   beginInlineRename?: (id: string) => void;
@@ -37,14 +33,12 @@ export interface TreeMenuActions {
   unpinNode?: (id: string) => void;
 }
 
-/** Rules a surface adds to the store's for Merge and Digest. The Map applies
- *  both; the sidebar's cross-thread selection keeps the store's rules. Merge
+/** A rule a surface adds to the store's for Merge. The Map applies it; the
+ *  sidebar's cross-thread selection keeps the store's rules. Merge
  *  takes chats of one thread wherever it is offered (owner, 2026-11-24). */
 export interface SelectionRules {
   /** Refuse while a selected chat is streaming. */
   requireIdle?: boolean;
-  /** Refuse Digest when the selected chats span threads (Merge always does). */
-  requireSingleThread?: boolean;
 }
 
 const MERGE_WAIT_STREAMING = 'Wait for streaming to finish before merging.';
@@ -56,18 +50,14 @@ export interface SelectionActionState {
   canWeave: boolean;
   /** Why Merge is refused; absent when it is allowed. */
   weaveReason?: string;
-  canDigest: boolean;
-  /** Why Digest is refused; absent when it is allowed. */
-  digestReason?: string;
 }
 
-/** Which of `ids` Merge and Digest act on, and whether they may. */
+/** Which of `ids` Merge acts on, and whether it may. */
 export function selectionActionState({
   ids,
   project,
   nodes,
   requireIdle = false,
-  requireSingleThread = false,
 }: {
   ids: readonly string[];
   project: Project;
@@ -85,21 +75,12 @@ export function selectionActionState({
       : chatIds.length < 2
         ? 'Select at least two chats to merge.'
         : undefined;
-  const digestReason = streamingBlocks
-    ? 'Wait for streaming to finish before creating a digest.'
-    : requireSingleThread && spansThreads
-      ? 'Digest needs chats from one thread.'
-      : chatIds.length < 1
-        ? 'Select at least one chat to digest.'
-        : undefined;
   return {
     chatIds,
     hasStreaming,
     spansThreads,
     canWeave: !weaveReason,
     weaveReason,
-    canDigest: !digestReason,
-    digestReason,
   };
 }
 
@@ -155,7 +136,6 @@ export function buildTreeContextMenu({
   selection,
   actions,
   rules,
-  digestEnabled = false,
 }: {
   targetId: string;
   project: Project;
@@ -163,8 +143,6 @@ export function buildTreeContextMenu({
   selection: ReadonlySet<string>;
   actions: TreeMenuActions;
   rules?: SelectionRules;
-  /** Settings › Digest; the multi-select "Digest from N chats" item needs it on. */
-  digestEnabled?: boolean;
 }): MenuSection[] {
   const rootIds = new Set(project.trees.map((tree) => tree.rootNodeId));
   const targetIsSelected = selection.has(targetId);
@@ -202,17 +180,6 @@ export function buildTreeContextMenu({
               }).catch(() => {});
             },
           },
-          ...(digestEnabled ? [{
-            id: 'digest',
-            label: `Digest from ${chatScope.length} chats`,
-            sublabel: state.digestReason,
-            keys: 'G',
-            disabled: !state.canDigest,
-            run: () => {
-              requestDigest(project.id, chatScope);
-              actions.clearSelection();
-            },
-          }] : []),
           {
             id: 'export',
             label: `Export ${scope.length} selected`,

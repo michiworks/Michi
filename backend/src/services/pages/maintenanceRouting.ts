@@ -6,7 +6,7 @@ import { getMaintenanceConfig, listMaintenanceBacklog, listMaintenanceCatchupSug
   listMaintenanceExcludedSpaces } from './maintenanceRepository';
 import { maintenanceRuntimeAvailability } from '../../agents/maintenancePolicy';
 import { resolveBackgroundRuntime } from '../metaAgent/settings';
-import { getWorkspaceInstructions, listWatches } from '../metaAgent/watches';
+import { getWorkspaceInstructions } from '../metaAgent/workspaceInstructions';
 
 export type MaintenanceWorkspaceView = MaintenanceWorkspaceResponse;
 
@@ -33,6 +33,6 @@ export function getMaintenanceWorkspaceView(input: {
     backlog, job, scheduler: !job || unavailable ? 'unavailable' : (config?.paused || maintenanceCoordinatorState(input.ownerUserId, input.now).paused) ? 'paused' : 'available', excludedSpaceIds,
     catchUpSuggestions, runtime,
     instructions: getWorkspaceInstructions(input.workspaceId, input.ownerUserId),
-    watches: listWatches(input.workspaceId, input.ownerUserId),
+    watches: [],
   };
 }

@@ -63,7 +63,7 @@ export default function WorkspaceTree({
 }: {
   /** Called after a thread/branch click so the parent can switch to dashboard. */
   onActivate?: () => void;
-  /** False when the user is on Map/Digest/etc. — suppresses thread/branch
+  /** False when the user is on Map etc. — suppresses thread/branch
    *  active highlights so the sidebar doesn't claim something is open when
    *  the user has navigated away. The workspace row still gets a marker. */
   chatViewActive?: boolean;
@@ -219,7 +219,7 @@ export default function WorkspaceTree({
   // while tokens stream (and the memoized rows they go to stay put).
   // Every closure here reads the maps through a ref: one that captured a map
   // would keep it, with the messages then loaded, for as long as any callback
-  // memoized in the same render lasts (see chatStore useDeletedNodeIdsKey).
+  // memoized in the same render lasts (see chatStore usePanelessNodeIdsKey).
   const nodesRef = useRef(nodesSnapshot);
   nodesRef.current = nodesSnapshot;
   const structuralNodes = useStructuralSnapshot(nodesSnapshot);
@@ -486,7 +486,6 @@ export default function WorkspaceTree({
       {(() => {
         const pinned = projectsToRender.filter((p) => !!p.pinnedAt);
         const unpinned = projectsToRender.filter((p) => !p.pinnedAt);
-        const showPinnedSection = pinned.length > 0;
         // Workspaces left alone for a month fold into Earlier at the end of
         // Projects; each part keeps the manual order. The unread filter
         // already shows only workspaces with something new.
@@ -496,45 +495,40 @@ export default function WorkspaceTree({
               activeProjectId, now: Date.now(), nodes: nodesRef.current, openPaneIds: openPanes, workRunning,
             });
         const earlierOpen = prefs.sidebarExpanded.groups?.[EARLIER_GROUP_KEY] === true;
-        // The phone drawer only: "All N ›" rides the top header, Pinned's when
-        // there is one, so it is in view without scrolling past every pinned
-        // workspace. The desktop has no "Workspaces" label and no link (owner
-        // 2026-12-22): its list starts with the first workspace, and the
-        // Workspaces page is ⌘O and ⌘K's Workspaces.
+        // Pinned workspaces come first with no label of their own (owner
+        // 2026-12-26): the star after each name says it. The phone drawer only
+        // has a "Workspaces" header, on top of them all, for its "All N ›". The
+        // desktop has neither (owner 2026-12-22): its list starts with the
+        // first workspace, and the Workspaces page is ⌘O and ⌘K's Workspaces.
         const allLink = phoneDrawer && onOpenWorkspaces && liveProjects.length > 0 ? (
           <AllWorkspacesLink count={liveProjects.length} current={workspacesPageOpen} onOpen={onOpenWorkspaces} />
         ) : null;
         return (
           <>
-            {showPinnedSection && (
-              <>
-                <SectionLabel label="Pinned" action={allLink} />
-                <div className="sb-section-items">
-                  {pinned.map((p) => renderProject(p, { dnd: dndFor(p.id) }))}
-                </div>
-              </>
+            {phoneDrawer && projectsToRender.length > 0 && <SectionLabel label="Workspaces" action={allLink} />}
+            {pinned.length > 0 && (
+              <div className="sb-section-items">
+                {pinned.map((p) => renderProject(p, { dnd: dndFor(p.id) }))}
+              </div>
             )}
             {unpinned.length > 0 && (
-              <>
-                {phoneDrawer && <SectionLabel label="Workspaces" action={showPinnedSection ? null : allLink} />}
-                <div className="sb-section-items">
-                  {recent.map((p, index) => renderProject(p, { dnd: dndFor(p.id), move: moveWithin(recent, index) }))}
-                  {earlier.length > 0 && (
-                    <EarlierGroup
-                      id={earlierGroupId}
-                      count={earlier.length}
-                      open={earlierOpen}
-                      geom={geom}
-                      onToggle={() => updateExpanded((cur) => ({
-                        ...cur,
-                        groups: { ...cur.groups, [EARLIER_GROUP_KEY]: !(cur.groups?.[EARLIER_GROUP_KEY] === true) },
-                      }))}
-                    >
-                      {earlier.map((p, index) => renderProject(p, { dnd: dndFor(p.id), move: moveWithin(earlier, index) }))}
-                    </EarlierGroup>
-                  )}
-                </div>
-              </>
+              <div className="sb-section-items">
+                {recent.map((p, index) => renderProject(p, { dnd: dndFor(p.id), move: moveWithin(recent, index) }))}
+                {earlier.length > 0 && (
+                  <EarlierGroup
+                    id={earlierGroupId}
+                    count={earlier.length}
+                    open={earlierOpen}
+                    geom={geom}
+                    onToggle={() => updateExpanded((cur) => ({
+                      ...cur,
+                      groups: { ...cur.groups, [EARLIER_GROUP_KEY]: !(cur.groups?.[EARLIER_GROUP_KEY] === true) },
+                    }))}
+                  >
+                    {earlier.map((p, index) => renderProject(p, { dnd: dndFor(p.id), move: moveWithin(earlier, index) }))}
+                  </EarlierGroup>
+                )}
+              </div>
             )}
           </>
         );
@@ -567,7 +561,7 @@ export default function WorkspaceTree({
   );
 }
 
-/** Section header for the Structure sidebar (Pinned / Projects / Chats).
+/** Section header for the Structure sidebar (the phone drawer's "Workspaces").
  *  Style matches ActivityView's time-label: sentence case, small, muted,
  *  on the spine the rows' labels share.
  *  `action` sits at the header's right end. */

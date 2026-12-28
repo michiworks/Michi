@@ -160,7 +160,6 @@ export function useSidebarTreeController({
     extractNodeTree,
     archiveNode,
     createMergedChat,
-    createDigest,
     archiveTree,
     pinNode,
     unpinNode,
@@ -567,7 +566,6 @@ export function useSidebarTreeController({
         project: menu.project,
         nodes,
         selection,
-        digestEnabled: prefs.digestEnabled,
         actions: {
           openPane: focusNode,
           createBlankChild,
@@ -580,7 +578,6 @@ export function useSidebarTreeController({
           },
           archiveNode,
           createMergedChat,
-          createDigest,
           openExportPanel: () =>
             exportPanelEvent.dispatch({}),
           archiveTree,

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type {
-  ProgressCardDto,
   SpaceActivityItem,
   SpacesHomeDto,
   SpacesHomeSectionsDto,
@@ -9,13 +8,11 @@ import type {
 } from 'michi-shared';
 import {
   fetchHomeSections,
-  fetchProgressCards,
   fetchSpaceActivity,
   fetchSpacesHome,
   fetchWorkspaceHome,
   fetchWorkspaceHomes,
 } from '../../services/api/spacesHome';
-import { remoteFirstPainted, whenRemoteFirstPaint } from '../remoteFirstPaint';
 import { subscribePageChanges } from './pageEvents';
 import { loadResource, pollResource, resourceKey, useResource } from './resourceCache';
 
@@ -41,7 +38,6 @@ function useHomeResource<T>(
   connectionId: string,
   load: (signal: AbortSignal) => Promise<T>,
   enabled = true,
-  deferToFirstPaint = false,
 ): HomeResource<T> {
   const snapshot = useResource<T>(key);
   const loadRef = useRef(load);
@@ -53,21 +49,15 @@ function useHomeResource<T>(
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    // A background reader (not the page the user opened) lets a remote paint its conversation first.
-    void loadResource(key, () => (deferToFirstPaint && !remoteFirstPainted(connectionId)
-      ? whenRemoteFirstPaint(connectionId).then(() => {
-        if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
-        return loadRef.current(controller.signal);
-      })
-      : loadRef.current(controller.signal)), controller.signal);
-  }, [enabled, key, connectionId, deferToFirstPaint]);
+    void loadResource(key, () => loadRef.current(controller.signal), controller.signal);
+  }, [enabled, key]);
 
   useEffect(() => {
     refresh();
     return () => controllerRef.current?.abort();
   }, [refresh]);
   useEffect(() => (enabled ? subscribePageChanges({ backendConnectionId: connectionId }, refresh) : undefined), [connectionId, enabled, refresh]);
-  useEffect(() => (enabled ? pollResource(key, HOME_POLL_MS, refresh, { deferred: deferToFirstPaint }) : undefined), [deferToFirstPaint, enabled, key, refresh]);
+  useEffect(() => (enabled ? pollResource(key, HOME_POLL_MS, refresh) : undefined), [enabled, key, refresh]);
 
   return { data: snapshot.data, status: snapshot.status, error: snapshot.error, stale: snapshot.stale, refresh };
 }
@@ -106,9 +96,4 @@ export function useSpaceActivity(connectionId: string, limit?: number): HomeReso
     connectionId,
     (signal) => fetchSpaceActivity(connectionId, { limit, signal }),
   );
-}
-
-/** Conversations started from a Space, shown as cards until a day after they are seen. */
-export function useProgressCards(connectionId: string, opts?: { deferToFirstPaint?: boolean }): HomeResource<ProgressCardDto[]> {
-  return useHomeResource(resourceKey('spaces-home-progress', connectionId), connectionId, (signal) => fetchProgressCards(connectionId, signal), true, opts?.deferToFirstPaint === true);
 }

@@ -16,7 +16,6 @@ import {
   changedSummaryHomes, homeSummaryDue, homeSummaryPrompt, SUMMARY_QUIET_MS, SUMMARY_SPACING_MS, type HomeSummaryInput, type HomeSummaryWorkspace,
 } from '../src/services/metaAgent/globalSummary';
 import type { HomeState } from '../src/services/metaAgent/firstRunStore';
-import { seedWatch } from './helpers/pagesWatches';
 import { CONSOLIDATION_LIMITS } from '../src/services/memory/consolidationPolicy';
 import { recordTypedText, releaseTypedText } from '../src/services/memory/typedText';
 import { ScheduledJobsRepository } from '../src/services/scheduledJobs/repository';
@@ -227,7 +226,7 @@ describe('incremental Pages batches', () => {
     assert.equal(maintenanceHasWork('b', OWNER, now, true), true, 'a whole batch waits');
   });
 
-  test('never held: an unfinished plan or a due watch', () => {
+  test('an unfinished plan resumes while new conversation work waits for an idle user', () => {
     const a = enroll('a');
     enroll('b');
     complete('a');
@@ -236,8 +235,6 @@ describe('incremental Pages batches', () => {
     const chat = typing();
     assert.equal(maintenanceHasWork('a', OWNER, now, true), true, 'an unfinished plan resumes');
     assert.equal(maintenanceHasWork('b', OWNER, now, true), false);
-    seedWatch({ workspaceId: 'b', ownerUserId: OWNER, title: 'Tickets', instructions: 'Check open tickets', intervalMinutes: 30, now });
-    assert.equal(maintenanceHasWork('b', OWNER, now, true), true, 'a due watch');
     chat.stop();
   });
 

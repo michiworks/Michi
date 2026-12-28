@@ -50,7 +50,6 @@ vi.mock('../../../../state/pages/useSpacesHome', () => ({
   useSpacesHome: () => ({ ...resource({ role: 'spaces-home', page: mocks.page, layoutRules: [] }), status: mocks.homePending ? 'loading' : 'ready', stale: mocks.homeStale }),
   useSpacesHomeWorkspaces: () => resource([{ workspaceId: 'ws-1', workspaceName: 'sample-project', homePageId: 'wh', hiddenAt: null, firstRun: null }]),
   useSpaceActivity: () => resource(mocks.activity),
-  useProgressCards: () => resource([]),
 }));
 vi.mock('../../../../state/pages/usePage', () => ({
   usePage: () => ({
@@ -102,9 +101,6 @@ vi.mock('./homeLinks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./homeLinks')>()),
   useSpacesSourceNav: () => mocks.sourceNav,
   NewChatSheetSlot: ({ scope }: { scope: unknown }) => <div data-testid="sheet-slot" data-scope={JSON.stringify(scope)} />,
-  SpaceProgressCardList: ({ scope, cards, everyPage }: { scope: unknown; cards: unknown[]; everyPage?: boolean }) => (
-    <div data-testid="progress-cards" data-scope={JSON.stringify(scope)} data-count={cards.length} data-every={String(everyPage === true)} />
-  ),
 }));
 // The home's blocks as the panel's targets are NativePageDocument.test's and HomeDocument.target.test's to show.
 const noTargeting = vi.hoisted(() => ({ selectedBlockIds: [] as string[], selectOnClick: false }));
@@ -262,18 +258,14 @@ describe('Spaces Home', () => {
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today' });
   });
 
-  it('opens the new-chat sheet above the title and lists every page’s progress cards alongside the saved blocks', () => {
+  it('opens the new-chat sheet above the title alongside the saved blocks', () => {
     render(<SpacesHomeView />);
     const doc = document.querySelector('.spaces-home__doc')!;
     const sheet = screen.getByTestId('sheet-slot');
     expect(doc.firstElementChild).toBe(sheet);
     const scope = { backendConnectionId: 'local', pageId: 'home', workspaceId: null, workspaceName: null, pageTitle: 'Home' };
     expect(JSON.parse(sheet.getAttribute('data-scope')!)).toEqual(scope);
-    const cards = screen.getByTestId('progress-cards');
-    expect(JSON.parse(cards.getAttribute('data-scope')!)).toEqual(scope);
-    expect(cards.getAttribute('data-every')).toBe('true');
-    expect(before(screen.getByText('Block a'), cards)).toBe(true);
-    expect(before(screen.getByRole('button', { name: 'Open Today' }), cards)).toBe(true);
+
   });
 
   it('opens a block change’s source in the source popover, naming the Home as the page that cites it', () => {

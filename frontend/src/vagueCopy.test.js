@@ -43,7 +43,7 @@ const PENDING = {
     'components/terminal/companion/CompanionSettings.tsx': 1,
     'components/terminal/delegation/DelegationPolicyReceipt.tsx': 2,
     'components/terminal/manage/FolderList.tsx': 2,
-    'components/terminal/manage/ManageComposer.tsx': 6,
+    'components/terminal/manage/ManageComposer.tsx': 5,
     'components/terminal/pages/WorkspaceManage.tsx': 1,
     'components/terminal/pages/settings/BackgroundPane.tsx': 1,
     'components/terminal/pages/settings/BedrockConfigPanel.tsx': 3,
@@ -194,6 +194,7 @@ const CODE_COPY = {
   'services/serverAttention.ts': [':node:'],
   'services/attention/policy.ts': ['node:'],
   'state/chatStore.tsx': ['/nodes/'],
+  'state/workspacePersistence.ts': ['node:'],
 };
 
 /** Protocol discriminants, selectors, paths and metric keys keep their stored names. */
@@ -219,6 +220,7 @@ function isTechnicalTerm(node, text, fileName) {
   if (ts.isBinaryExpression(parent) && [
     ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
     ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken,
+    ts.SyntaxKind.InKeyword,
   ].includes(parent.operatorToken.kind)) return true;
   if (ts.isCaseClause(parent)) return true;
   if (!/^nodes?$/.test(text)) return false;
@@ -366,7 +368,7 @@ describe('the frontend’s button names and failure words', () => {
       "plural(count, 'node'); const title = 'Archived nodes';",
       "<button title='By project'>By project</button>;",
       'const waiting = `${count} waiting on you`; <h3>Nothing is waiting on you</h3>;',
-      "const item = { kind: 'node', id: `node-${id}` }; if (kind === 'node') {}",
+      "const item = { kind: 'node', id: `node-${id}` }; if (kind === 'node' || 'node' in row) {}",
       '<div className="workflow-node" data-kind="node">Node.js setup</div>;',
       "type Kind = 'node'; console.warn('unknown node'); // Archived nodes",
       "const labels = ['nodes']; const label = 'nodes' as const;",

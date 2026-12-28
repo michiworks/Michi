@@ -4,7 +4,7 @@ import CommandPalette from './CommandPalette';
 
 const store = vi.hoisted(() => ({ activeProject: null as null | { id: string; name: string; trees: never[]; activeTreeId: null; chatIds: never[] } }));
 vi.mock('../../state/chatStore', () => ({
-  useChatStore: () => ({ activeProject: store.activeProject, projects: store.activeProject ? [store.activeProject] : [], selection: new Set(), clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createDigest: vi.fn(), createMergedChat: vi.fn(), createThread: vi.fn(), activateTree: vi.fn(), archiveTree: vi.fn(), unarchiveTree: vi.fn(), selectProject: vi.fn(), setFocusedNodeId: vi.fn() }),
+  useChatStore: () => ({ activeProject: store.activeProject, projects: store.activeProject ? [store.activeProject] : [], selection: new Set(), clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createMergedChat: vi.fn(), createThread: vi.fn(), activateTree: vi.fn(), archiveTree: vi.fn(), unarchiveTree: vi.fn(), selectProject: vi.fn(), setFocusedNodeId: vi.fn() }),
   useChatNodesSnapshot: () => ({}),
   selectAllChats: () => [],
 }));
@@ -13,7 +13,6 @@ vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set
 vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
-vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 
 beforeEach(() => {
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });

@@ -149,8 +149,8 @@ describe('enum-valued query params', () => {
     expect(() => parseWaitUntil('done')).toThrow(PaneInspectionError);
   });
 
-  test('parsePaneKind accepts all 11 kinds and rejects unknown', () => {
-    for (const kind of ['chat', 'agent-run', 'digest', 'artifact', 'launcher', 'files', 'review', 'file', 'diff', 'terminal', 'browser']) {
+  test('parsePaneKind accepts all 10 kinds and rejects unknown', () => {
+    for (const kind of ['chat', 'agent-run', 'artifact', 'launcher', 'files', 'review', 'file', 'diff', 'terminal', 'browser']) {
       expect(parsePaneKind(kind)).toBe(kind);
     }
     expect(() => parsePaneKind('spreadsheet')).toThrow(PaneInspectionError);

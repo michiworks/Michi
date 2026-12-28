@@ -1,18 +1,20 @@
 import React from 'react';
+import { runtimeShortLabel } from 'michi-shared';
 import {
-  delegationAccessTakesFolders, type DelegationPolicyBodyV1, type DelegationPolicyDraftV1, type DelegationPolicyV1, type DelegationRuleV1,
+  delegationAccessTakesFolders, type DelegationPolicyBodyV1, type DelegationPolicyDraftV1, type DelegationPolicyV1, type DelegationProfileV1, type DelegationRuleV1,
 } from '../../../services/api/delegationPolicies';
-import { RUN_CHIP_COLOR } from '../multiModel/multiModelPresentation';
 import { HoverTip } from '../../ui/Popover';
 import { Button } from '../../ui/controls';
 import { formatMessageTime } from '../../../lib/messageTime';
-import { CheckIcon, CloseIcon, ShieldIcon, SubagentIcon } from '../icons';
+import { CheckIcon, CloseIcon, ShieldIcon, SubagentIcon, TurningChevronRightIcon } from '../icons';
+import { ModelAvatar } from '../multiModel/ModelAvatar';
+import { Seat, SeatFold, SeatGrid } from '../Seat';
+import { MarkIcon } from '../WorkRow';
 import {
   ACCESS_HELP, ACCESS_ICON, FULL_ACCESS_NOTE, NATIVE_LABEL, NATIVE_MODES, SCOPE_LABEL, accessSummary, limitParts, policyChanges, taskClassLabel, unusedProfiles,
   type DelegationChange,
 } from './delegationPresentation';
-import { ProfileName, ProfileSummary, ProfileTarget, RuleSummary } from './DelegationSummary';
-import '../workflows/runChip.css';
+import { ProfileModel, ProfileName, ProfileSummary, RuleSummary } from './DelegationSummary';
 import '../workflows/WorkflowRunCard.css';
 import '../multiModel/MultiModelRunCard.css';
 import './delegationCard.css';
@@ -28,60 +30,90 @@ export function DelegationKindIcon() {
   return <HoverTip label="Delegation policy"><span className="mm-kind"><SubagentIcon size="lg" /></span></HoverTip>;
 }
 
-/** A route's access as a pill: the tier's glyph and name, then how many folders it is narrowed to; hover lists them, or says what the tier does. */
-function AccessPill({ rule }: { rule: DelegationRuleV1 }) {
-  const Icon = ACCESS_ICON[rule.access];
-  const folders = delegationAccessTakesFolders(rule.access) ? rule.writable ?? [] : [];
-  return <span className="mm-pill" data-access={rule.access} title={folders.length ? folders.join(', ') : ACCESS_HELP[rule.access]}>
-    <Icon size="sm" />{accessSummary(rule.access, rule.writable)}
-  </span>;
+const foldersOf = (rule: DelegationRuleV1) => (delegationAccessTakesFolders(rule.access) ? rule.writable ?? [] : []);
+const avatarOf = (profile: DelegationProfileV1) => <ModelAvatar runtimeId={profile.runtimeId} label={runtimeShortLabel(profile.runtimeId) ?? profile.runtimeId} />;
+
+/** What the saved policy says of this task class: nothing yet, or another target, access or "when". */
+type RuleChange = { kind: 'added' } | { kind: 'changed'; was: { rule: DelegationRuleV1; profile: DelegationProfileV1 | undefined }; target: boolean };
+
+function ruleChange(change: DelegationChange | undefined, current: DelegationPolicyBodyV1 | null): RuleChange | null {
+  if (change?.kind === 'added') return { kind: 'added' };
+  if (change?.kind === 'changed') return { kind: 'changed', was: change.was, target: true };
+  const rule = change?.kind === 'when' ? current?.rules.find((saved) => saved.taskClass === change.taskClass) : undefined;
+  return rule && current ? { kind: 'changed', was: { rule, profile: current.profiles[rule.profile] }, target: false } : null;
+}
+
+/** One line of an opened rule: what it is, then what it says. */
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return <><dt>{label}</dt><dd>{children}</dd></>;
 }
 
 /**
- * A rule as a route: its task class as a tag, where it goes (the model's
- * avatar and name, its reasoning and service tier as pills), its access, and
- * under it when it applies. A Full access route says what still asks.
+ * A rule as a seat: its task class, the model it goes to, what that may do,
+ * and whether it differs from the saved policy. It opens to when it applies,
+ * what the access means, its folders and what the saved policy says instead.
  */
-function Rules({ policy, connectionId }: { policy: DelegationPolicyBodyV1; connectionId: string }) {
-  if (policy.rules.length === 0) return <p className="gsum">No rules</p>;
+function RuleSeat({ rule, profile, change, foldKey, connectionId }: {
+  rule: DelegationRuleV1;
+  profile: DelegationProfileV1 | undefined;
+  change: RuleChange | null;
+  foldKey: string;
+  connectionId: string;
+}) {
+  const AccessIcon = ACCESS_ICON[rule.access];
+  const folders = foldersOf(rule);
+  const was = change?.kind === 'changed' ? change.was : null;
+  const wasFolders = was ? foldersOf(was.rule) : [];
+  const rewhen = !!was && (was.rule.when ?? '') !== (rule.when ?? '');
   return (
-    <div className="dp-routes">
-      {policy.rules.map((rule) => {
-        const profile = policy.profiles[rule.profile];
-        return (
-          <div key={rule.taskClass} className="dp-route" data-testid="delegation-rule">
-            <div className="dp-line">
-              <span className="dp-tag">{taskClassLabel(rule.taskClass)}</span>
-              <span className="dp-rest">
-                <span className="dp-arrow" aria-hidden>→</span>
-                {profile ? <ProfileTarget profile={profile} connectionId={connectionId} /> : <span className="dp-model">{rule.profile} (no such profile)</span>}
-                <AccessPill rule={rule} />
-              </span>
-            </div>
-            {rule.when && <p className="dp-when">{rule.when}</p>}
-            {rule.access === 'full' && <p className="dp-when dp-note"><ShieldIcon size="sm" /><span>{FULL_ACCESS_NOTE}</span></p>}
-          </div>
-        );
-      })}
-    </div>
+    <SeatFold
+      data-testid="delegation-rule"
+      data-access={rule.access}
+      className="dp-rule"
+      foldKey={foldKey}
+      find={() => true}
+      lead={profile ? avatarOf(profile) : <SubagentIcon size="lg" />}
+      mark={null}
+      corner={<TurningChevronRightIcon size="sm" groupClassName="dp-rule__chev" />}
+      end={change && (change.kind === 'added' ? 'New' : 'Changed')}
+      second={(
+        <span className="dp-target">
+          <span className="dp-target__model">{profile ? <ProfileModel profile={profile} connectionId={connectionId} /> : `${rule.profile} (no such profile)`}</span>
+          <span className="dp-target__access"> · {accessSummary(rule.access, rule.writable)}</span>
+        </span>
+      )}
+      body={(
+        <dl className="dp-facts" data-testid="delegation-rule-details">
+          {rule.when && <Fact label="When">{rule.when}</Fact>}
+          <Fact label="Runs on">{profile ? <ProfileSummary profile={profile} connectionId={connectionId} /> : `${rule.profile} (no such profile)`}</Fact>
+          <Fact label="Access"><AccessIcon size="sm" className="dp-facts__icon" />{ACCESS_HELP[rule.access]}</Fact>
+          {rule.access === 'full' && <Fact label="Still asks"><ShieldIcon size="sm" className="dp-facts__icon" />{FULL_ACCESS_NOTE}</Fact>}
+          {folders.length > 0 && <Fact label="Folders">{folders.join(', ')}</Fact>}
+          {change?.kind === 'changed' && change.target && (
+            <Fact label="Was">
+              {change.was.profile ? <ProfileSummary profile={change.was.profile} connectionId={connectionId} /> : change.was.rule.profile}
+              {` · ${accessSummary(change.was.rule.access, change.was.rule.writable)}`}
+              {wasFolders.length > 0 && ` (${wasFolders.join(', ')})`}
+            </Fact>
+          )}
+          {rewhen && <Fact label="Was for">{was.rule.when ?? 'Not said'}</Fact>}
+        </dl>
+      )}
+    >
+      {taskClassLabel(rule.taskClass)}
+    </SeatFold>
   );
 }
 
-function Change({ change, connectionId }: { change: DelegationChange; connectionId: string }) {
+/** A change no rule's seat shows: a rule that goes, a profile none names, and what holds for all of them. */
+type OtherChange = Exclude<DelegationChange, { kind: 'added' | 'changed' | 'when' }>;
+const isRuleChange = (change: DelegationChange): change is Exclude<DelegationChange, OtherChange> =>
+  change.kind === 'added' || change.kind === 'changed' || change.kind === 'when';
+
+function Change({ change, connectionId }: { change: OtherChange; connectionId: string }) {
   switch (change.kind) {
-    case 'added':
-      return <><span className="gbadge">Added</span><span><RuleSummary {...change.next} connectionId={connectionId} /></span></>;
     case 'removed':
       return <><span className="gbadge">Removed</span><span><RuleSummary {...change.was} connectionId={connectionId} /></span></>;
-    case 'changed':
-      return <>
-        <span className="gbadge">Changed</span>
-        <span>
-          <RuleSummary {...change.next} connectionId={connectionId} />
-          <span className="dp-was"> (was {change.was.profile ? <ProfileSummary profile={change.was.profile} connectionId={connectionId} /> : change.was.rule.profile}
-            {` · ${accessSummary(change.was.rule.access, change.was.rule.writable)}`})</span>
-        </span>
-      </>;
     case 'profile':
       return <>
         <span className="gbadge">{change.change}</span>
@@ -90,8 +122,6 @@ function Change({ change, connectionId }: { change: DelegationChange; connection
           {change.was && <span className="dp-was"> (was <ProfileSummary profile={change.was} connectionId={connectionId} />)</span>}
         </span>
       </>;
-    case 'when':
-      return <><span className="gbadge">Changed</span><span>When {taskClassLabel(change.taskClass).toLowerCase()} applies</span></>;
     case 'native':
       return <><span className="gbadge">Changed</span><span>Built-in subagents: {NATIVE_LABEL[change.from]} → {NATIVE_LABEL[change.to]}</span></>;
     case 'limits':
@@ -105,11 +135,11 @@ function Change({ change, connectionId }: { change: DelegationChange; connection
 
 /**
  * A delegation policy the agent proposed (propose_delegation_policy), for
- * the user to save or discard: where it applies, each rule as a route, every
- * other profile it defines, the guidance, what it changes in the policy saved
- * there now, and at the foot the limits and what Claude's own subagents do
- * (pills, dashed while they are the defaults). Once answered or drafted
- * again, one row.
+ * the user to save or discard: where it applies, each rule as a seat that
+ * says whether it is new or changed, every other profile it defines, the
+ * guidance, what else it changes in the policy saved there now, and at the
+ * foot the limits and what Claude's own subagents do. Once answered or
+ * drafted again, one row.
  */
 export function DelegationPolicyCard({ draft, current, connectionId, pending, error, readOnly, onConfirm, onDiscard }: {
   draft: DelegationPolicyDraftV1;
@@ -127,62 +157,63 @@ export function DelegationPolicyCard({ draft, current, connectionId, pending, er
   if (draft.status !== 'pending') return <EndedCard draft={draft} status={draft.status} scope={scope} connectionId={connectionId} />;
   const { policy } = draft;
   const changes = current ? policyChanges(current, policy) : [];
+  const ruleChanges = new Map(changes.filter(isRuleChange).map((change) => [change.kind === 'when' ? change.taskClass : change.next.rule.taskClass, change]));
+  const others = changes.filter((change): change is OtherChange => !isRuleChange(change));
   const byNameOnly = unusedProfiles(policy);
   const stale = (current?.revision ?? null) !== draft.baseRevision;
   const limits = limitParts(policy.limits);
   const native = NATIVE_MODES.find((mode) => mode.value === policy.nativeSubagents);
   const busy = !!pending;
   return (
-    <article className="workflow-run-card mm-card is-plan" data-testid="delegation-policy-card" data-state="pending"
+    <section className="chat-ground seat-ground dp-card" data-testid="delegation-policy-card" data-state="pending"
       aria-label={`Delegation policy for ${scope.toLowerCase()}, needs you`}>
-      <div className="mm-head">
-        <DelegationKindIcon />
-        <h3 className="title ellip">Delegation<span className="scope"> · {scope}</span></h3>
-        <span className="run-chip" style={{ color: RUN_CHIP_COLOR.wait.color, background: RUN_CHIP_COLOR.wait.fill }}><span className="dot" />Needs you</span>
+      <div className="seat-ground__head">
+        <span className="dp-wait"><MarkIcon mark="waiting" /><span className="sr-only">Needs you</span></span>
+        <h3 className="title">Delegation<span className="scope"> · {scope}</span></h3>
+        {current && !stale && <span className="gmeta">Replaces version {current.revision}</span>}
       </div>
-      {(stale || current) && <p className="gmeta">{stale ? POLICY_CHANGED : `Replaces version ${current!.revision}`}</p>}
-      <Rules policy={policy} connectionId={connectionId} />
-      {byNameOnly.length > 0 && <>
-        <h4 className="gsec">Also usable by name</h4>
-        <div className="dp-routes">
-          {byNameOnly.map((name) => (
-            <div key={name} className="dp-route" data-testid="delegation-profile">
-              <div className="dp-line">
-                <span className="dp-tag is-plain">{name}</span>
-                <span className="dp-rest">
-                  <span className="dp-arrow" aria-hidden>→</span>
-                  <ProfileTarget profile={policy.profiles[name]} connectionId={connectionId} />
-                </span>
-              </div>
-            </div>
+      {stale && <p className="gmeta dp-stale">{POLICY_CHANGED}</p>}
+      {policy.rules.length === 0 ? <p className="dp-text">No rules</p> : (
+        <SeatGrid label="Rules">
+          {policy.rules.map((rule) => (
+            <RuleSeat key={rule.taskClass} rule={rule} profile={policy.profiles[rule.profile]} change={ruleChange(ruleChanges.get(rule.taskClass), current)}
+              foldKey={`delegation ${draft.id} ${rule.taskClass}`} connectionId={connectionId} />
           ))}
-        </div>
+        </SeatGrid>
+      )}
+      {byNameOnly.length > 0 && <>
+        <h4 className="dp-sec">Also usable by name</h4>
+        <SeatGrid>
+          {byNameOnly.map((name) => (
+            <Seat key={name} data-testid="delegation-profile" lead={avatarOf(policy.profiles[name])} mark={null}
+              second={<ProfileModel profile={policy.profiles[name]} connectionId={connectionId} />}>
+              {name}
+            </Seat>
+          ))}
+        </SeatGrid>
       </>}
       {policy.guidance?.trim() && <blockquote className="dp-guidance">{policy.guidance}</blockquote>}
-      {current && <>
-        <h4 className="gsec">Changes</h4>
-        {changes.length === 0 ? <p className="gsum">Same as the saved policy</p> : (
-          <ul className="dp-changes">
-            {changes.map((change, index) => <li key={index} data-kind={change.kind}><Change change={change} connectionId={connectionId} /></li>)}
-          </ul>
-        )}
+      {current && changes.length === 0 && <p className="dp-text">Same as the saved policy</p>}
+      {others.length > 0 && <>
+        <h4 className="dp-sec">Changes</h4>
+        <ul className="dp-changes">
+          {others.map((change, index) => <li key={index} data-kind={change.kind}><Change change={change} connectionId={connectionId} /></li>)}
+        </ul>
       </>}
-      <div className="mm-foot">
-        <span className="dp-defaults" data-testid="delegation-defaults">
-          {limits.length === 0 ? <span className="mm-pill is-default">No limits</span> : limits.map((limit) => <span key={limit} className="mm-pill">{limit}</span>)}
-          {native?.value === 'prompt'
-            ? <span className="mm-pill is-default" title={native.description}>Built-in subagents allowed</span>
-            : <span className="mm-pill" title={native?.description}>Built-in subagents: {native?.label ?? NATIVE_LABEL[policy.nativeSubagents]}</span>}
+      <p className="dp-defaults" data-testid="delegation-defaults">
+        {(limits.length === 0 ? ['No limits'] : limits).map((limit) => <span key={limit}>{limit}</span>)}
+        <span title={native?.description}>
+          {native?.value === 'prompt' ? 'Built-in subagents allowed' : `Built-in subagents: ${native?.label ?? NATIVE_LABEL[policy.nativeSubagents]}`}
         </span>
-        {!readOnly && (
-          <span className="mm-foot__acts">
-            <Button busy={pending === 'discard'} busyLabel="Discarding…" variant={stale ? 'primary' : 'ghost'} disabled={(busy && pending !== 'discard')} onClick={onDiscard}>Discard</Button>
-            {!stale && <Button busy={pending === 'confirm'} busyLabel="Saving…" variant="primary" disabled={(busy && pending !== 'confirm')} onClick={onConfirm}>Save rules</Button>}
-          </span>
-        )}
-      </div>
-      {error && <div role="alert" className="alert">{error}</div>}
-    </article>
+      </p>
+      {!readOnly && (
+        <div className="dp-acts">
+          {!stale && <Button size="decision" busy={pending === 'confirm'} busyLabel="Saving…" variant="primary" disabled={(busy && pending !== 'confirm')} onClick={onConfirm}>Save rules</Button>}
+          <Button size="decision" busy={pending === 'discard'} busyLabel="Discarding…" variant={stale ? 'primary' : 'ghost'} disabled={(busy && pending !== 'discard')} onClick={onDiscard}>Discard</Button>
+        </div>
+      )}
+      {error && <div role="alert" className="dp-alert">{error}</div>}
+    </section>
   );
 }
 

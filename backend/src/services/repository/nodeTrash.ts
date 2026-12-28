@@ -1,9 +1,11 @@
 // Trash: soft delete and restore, single-node trim and its undo, and the purges that
 // tombstone trashed nodes.
-import { composerDraftIsEmpty, edgeRowId, isArchiveGroupId, type TrimSnapshot } from 'michi-shared';
+import { composerDraftIsEmpty, edgeRowId, isArchiveGroupId, planTrim, planRestoreGroup, planTrashOperation,
+  type TrashOperation, type TrashState, type TrashNode, type TrashPlan, type TrashPlanResult, type TrimSnapshot } from 'michi-shared';
 import { getDb, runInTransaction } from '../db';
 import { trashGroupSql } from '../nodeLifecycleSql';
-import { recordStructureChange } from '../structureEvents';
+import { REPOINT_ACTIVE_TREE_SQL } from '../nodePlacement';
+import { recordStructureChange, recordNodeRowChange } from '../structureEvents';
 import { runTombstoneGc } from './tombstones';
 
 export type { TrimSnapshot } from 'michi-shared';
@@ -71,21 +73,56 @@ function recordPurgedNodes(workspaceId: string, nodeIds: readonly string[]): voi
   for (const nodeId of nodeIds) recordStructureChange({ entity: 'node', op: 'purged', workspaceId, nodeId });
 }
 
-/** Drop the trees whose root is gone (purged); records each as deleted. */
+/** A purge must not cascade through trees into surviving nodes or tombstones. */
 function deleteOrphanedTrees(workspaceId: string): void {
   const db = getDb();
-  const orphaned = db.prepare(
-    `SELECT id FROM trees
-     WHERE workspace_id = ?
-       AND root_node_id NOT IN (SELECT id FROM nodes WHERE workspace_id = ? AND purged_at IS NULL)`,
-  ).all(workspaceId, workspaceId) as Array<{ id: string }>;
-  if (orphaned.length === 0) return;
-  db.prepare(
-    `DELETE FROM trees
-     WHERE workspace_id = ?
-       AND root_node_id NOT IN (SELECT id FROM nodes WHERE workspace_id = ? AND purged_at IS NULL)`,
-  ).run(workspaceId, workspaceId);
-  for (const { id } of orphaned) recordStructureChange({ entity: 'tree', op: 'deleted', workspaceId, treeId: id });
+  const orphaned = db.prepare(`SELECT id FROM trees WHERE workspace_id = ?
+    AND root_node_id NOT IN (SELECT id FROM nodes WHERE workspace_id = ? AND purged_at IS NULL)`)
+    .all(workspaceId, workspaceId) as { id: string }[];
+  for (const { id } of orphaned) {
+    const root = db.prepare(`SELECT id FROM nodes WHERE workspace_id = ? AND tree_id = ?
+      AND purged_at IS NULL AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1`)
+      .get(workspaceId, id) as { id: string } | undefined;
+    if (root) {
+      db.prepare('UPDATE nodes SET parent_node_id = NULL WHERE id = ?').run(root.id);
+      db.prepare("DELETE FROM edges WHERE workspace_id = ? AND target_node_id = ? AND COALESCE(kind, 'branch') = 'branch'").run(workspaceId, root.id);
+      db.prepare('UPDATE trees SET root_node_id = ? WHERE id = ?').run(root.id, id);
+      recordStructureChange({ entity: 'node', op: 'moved', workspaceId, nodeId: root.id, treeId: id });
+      recordStructureChange({ entity: 'tree', op: 'updated', workspaceId, treeId: id });
+    } else {
+      db.prepare('UPDATE nodes SET tree_id = NULL WHERE workspace_id = ? AND tree_id = ?').run(workspaceId, id);
+      db.prepare('DELETE FROM trees WHERE workspace_id = ? AND id = ?').run(workspaceId, id);
+      recordStructureChange({ entity: 'tree', op: 'deleted', workspaceId, treeId: id });
+      db.prepare('UPDATE workspaces SET active_tree_id = NULL WHERE id = ? AND active_tree_id = ?').run(workspaceId, id);
+    }
+  }
+  // Old windows can leave a live child on a trashed parent. Expiry must keep it
+  // reachable, even though it was not part of the expired deletion group.
+  const children = db.prepare(`SELECT n.id, n.parent_node_id, t.root_node_id FROM nodes n
+    LEFT JOIN trees t ON t.id = n.tree_id AND t.workspace_id = n.workspace_id
+    WHERE n.workspace_id = ? AND n.deleted_at IS NULL AND n.purged_at IS NULL AND n.parent_node_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM nodes p WHERE p.id = n.parent_node_id AND p.workspace_id = n.workspace_id
+        AND p.purged_at IS NULL AND p.deleted_at IS NULL)`)
+    .all(workspaceId) as { id: string; parent_node_id: string; root_node_id: string | null }[];
+  for (const child of children) {
+    let parent: string | null = child.parent_node_id;
+    const seen = new Set<string>([child.id]);
+    let found = false;
+    while (parent && !seen.has(parent)) {
+      seen.add(parent);
+      const row = db.prepare('SELECT parent_node_id, deleted_at, purged_at FROM nodes WHERE id = ? AND workspace_id = ?')
+        .get(parent, workspaceId) as { parent_node_id: string | null; deleted_at: number | null; purged_at: number | null } | undefined;
+      if (row && row.deleted_at === null && row.purged_at === null) { found = true; break; }
+      parent = row?.parent_node_id ?? null;
+    }
+    if (!found) parent = child.root_node_id !== child.id ? child.root_node_id : null;
+    db.prepare('UPDATE nodes SET parent_node_id = ? WHERE id = ?').run(parent, child.id);
+    db.prepare(`DELETE FROM edges WHERE workspace_id = ? AND target_node_id = ? AND COALESCE(kind, 'branch') = 'branch'`)
+      .run(workspaceId, child.id);
+    if (parent) db.prepare(`INSERT OR IGNORE INTO edges (id, workspace_id, source_node_id, target_node_id, kind)
+      VALUES (?, ?, ?, ?, 'branch')`).run(edgeRowId('branch', parent, child.id), workspaceId, parent, child.id);
+    recordStructureChange({ entity: 'node', op: 'moved', workspaceId, nodeId: child.id });
+  }
 }
 
 /**
@@ -95,9 +132,12 @@ function deleteOrphanedTrees(workspaceId: string): void {
  * `emptyWorkspaceTrash` — messages/edges/orphan-trees are physically dropped
  * in the same transaction; the tombstone is the anti-revival mechanism.
  */
-export function purgeWorkspaceNodes(workspaceId: string, nodeIds: readonly string[]): number {
+export function purgeWorkspaceNodes(workspaceId: string, nodeIds: readonly string[], ownerUserId?: string): number {
   if (nodeIds.length === 0) return 0;
   const changed = runInTransaction(() => {
+    if (process.env.MICHI_CLOUD === '1' && ownerUserId !== undefined && !getDb().prepare(
+      'SELECT 1 FROM workspaces WHERE id = ? AND owner_user_id = ? AND purged_at IS NULL',
+    ).get(workspaceId, ownerUserId)) return 0;
     const now = Date.now();
     const placeholders = nodeIds.map(() => '?').join(',');
     const db = getDb();
@@ -165,303 +205,120 @@ export function discardBlankBranches(workspaceId: string, nodeIds: readonly stri
   });
 }
 
-/**
- * Single-node trim: send a node to trash while keeping its descendants live by
- * reparenting them up. Used for "prune this node out of the conversation"
- * (Phase 2 of the trash redesign). All mutations run in one transaction so a
- * crash leaves the workspace in a consistent state.
- *
- * Algorithm:
- * 1. Snapshot { parentId, childrenIds, wasTreeRoot } into `nodes.trim_snapshot`
- *    so `restoreTrimmedNode` can reverse this operation byte-for-byte.
- * 2. Mark the node trashed (deleted_at, deletion_group_id).
- * 3. Re-home the node's children:
- *    - Normal case (node is mid-tree): every child's parent_node_id becomes
- *      the trimmed node's old parent. New branch edges (old_parent → child)
- *      replace (trimmed → child); the (old_parent → trimmed) edge is dropped.
- *    - Tree-root case with at least one live child: promote the oldest live
- *      child to the new tree root (parent_node_id = NULL). The remaining
- *      children become children of that new root — preserving the
- *      single-root invariant the rest of the codebase relies on. The tree
- *      row's root_node_id pointer is updated in the same step.
- *    - Tree-root case with no live children: the tree row is dropped — there
- *      is no node left to host it.
- *
- * Edge ids are edgeRowId's (`branch-<src>-<tgt>`); INSERT OR
- * IGNORE skips duplicates so a re-run on an already-rewired graph is safe.
- */
-export function trimNode(
-  workspaceId: string,
-  nodeId: string,
-  deletedAt: number,
-  groupId: string,
-): { trimmed: number } {
-  return runInTransaction(() => {
-    const db = getDb();
+interface PlanNodeRow {
+  id: string;
+  parent_node_id: string | null;
+  tree_id: string | null;
+  created_at: number;
+  deleted_at: number | null;
+  deletion_group_id: string | null;
+  trim_snapshot: string | null;
+}
 
-    const x = db.prepare(`SELECT id, parent_node_id, workspace_id
-                          FROM nodes WHERE id = ? AND workspace_id = ?`)
-      .get(nodeId, workspaceId) as { id: string; parent_node_id: string | null; workspace_id: string } | undefined;
-    if (!x) return { trimmed: 0 };
+function readTrashState(workspaceId: string): TrashState {
+  const db = getDb();
+  const rows = db.prepare(`SELECT id, parent_node_id, tree_id, created_at, deleted_at, deletion_group_id, trim_snapshot
+    FROM nodes WHERE workspace_id = ? AND purged_at IS NULL`).all(workspaceId) as unknown as PlanNodeRow[];
+  const workspace = db.prepare('SELECT active_tree_id FROM workspaces WHERE id = ?').get(workspaceId) as { active_tree_id: string | null };
+  return {
+    nodes: rows.map(row => ({ id: row.id, parentId: row.parent_node_id, treeId: row.tree_id,
+      createdAt: row.created_at, deletedAt: row.deleted_at, groupId: row.deletion_group_id,
+      trimSnapshot: row.trim_snapshot ? JSON.parse(row.trim_snapshot) as TrimSnapshot : null })),
+    branches: db.prepare(`SELECT source_node_id AS source, target_node_id AS target FROM edges
+      WHERE workspace_id = ? AND COALESCE(kind, 'branch') = 'branch'`).all(workspaceId) as unknown as TrashState['branches'],
+    trees: db.prepare('SELECT id, root_node_id AS rootId, created_at AS createdAt FROM trees WHERE workspace_id = ?')
+      .all(workspaceId) as unknown as TrashState['trees'],
+    activeTreeId: workspace.active_tree_id,
+  };
+}
 
-    // Children = every node currently pointing at X as parent. Includes both
-    // live and already-trashed children — trashed ones still need reparenting
-    // at the DB level so that, post-trim, no `parent_node_id` dangles at X.
-    // Their own trim_snapshot / deletion_group_id keep them in the trash view.
-    const childRows = db.prepare(
-      'SELECT id FROM nodes WHERE workspace_id = ? AND parent_node_id = ? AND id <> ?',
-    ).all(workspaceId, nodeId, nodeId) as { id: string }[];
-    const childrenIds = childRows.map((c) => c.id);
+function structureNode(workspaceId: string, node: TrashNode) {
+  return { id: node.id, workspace_id: workspaceId, tree_id: node.treeId, parent_node_id: node.parentId,
+    deleted_at: node.deletedAt, deletion_group_id: node.groupId };
+}
 
-    const treeRow = db.prepare(
-      'SELECT id FROM trees WHERE workspace_id = ? AND root_node_id = ?',
-    ).get(workspaceId, nodeId) as { id: string } | undefined;
-    const wasTreeRoot: TrimSnapshot['wasTreeRoot'] = treeRow ? { treeId: treeRow.id } : null;
-
-    const snapshot: TrimSnapshot = {
-      parentId: x.parent_node_id,
-      childrenIds,
-      wasTreeRoot,
-    };
-
-    // Mark the node trashed and stamp the undo data on the same row.
-    db.prepare(`UPDATE nodes
-                SET trim_snapshot = ?, deleted_at = ?, deletion_group_id = ?
-                WHERE id = ?`)
-      .run(JSON.stringify(snapshot), deletedAt, groupId, nodeId);
-
-    // Drop the trimmed node's branch edges in both directions. The
-    // surrounding-graph rewires (below) re-add the parent→children
-    // bypass edges as appropriate.
-    db.prepare(
-      `DELETE FROM edges WHERE workspace_id = ? AND source_node_id = ? AND kind = 'branch'`,
-    ).run(workspaceId, nodeId);
-    db.prepare(
-      `DELETE FROM edges WHERE workspace_id = ? AND target_node_id = ? AND kind = 'branch'`,
-    ).run(workspaceId, nodeId);
-
-    if (wasTreeRoot) {
-      // Tree root branch: a tree must always have exactly one root, so we
-      // pick the oldest LIVE child as the new root and re-parent the
-      // surviving siblings under it. Trashed children stay parented to the
-      // new root too — keeping their parent pointer stable so that if they
-      // are later restored, they still find a live ancestor.
-      const liveChildren = childrenIds.length > 0
-        ? (db.prepare(
-            `SELECT id FROM nodes
-             WHERE workspace_id = ? AND id IN (${childrenIds.map(() => '?').join(',')})
-               AND deleted_at IS NULL
-             ORDER BY created_at ASC`,
-          ).all(workspaceId, ...childrenIds) as { id: string }[])
-        : [];
-
-      if (liveChildren.length === 0) {
-        // No live children — there is no candidate root. Drop the tree row,
-        // but FIRST null out tree_id on any node still pointing at it
-        // (including the trimmed node itself, which holds the snapshot we
-        // need for restore). Without this, the trees.id FK CASCADE on
-        // nodes.tree_id would physically delete those rows.
-        db.prepare('UPDATE nodes SET tree_id = NULL WHERE workspace_id = ? AND tree_id = ?')
-          .run(workspaceId, wasTreeRoot.treeId);
-        db.prepare('DELETE FROM trees WHERE id = ?').run(wasTreeRoot.treeId);
-        recordStructureChange({ entity: 'tree', op: 'deleted', workspaceId, treeId: wasTreeRoot.treeId });
-      } else {
-        const newRoot = liveChildren[0].id;
-        // Promote newRoot — tree root carries parent_node_id = NULL.
-        db.prepare('UPDATE nodes SET parent_node_id = NULL WHERE id = ?').run(newRoot);
-        // Every other child (live or trashed) becomes a child of newRoot.
-        const others = childrenIds.filter((id) => id !== newRoot);
-        if (others.length > 0) {
-          const ph = others.map(() => '?').join(',');
-          db.prepare(`UPDATE nodes SET parent_node_id = ? WHERE id IN (${ph})`)
-            .run(newRoot, ...others);
-          // Add the (newRoot → other) branch edges that replace the dropped
-          // (trimmed → other) edges. INSERT OR IGNORE handles re-runs and
-          // any pre-existing edge from earlier graph shapes.
-          const insert = db.prepare(
-            `INSERT OR IGNORE INTO edges (id, workspace_id, source_node_id, target_node_id, kind)
-             VALUES (?, ?, ?, ?, 'branch')`,
-          );
-          for (const oid of others) {
-            insert.run(edgeRowId('branch', newRoot, oid), workspaceId, newRoot, oid);
-          }
-        }
-        db.prepare('UPDATE trees SET root_node_id = ? WHERE id = ?').run(newRoot, wasTreeRoot.treeId);
-      }
-    } else {
-      // Normal trim: every child slides up to the trimmed node's old parent.
-      if (childrenIds.length > 0) {
-        const ph = childrenIds.map(() => '?').join(',');
-        db.prepare(`UPDATE nodes SET parent_node_id = ? WHERE id IN (${ph})`)
-          .run(x.parent_node_id, ...childrenIds);
-        if (x.parent_node_id) {
-          const insert = db.prepare(
-            `INSERT OR IGNORE INTO edges (id, workspace_id, source_node_id, target_node_id, kind)
-             VALUES (?, ?, ?, ?, 'branch')`,
-          );
-          for (const cid of childrenIds) {
-            insert.run(edgeRowId('branch', x.parent_node_id, cid), workspaceId, x.parent_node_id, cid);
-          }
-        }
-      }
+function writeTrashPlan(workspaceId: string, before: TrashState, plan: TrashPlan, at: number): void {
+  const db = getDb();
+  // Create before binding nodes, and clear every reference before dropping a tree.
+  for (const tree of plan.treesCreated) {
+    db.prepare(`INSERT INTO trees (id, workspace_id, root_node_id, last_active_at, created_at)
+      VALUES (?, ?, ?, ?, ?)`).run(tree.id, workspaceId, tree.rootId, at, tree.createdAt);
+    recordStructureChange({ entity: 'tree', op: 'created', workspaceId, treeId: tree.id });
+  }
+  for (const node of plan.nodes) {
+    db.prepare(`UPDATE nodes SET parent_node_id = ?, tree_id = ?, deleted_at = ?, deletion_group_id = ?, trim_snapshot = ?
+      WHERE id = ? AND workspace_id = ? AND purged_at IS NULL`).run(node.parentId, node.treeId, node.deletedAt, node.groupId,
+      node.trimSnapshot ? JSON.stringify(node.trimSnapshot) : null, node.id, workspaceId);
+    const old = before.nodes.find(n => n.id === node.id)!;
+    recordNodeRowChange(structureNode(workspaceId, old), structureNode(workspaceId, node));
+    if (old.deletedAt !== null && node.deletedAt !== null && old.groupId !== node.groupId) {
+      recordStructureChange({ entity: 'node', op: isArchiveGroupId(node.groupId) ? 'archived' : 'deleted', workspaceId, nodeId: node.id });
     }
+  }
+  for (const edge of plan.branchesRemoved) {
+    db.prepare(`DELETE FROM edges WHERE workspace_id = ? AND source_node_id = ? AND target_node_id = ?
+      AND COALESCE(kind, 'branch') = 'branch'`).run(workspaceId, edge.source, edge.target);
+  }
+  for (const edge of plan.branchesAdded) {
+    db.prepare(`INSERT OR IGNORE INTO edges (id, workspace_id, source_node_id, target_node_id, kind)
+      VALUES (?, ?, ?, ?, 'branch')`).run(edgeRowId('branch', edge.source, edge.target), workspaceId, edge.source, edge.target);
+  }
+  const announcedNodes = new Set(plan.nodes.map(node => node.id));
+  for (const edge of [...plan.branchesRemoved, ...plan.branchesAdded]) {
+    if (announcedNodes.has(edge.target)) continue;
+    recordStructureChange({ entity: 'node', op: 'moved', workspaceId, nodeId: edge.target });
+    announcedNodes.add(edge.target);
+  }
+  for (const tree of plan.treesUpdated) {
+    db.prepare('UPDATE trees SET root_node_id = ? WHERE id = ? AND workspace_id = ?').run(tree.rootId, tree.id, workspaceId);
+    recordStructureChange({ entity: 'tree', op: 'updated', workspaceId, treeId: tree.id });
+  }
+  for (const id of plan.treesRemoved) {
+    // Purged tombstones were not planner inputs, but must survive the FK cascade too.
+    const refs = db.prepare('SELECT id FROM nodes WHERE workspace_id = ? AND tree_id = ?').all(workspaceId, id) as { id: string }[];
+    db.prepare('UPDATE nodes SET tree_id = NULL WHERE workspace_id = ? AND tree_id = ?').run(workspaceId, id);
+    for (const row of refs) recordStructureChange({ entity: 'node', op: 'moved', workspaceId, nodeId: row.id });
+    db.prepare('DELETE FROM trees WHERE id = ? AND workspace_id = ?').run(id, workspaceId);
+    recordStructureChange({ entity: 'tree', op: 'deleted', workspaceId, treeId: id });
+  }
+  if (plan.activeTreeId !== before.activeTreeId) {
+    if (plan.activeTreeId === null) db.prepare(REPOINT_ACTIVE_TREE_SQL).run(workspaceId);
+    else db.prepare('UPDATE workspaces SET active_tree_id = ? WHERE id = ?').run(plan.activeTreeId, workspaceId);
+  }
+}
 
-    recordStructureChange({
-      entity: 'node',
-      op: isArchiveGroupId(groupId) ? 'archived' : 'deleted',
-      workspaceId,
-      nodeId,
-      ...(wasTreeRoot ? { treeId: wasTreeRoot.treeId } : {}),
-    });
-    return { trimmed: 1 };
+function executeTrashPlan(workspaceId: string, at: number, ownerUserId: string | undefined,
+  planner: (state: TrashState) => TrashPlanResult): TrashPlanResult {
+  return runInTransaction(() => {
+    const workspace = getDb().prepare('SELECT owner_user_id, purged_at FROM workspaces WHERE id = ?')
+      .get(workspaceId) as { owner_user_id: string | null; purged_at: number | null } | undefined;
+    if (!workspace || workspace.purged_at !== null || (process.env.MICHI_CLOUD === '1'
+      && ownerUserId !== undefined && workspace.owner_user_id !== ownerUserId)) return { ok: false, reason: 'node_missing' };
+    const state = readTrashState(workspaceId);
+    const result = planner(state);
+    if (result.ok) writeTrashPlan(workspaceId, state, result.plan, at);
+    return result;
   });
 }
 
-/**
- * Undo a `trimNode`: put the node back where it came from. Mirrors the
- * algorithm in `trimNode` step-for-step, with one twist: the original parent
- * recorded in the snapshot may itself have been trimmed (or hard-purged) in
- * the meantime. The walk-up resolver follows the chain of `trim_snapshot`s
- * until it finds the nearest live ancestor, or `null` if every ancestor is
- * gone (the restored node becomes a tree root in that case).
- *
- * Children that are still live AND whose current parent is the resolved
- * target parent are re-stolen back under the restored node. Children that
- * have since been trashed, purged, or reparented further are left alone —
- * restore is intent-driven, not history-rewriting.
- *
- * Returns { restored: false } if there is no `trim_snapshot` on the node
- * (e.g. it was subtree-deleted, not trimmed) so callers know to fall back
- * to restoring it another way.
- */
-export function restoreTrimmedNode(
-  workspaceId: string,
-  nodeId: string,
-): { restored: boolean } {
-  return runInTransaction(() => {
-    const db = getDb();
+/** Existing routes authorize the workspace before calling these two legacy signatures. */
+export function trimNode(workspaceId: string, nodeId: string, deletedAt: number, groupId: string): { trimmed: number } {
+  const result = executeTrashPlan(workspaceId, deletedAt, undefined, state => planTrim(state, nodeId, groupId, deletedAt));
+  return { trimmed: result.ok ? result.plan.nodes.filter(n => n.id === nodeId && n.deletedAt !== null).length : 0 };
+}
 
-    const x = db.prepare(
-      `SELECT id, trim_snapshot FROM nodes WHERE id = ? AND workspace_id = ?`,
-    ).get(nodeId, workspaceId) as { id: string; trim_snapshot: string | null } | undefined;
-    if (!x || !x.trim_snapshot) return { restored: false };
-
-    const snap = JSON.parse(x.trim_snapshot) as TrimSnapshot;
-
-    // Walk up: from snap.parentId, climb until we hit a live ancestor or run
-    // out. Each hop prefers the ancestor's own trim_snapshot.parentId over
-    // its current parent_node_id — that preserves the conceptual chain
-    // ("under what I was originally under, transitively") instead of the
-    // post-trim collapsed chain.
-    let targetParent: string | null = snap.parentId;
-    const seen = new Set<string>();
-    while (targetParent) {
-      if (seen.has(targetParent)) {
-        // Defensive: should never loop, but if a corrupted snapshot points
-        // back at itself, bail out and make the node a root.
-        targetParent = null;
-        break;
-      }
-      seen.add(targetParent);
-      const p = db.prepare(
-        `SELECT id, parent_node_id, deleted_at, trim_snapshot
-         FROM nodes WHERE id = ? AND workspace_id = ?`,
-      ).get(targetParent, workspaceId) as
-        | { id: string; parent_node_id: string | null; deleted_at: number | null; trim_snapshot: string | null }
-        | undefined;
-      if (!p) { targetParent = null; break; }
-      if (p.deleted_at === null) break;
-      if (p.trim_snapshot) {
-        targetParent = (JSON.parse(p.trim_snapshot) as TrimSnapshot).parentId;
-      } else {
-        // Subtree-deleted ancestor — its parent_node_id is the last known
-        // structural parent; keep climbing.
-        targetParent = p.parent_node_id;
-      }
-    }
-
-    // Apply: restore X with the resolved parent and clear all trash markers.
-    db.prepare(`UPDATE nodes
-                SET parent_node_id = ?, deleted_at = NULL, deletion_group_id = NULL, trim_snapshot = NULL
-                WHERE id = ?`)
-      .run(targetParent, nodeId);
-
-    // Re-steal: any snapshot child that's still live and currently parented
-    // to the same target parent (i.e. it slid up to where X used to be)
-    // moves back under X. Children that were trashed, purged, or reparented
-    // further by another trim stay where they are.
-    const liveStolenIds: string[] = [];
-    if (snap.childrenIds.length > 0) {
-      const childRows = db.prepare(
-        `SELECT id, parent_node_id, deleted_at
-         FROM nodes WHERE workspace_id = ? AND id IN (${snap.childrenIds.map(() => '?').join(',')})`,
-      ).all(workspaceId, ...snap.childrenIds) as { id: string; parent_node_id: string | null; deleted_at: number | null }[];
-      for (const c of childRows) {
-        if (c.deleted_at !== null) continue;
-        if (c.parent_node_id !== targetParent) continue;
-        liveStolenIds.push(c.id);
-      }
-      if (liveStolenIds.length > 0) {
-        const ph = liveStolenIds.map(() => '?').join(',');
-        db.prepare(`UPDATE nodes SET parent_node_id = ? WHERE id IN (${ph})`)
-          .run(nodeId, ...liveStolenIds);
-      }
-    }
-
-    // Rewire edges in step with the new parent/child topology.
-    if (targetParent) {
-      db.prepare(
-        `INSERT OR IGNORE INTO edges (id, workspace_id, source_node_id, target_node_id, kind)
-         VALUES (?, ?, ?, ?, 'branch')`,
-      ).run(edgeRowId('branch', targetParent, nodeId), workspaceId, targetParent, nodeId);
-      if (liveStolenIds.length > 0) {
-        // Drop the (targetParent → stolen) bypass edges that trim added.
-        const ph = liveStolenIds.map(() => '?').join(',');
-        db.prepare(
-          `DELETE FROM edges WHERE workspace_id = ? AND source_node_id = ?
-             AND target_node_id IN (${ph}) AND kind = 'branch'`,
-        ).run(workspaceId, targetParent, ...liveStolenIds);
-      }
-    }
-    if (liveStolenIds.length > 0) {
-      const insert = db.prepare(
-        `INSERT OR IGNORE INTO edges (id, workspace_id, source_node_id, target_node_id, kind)
-         VALUES (?, ?, ?, ?, 'branch')`,
-      );
-      for (const cid of liveStolenIds) {
-        insert.run(edgeRowId('branch', nodeId, cid), workspaceId, nodeId, cid);
-      }
-    }
-
-    // Tree-root restoration: re-seat the root pointer (or recreate the row
-    // if trim dropped it because there were no live children at the time).
-    if (snap.wasTreeRoot) {
-      const tree = db.prepare('SELECT id FROM trees WHERE id = ? AND workspace_id = ?')
-        .get(snap.wasTreeRoot.treeId, workspaceId);
-      if (tree) {
-        db.prepare('UPDATE trees SET root_node_id = ? WHERE id = ?')
-          .run(nodeId, snap.wasTreeRoot.treeId);
-      } else {
-        const now = Date.now();
-        db.prepare(
-          `INSERT INTO trees (id, workspace_id, root_node_id, last_active_at, created_at)
-           VALUES (?, ?, ?, ?, ?)`,
-        ).run(snap.wasTreeRoot.treeId, workspaceId, nodeId, now, now);
-        // Trim cleared tree_id on the node when it dropped the tree (to
-        // avoid the CASCADE wiping the snapshot row). Re-bind it now.
-        db.prepare('UPDATE nodes SET tree_id = ? WHERE id = ?')
-          .run(snap.wasTreeRoot.treeId, nodeId);
-        recordStructureChange({ entity: 'tree', op: 'created', workspaceId, treeId: snap.wasTreeRoot.treeId });
-      }
-    }
-
-    recordStructureChange({
-      entity: 'node',
-      op: 'restored',
-      workspaceId,
-      nodeId,
-      ...(snap.wasTreeRoot ? { treeId: snap.wasTreeRoot.treeId } : {}),
-    });
-    return { restored: true };
+export function restoreTrimmedNode(workspaceId: string, nodeId: string): { restored: boolean } {
+  const at = Date.now();
+  const result = executeTrashPlan(workspaceId, at, undefined, state => {
+    const node = state.nodes.find(n => n.id === nodeId);
+    if (!node?.trimSnapshot || !node.groupId) return { ok: false, reason: 'invalid_operation' };
+    return planRestoreGroup(state, node.groupId, at);
   });
+  return { restored: result.ok };
+}
+
+/** A window's operation. In cloud mode a caller without an owner is refused. */
+export function runTrashOperation(workspaceId: string, operation: TrashOperation, ownerUserId?: string): TrashPlanResult {
+  if (process.env.MICHI_CLOUD === '1' && !ownerUserId) return { ok: false, reason: 'node_missing' };
+  return executeTrashPlan(workspaceId, operation.at, ownerUserId, state => planTrashOperation(state, operation));
 }

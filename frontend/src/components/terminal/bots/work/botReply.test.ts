@@ -23,7 +23,7 @@ describe('botCards', () => {
     const cards = botCards([
       tool('1', 'open_task', home), tool('2', 'say_to_task', home), tool('3', 'task_steps', { taskId: 'norway', title: 'Norway' }),
       tool('4', 'create_routine', { jobId: 'j1', name: 'Morning fares', schedule: { kind: 'cron', expression: '0 8 * * *' } }),
-    ]);
+    ], 'n');
     expect(cards.map((card) => (card.kind === 'task' ? card.task.taskId : card.jobId))).toEqual(['home', 'norway', 'j1']);
   });
 
@@ -31,7 +31,12 @@ describe('botCards', () => {
     expect(botCards([
       tool('1', 'open_task', home, { status: 'running' }), tool('2', 'open_task', home, { status: 'failed' }),
       tool('3', 'open_task', home, { output: 'No such workspace' }), tool('4', 'task_finish', home),
-    ])).toEqual([]);
+    ], 'n')).toEqual([]);
+  });
+
+  it('names a task as this window does when the conversation is another machine’s: its tools only know their own ids', () => {
+    const cards = botCards([tool('1', 'open_task', home)], 'remote:dev:n1');
+    expect(cards.map((card) => (card.kind === 'task' ? card.task.taskId : null))).toEqual(['remote:dev:home']);
   });
 });
 

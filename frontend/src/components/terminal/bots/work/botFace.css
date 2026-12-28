@@ -1,5 +1,6 @@
 /* A Bot's face (BotFace.tsx): one shape in the Bot's hue, its eyes cut out by
-   a mask, in which black is the hole. The built-in Michi is in the ink. */
+   a mask, in which black is the hole. The built-in Michi is in the ink. A mark
+   sits in a hole of its own, in the hues of workGlyph.css. */
 .bot-face { display: block; flex: none; overflow: visible; color: var(--term-fg); }
 .bot-face[data-hue='0'] { color: var(--term-bot-1); }
 .bot-face[data-hue='1'] { color: var(--term-bot-2); }
@@ -17,3 +18,14 @@
 @keyframes bot-face-blink {
   50% { transform: scaleY(0.08); }
 }
+
+.bot-face__mark { fill: none; stroke-width: 6; transform-box: fill-box; transform-origin: center; }
+.bot-face__mark[data-mark='needs'] { fill: var(--term-waiting); }
+.bot-face__mark[data-mark='waiting'] { stroke: var(--term-faint); stroke-width: 5; stroke-dasharray: 8 7.08; }
+.bot-face__mark[data-mark='working'] {
+  stroke: var(--term-run);
+  stroke-linecap: round;
+  stroke-dasharray: 50 26;
+  animation: tspin var(--t-loop-fast) linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .bot-face__mark[data-mark='working'] { animation: none; } }

@@ -645,7 +645,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -675,7 +675,6 @@
                       "notifications",
                       "notificationSounds",
                       "trashTTLDays",
-                      "digestEnabled",
                       "enableKiroSidecarTitles",
                       "enableFollowUps",
                       "followUpCount",
@@ -1346,7 +1345,7 @@
       },
       {
         "name": "inspect_pane",
-        "description": "Inspect one pane (a chat thread, digest, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime binding, and a short latest-output preview. Read-only; does not load full conversation history — use read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run instead of the most recent one; an executionRef names its own pane, so paneId/nodeId/runId may then be omitted.",
+        "description": "Inspect one pane (a chat thread, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime binding, and a short latest-output preview. Read-only; does not load full conversation history — use read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run instead of the most recent one; an executionRef names its own pane, so paneId/nodeId/runId may then be omitted.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1356,7 +1355,7 @@
             },
             "nodeId": {
               "type": "string",
-              "description": "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
+              "description": "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
             },
             "runId": {
               "type": "string",
@@ -1469,7 +1468,7 @@
       },
       {
         "name": "list_panes",
-        "description": "List panes (chat threads, digests, artifacts, Agent Runs, and open UI surfaces) in the caller's own workspace — never another workspace or backend. scope='open' (default) lists only panes a renderer currently reports as open; scope='all' lists every permitted persistent object plus still-open surfaces. Returns compact summaries (title, activity, latest execution outcome, how many views have it open) — NOT output content; use inspect_pane/read_pane_output for that. includeArchived defaults false. Use cursor from a prior call's nextCursor to page through the rest.",
+        "description": "List panes (chat threads, artifacts, Agent Runs, and open UI surfaces) in the caller's own workspace — never another workspace or backend. scope='open' (default) lists only panes a renderer currently reports as open; scope='all' lists every permitted persistent object plus still-open surfaces. Returns compact summaries (title, activity, latest execution outcome, how many views have it open) — NOT output content; use inspect_pane/read_pane_output for that. includeArchived defaults false. Use cursor from a prior call's nextCursor to page through the rest.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1482,7 +1481,6 @@
               "enum": [
                 "chat",
                 "agent-run",
-                "digest",
                 "artifact",
                 "launcher",
                 "files",
@@ -1536,7 +1534,7 @@
             },
             "nodeId": {
               "type": "string",
-              "description": "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
+              "description": "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
             },
             "runId": {
               "type": "string",
@@ -3042,7 +3040,7 @@
       },
       {
         "name": "inspect_pane",
-        "description": "Inspect one pane (a chat thread, digest, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime binding, and a short latest-output preview. Read-only; does not load full conversation history — use read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run instead of the most recent one; an executionRef names its own pane, so paneId/nodeId/runId may then be omitted.",
+        "description": "Inspect one pane (a chat thread, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime binding, and a short latest-output preview. Read-only; does not load full conversation history — use read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run instead of the most recent one; an executionRef names its own pane, so paneId/nodeId/runId may then be omitted.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3052,7 +3050,7 @@
             },
             "nodeId": {
               "type": "string",
-              "description": "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
+              "description": "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
             },
             "runId": {
               "type": "string",
@@ -3349,7 +3347,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3379,7 +3377,6 @@
                       "notifications",
                       "notificationSounds",
                       "trashTTLDays",
-                      "digestEnabled",
                       "enableKiroSidecarTitles",
                       "enableFollowUps",
                       "followUpCount",
@@ -3663,7 +3660,7 @@
       },
       {
         "name": "list_panes",
-        "description": "List one workspace's panes (chat threads, digests, artifacts, Agent Runs and open UI surfaces); workspaceId is a workspace id from list_workspaces, never a thread (\"t-...\") or node id. scope='open' (default) lists only panes a window reports as open; scope='all' lists every pane. Returns compact summaries (title, activity, latest execution outcome, how many views have it open), not output; use inspect_pane / read_pane_output for that. includeArchived defaults false. Use cursor from a prior call's nextCursor to page.",
+        "description": "List one workspace's panes (chat threads, artifacts, Agent Runs and open UI surfaces); workspaceId is a workspace id from list_workspaces, never a thread (\"t-...\") or node id. scope='open' (default) lists only panes a window reports as open; scope='all' lists every pane. Returns compact summaries (title, activity, latest execution outcome, how many views have it open), not output; use inspect_pane / read_pane_output for that. includeArchived defaults false. Use cursor from a prior call's nextCursor to page.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3680,7 +3677,6 @@
               "enum": [
                 "chat",
                 "agent-run",
-                "digest",
                 "artifact",
                 "launcher",
                 "files",
@@ -3727,7 +3723,7 @@
       },
       {
         "name": "inspect_pane",
-        "description": "Inspect one pane (a chat thread, digest, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime binding, and a short latest-output preview. Read-only; does not load full conversation history — use read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run instead of the most recent one; an executionRef names its own pane, so paneId/nodeId/runId may then be omitted. Works in every workspace.",
+        "description": "Inspect one pane (a chat thread, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime binding, and a short latest-output preview. Read-only; does not load full conversation history — use read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run instead of the most recent one; an executionRef names its own pane, so paneId/nodeId/runId may then be omitted. Works in every workspace.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3737,7 +3733,7 @@
             },
             "nodeId": {
               "type": "string",
-              "description": "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
+              "description": "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
             },
             "runId": {
               "type": "string",
@@ -3860,7 +3856,7 @@
             },
             "nodeId": {
               "type": "string",
-              "description": "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
+              "description": "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
             },
             "runId": {
               "type": "string",
@@ -4609,7 +4605,7 @@
             },
             "pageId": {
               "type": "string",
-              "description": "The page the user is on (from the Spaces context), so the conversation's progress card shows there."
+              "description": "The page the user is on (from the Spaces context), recorded as the conversation's page of origin."
             }
           },
           "required": [
@@ -6400,7 +6396,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6430,7 +6426,6 @@
                       "notifications",
                       "notificationSounds",
                       "trashTTLDays",
-                      "digestEnabled",
                       "enableKiroSidecarTitles",
                       "enableFollowUps",
                       "followUpCount",
@@ -7721,7 +7716,7 @@
       },
       {
         "name": "inspect_pane",
-        "description": "Inspect one pane (a chat thread, digest, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime binding, and a short latest-output preview. Read-only; does not load full conversation history — use read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run instead of the most recent one; an executionRef names its own pane, so paneId/nodeId/runId may then be omitted.",
+        "description": "Inspect one pane (a chat thread, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime binding, and a short latest-output preview. Read-only; does not load full conversation history — use read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run instead of the most recent one; an executionRef names its own pane, so paneId/nodeId/runId may then be omitted.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7731,7 +7726,7 @@
             },
             "nodeId": {
               "type": "string",
-              "description": "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
+              "description": "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
             },
             "runId": {
               "type": "string",
@@ -7860,7 +7855,7 @@
       },
       {
         "name": "list_panes",
-        "description": "List panes (chat threads, digests, artifacts, Agent Runs, and open UI surfaces) in the caller's own workspace — never another workspace or backend. scope='open' (default) lists only panes a renderer currently reports as open; scope='all' lists every permitted persistent object plus still-open surfaces. Returns compact summaries (title, activity, latest execution outcome, how many views have it open) — NOT output content; use inspect_pane/read_pane_output for that. includeArchived defaults false. Use cursor from a prior call's nextCursor to page through the rest.",
+        "description": "List panes (chat threads, artifacts, Agent Runs, and open UI surfaces) in the caller's own workspace — never another workspace or backend. scope='open' (default) lists only panes a renderer currently reports as open; scope='all' lists every permitted persistent object plus still-open surfaces. Returns compact summaries (title, activity, latest execution outcome, how many views have it open) — NOT output content; use inspect_pane/read_pane_output for that. includeArchived defaults false. Use cursor from a prior call's nextCursor to page through the rest.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7873,7 +7868,6 @@
               "enum": [
                 "chat",
                 "agent-run",
-                "digest",
                 "artifact",
                 "launcher",
                 "files",
@@ -7935,7 +7929,7 @@
             },
             "nodeId": {
               "type": "string",
-              "description": "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
+              "description": "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
             },
             "runId": {
               "type": "string",
@@ -9625,7 +9619,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -9655,7 +9649,6 @@
                       "notifications",
                       "notificationSounds",
                       "trashTTLDays",
-                      "digestEnabled",
                       "enableKiroSidecarTitles",
                       "enableFollowUps",
                       "followUpCount",
@@ -10304,7 +10297,7 @@
       },
       {
         "name": "inspect_pane",
-        "description": "Inspect one pane (a chat thread, digest, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime binding, and a short latest-output preview. Read-only; does not load full conversation history — use read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run instead of the most recent one; an executionRef names its own pane, so paneId/nodeId/runId may then be omitted.",
+        "description": "Inspect one pane (a chat thread, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime binding, and a short latest-output preview. Read-only; does not load full conversation history — use read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run instead of the most recent one; an executionRef names its own pane, so paneId/nodeId/runId may then be omitted.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -10314,7 +10307,7 @@
             },
             "nodeId": {
               "type": "string",
-              "description": "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
+              "description": "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
             },
             "runId": {
               "type": "string",
@@ -10427,7 +10420,7 @@
       },
       {
         "name": "list_panes",
-        "description": "List panes (chat threads, digests, artifacts, Agent Runs, and open UI surfaces) in the caller's own workspace — never another workspace or backend. scope='open' (default) lists only panes a renderer currently reports as open; scope='all' lists every permitted persistent object plus still-open surfaces. Returns compact summaries (title, activity, latest execution outcome, how many views have it open) — NOT output content; use inspect_pane/read_pane_output for that. includeArchived defaults false. Use cursor from a prior call's nextCursor to page through the rest.",
+        "description": "List panes (chat threads, artifacts, Agent Runs, and open UI surfaces) in the caller's own workspace — never another workspace or backend. scope='open' (default) lists only panes a renderer currently reports as open; scope='all' lists every permitted persistent object plus still-open surfaces. Returns compact summaries (title, activity, latest execution outcome, how many views have it open) — NOT output content; use inspect_pane/read_pane_output for that. includeArchived defaults false. Use cursor from a prior call's nextCursor to page through the rest.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -10440,7 +10433,6 @@
               "enum": [
                 "chat",
                 "agent-run",
-                "digest",
                 "artifact",
                 "launcher",
                 "files",
@@ -10494,7 +10486,7 @@
             },
             "nodeId": {
               "type": "string",
-              "description": "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
+              "description": "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given."
             },
             "runId": {
               "type": "string",

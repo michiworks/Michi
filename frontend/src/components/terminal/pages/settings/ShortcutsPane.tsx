@@ -10,12 +10,11 @@ import { kbd } from '../../../../lib/platform';
 import { useCompanionName } from '../../../../state/companion/companionName';
 import { PROFILE_PAGE_ENABLED } from '../../../../state/featureFlags';
 import { KEYMAP_COMMANDS, assignChord, browserOwns, keymapCommand, keymapLabel, reservedChord, useKeymap, type KeymapCommand, type KeymapCommandId, type ResolvedKeymap } from '../../../../state/keymap';
-import { useDigestEnabled, usePrefsContext } from '../../../../state/prefs';
+import { usePrefsContext } from '../../../../state/prefs';
 import { AlertCircleIcon, GlobeIcon, LockIcon, RefreshIcon } from '../../icons';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 
-/** `digest` bindings are listed only while Settings › Digest is on. */
-type Binding = { keys: string; label: string; chord?: Chord; digest?: true };
+type Binding = { keys: string; label: string; chord?: Chord };
 type Group = { title: string; bindings: Binding[] };
 const KEYMAP_GROUPS = ['navigation', 'panes', 'threads', 'agent'] as const;
 const GROUP_TITLES = { navigation: 'Navigation', panes: 'Panes', threads: 'Threads' };
@@ -59,7 +58,7 @@ export function shortcutGroups(name: string): Group[] {
     ...KEYMAP_GROUPS.map(group => ({
       title: group === 'agent' ? name : GROUP_TITLES[group],
       bindings: KEYMAP_COMMANDS.filter(command => command.group === group && visibleInBuild(command)).map(command => ({
-        label: keymapLabel(command, name), keys: command.default ? formatChord(command.default) : '', digest: 'digest' in command ? command.digest : undefined,
+        label: keymapLabel(command, name), keys: command.default ? formatChord(command.default) : '',
       })),
     })),
     ...FIXED_GROUPS,
@@ -216,7 +215,6 @@ function KeymapRow({ command, keymap, name }: { command: KeymapCommand & { id: K
 
 export function ShortcutsPane() {
   const name = useCompanionName();
-  const digestEnabled = useDigestEnabled();
   const context = usePrefsContext();
   const keymap = useKeymap();
   return (
@@ -226,7 +224,7 @@ export function ShortcutsPane() {
         <button type="button" className="t-text-btn" onClick={() => context?.setPref('keybindings', {})}>Reset all</button>
       </div>}
       {KEYMAP_GROUPS.map(group => <SettingsSection key={group} title={group === 'agent' ? name : GROUP_TITLES[group]}>
-        {KEYMAP_COMMANDS.filter(command => command.group === group && visibleInBuild(command) && (digestEnabled || !('digest' in command))).map(command =>
+        {KEYMAP_COMMANDS.filter(command => command.group === group && visibleInBuild(command)).map(command =>
           <KeymapRow key={command.id} command={command} keymap={keymap} name={name} />)}
       </SettingsSection>)}
       {FIXED_GROUPS.map((g) => (

@@ -7,5 +7,4 @@ export function useSpacesSourceNav() { return SOURCE_NAV; }
 
 export { default as NativePageDocument } from '../NativePageDocument';
 export { openNewChatSheet, type SpaceConversationScope } from '../../../../state/spaceConversations/store';
-export { useSpaceConversationBadges } from '../../../../state/spaceConversations/watcher';
-export { NewChatSheetSlot, PageProgressCards, SpaceProgressCardList } from '../conversation/SpaceConversationSlot';
+export { NewChatSheetSlot } from '../conversation/SpaceConversationSlot';

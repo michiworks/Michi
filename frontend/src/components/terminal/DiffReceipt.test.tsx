@@ -58,7 +58,7 @@ describe('DiffReceipt', () => {
       </ToolPathRootsContext.Provider>,
     );
     fireEvent.click(screen.getByTestId('diff-receipt-header'));
-    const names = screen.getAllByTestId('diff-receipt-file').map((row) => row.textContent!.replace(/^·/, ''));
+    const names = screen.getAllByTestId('diff-receipt-file').map((row) => row.textContent);
     expect(names).toEqual([a, b, 'Michi/…/b/y.ts']);
   });
 
@@ -90,6 +90,40 @@ describe('DiffReceipt', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain('/repo/src/a.ts');
     expect(rows.every((r) => !r.textContent?.includes('+0') && !r.textContent?.includes('−0'))).toBe(true);
+  });
+
+  it('opened, stands on one ground, each file with its lines and their share in five squares', async () => {
+    const lines = (n: number, word: string) => Array.from({ length: n }, (_, i) => `${word} ${i}`).join('\n');
+    const edit = (path: string, added: number, removed: number) => tool('Edit', { file_path: path, old_string: lines(removed, 'old'), new_string: lines(added, 'new') });
+    render(<DiffReceipt workspaceId="ws1" message={msg([
+      edit('a.ts', 6, 2), edit('b.ts', 5, 5), edit('c.ts', 200, 1), tool('Write', { path: 'd.ts', content: 'x' }),
+      tool('Edit', {}, { inputJson: undefined, detail: 'Edit: e.ts' }),
+    ])} />);
+    const receipt = screen.getByTestId('diff-receipt');
+    const header = screen.getByTestId('diff-receipt-header');
+    expect(receipt.className).not.toContain('chat-ground');
+    fireEvent.click(header);
+    expect(receipt.className).toContain('chat-ground');
+    const rows = screen.getAllByTestId('diff-receipt-file');
+    expect(rows.map((row) => row.textContent)).toEqual(['a.ts+6 −2', 'b.ts+5 −5', 'c.ts+200 −1', 'd.ts+1 −0', 'e.ts']);
+    expect(rows.map((row) => Array.from(row.querySelectorAll<HTMLElement>('i'), (square) => square.dataset.kind![0]).join(''))).toEqual(['aaadr', 'aaddr', 'aaaad', 'aaaaa', '']);
+    fireEvent.click(header);
+    expect(receipt.className).not.toContain('chat-ground');
+    await waitFor(() => expect(screen.queryByTestId('diff-receipt-file')).toBeNull());
+  });
+
+  it('lists six files, then the rest in place, with the focus on the first of them', async () => {
+    const m = msg(Array.from({ length: 9 }, (_, i) => tool('write', { path: `f${i}.ts`, content: 'x' })));
+    render(<DiffReceipt message={m} workspaceId="ws1" />);
+    fireEvent.click(screen.getByTestId('diff-receipt-header'));
+    expect(screen.getAllByTestId('diff-receipt-file')).toHaveLength(6);
+    fireEvent.click(screen.getByRole('button', { name: '3 more' }));
+    const rows = screen.getAllByTestId('diff-receipt-file');
+    expect(rows.map((row) => row.querySelector('.diff-receipt__name')!.textContent)).toEqual(Array.from({ length: 9 }, (_, i) => `f${i}.ts`));
+    expect(document.activeElement).toBe(rows[6]);
+    expect(screen.queryByRole('button', { name: /more$/ })).toBeNull();
+    fireEvent.click(rows[8]);
+    expect(await screen.findByRole('dialog', { name: 'Diff: f8.ts' })).toBeTruthy();
   });
 
   it('clicking a file opens the diff modal and fetches the diff', async () => {

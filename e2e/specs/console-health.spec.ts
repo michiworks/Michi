@@ -13,7 +13,12 @@ test('local boot, fonts, drawers and optional pages do not produce console error
     if (response.status() >= 400) issues.push(`${response.status()} ${response.url()}`);
   });
   page.on('request', request => requests.push(new URL(request.url()).pathname));
-  await installMockApi(page);
+  await installMockApi(page, { custom: async (route) => {
+    // Settings asks for it at once; automatic memory as a new install has it.
+    if (new URL(route.request().url()).pathname !== '/api/memory-extraction/status') return false;
+    await route.fulfill({ json: { enabled: true, paused: true, lastRunAt: null, lastError: null, todayTokens: 0, dailyTokenLimit: null } });
+    return true;
+  } });
   await bootWithWorkspace(page, 'Console regression');
 
   // Load every declared family/weight, including choices that are not active.

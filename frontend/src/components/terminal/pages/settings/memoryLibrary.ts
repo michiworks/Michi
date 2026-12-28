@@ -1,5 +1,6 @@
 import type { MemoryRecord, MemoryScope } from 'michi-shared';
 import type { MemoryProfileLine } from '../../../../services/api/memories';
+import { largestParts, type SummaryPart } from './summaryParts';
 
 /**
  * How Settings › Memory › Your memories arranges the memories: by where they
@@ -63,6 +64,30 @@ export function shelvesOf(records: readonly MemoryRecord[]): MemoryShelf[] {
     };
   });
   return result.sort((a, b) => Number(b.scope.kind === 'user') - Number(a.scope.kind === 'user') || newestFirst(a, b));
+}
+
+/** The topics Settings › Memory names in its bar; the rest are Other. */
+const NAMED_TOPICS = 5;
+
+/**
+ * What the memories are about, for the bar on Settings › Memory: the largest
+ * topics, a name counted once wherever it applies, then Other for the rest
+ * and for the memories without a topic.
+ */
+export function topicParts(records: readonly MemoryRecord[]): SummaryPart[] {
+  const topics = new Map<string, SummaryPart>();
+  let loose = 0;
+  for (const record of [...records].sort(newestFirst)) {
+    const name = topicOf(record);
+    const key = fold(name);
+    // A topic that is itself called Other would read as a second Other.
+    if (!key || key === 'other') { loose += 1; continue; }
+    const part = topics.get(key);
+    if (part) part.count += 1;
+    else topics.set(key, { key, label: name, count: 1 });
+  }
+  const { parts, other } = largestParts([...topics.values()], NAMED_TOPICS);
+  return other + loose > 0 ? [...parts, { key: '\u0000other', label: 'Other', count: other + loose }] : parts;
 }
 
 export function findTopic(shelves: readonly MemoryShelf[], key: string): MemoryTopic | null {

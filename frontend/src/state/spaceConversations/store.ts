@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-/** The Spaces page a new chat starts from: where its progress card shows. */
+/** The Spaces page a new chat starts from. */
 export interface SpaceConversationScope {
   backendConnectionId: string;
   /** The page itself; null until it has loaded. */
@@ -20,17 +20,14 @@ export interface NewChatSheetState {
   seq: number;
 }
 
-/** A start the user asked for that has no progress card on the backend yet. */
+/** A start the user asked for that the shell has not created yet. */
 export interface PendingStart {
   id: number;
   text: string;
   workspaceId: string;
-  workspaceName: string;
   backendConnectionId: string;
+  /** Recorded for Space activity once the chat exists. */
   startedFromPageId: string;
-  requestedAt: number;
-  /** The conversation, once created. Its card shows from then on. */
-  nodeId: string | null;
 }
 
 interface State {
@@ -122,15 +119,11 @@ export function setNewChatSheetWorkspace(workspaceId: string): void {
 }
 
 /** Queue the start and close the sheet; the shell-level runner creates the conversation. */
-export function requestSpaceConversation(start: Omit<PendingStart, 'id' | 'requestedAt' | 'nodeId'>): number {
+export function requestSpaceConversation(start: Omit<PendingStart, 'id'>): number {
   const id = nextId++;
   rememberWorkspace(start.workspaceId);
-  set({ ...state, sheet: null, pending: [...state.pending, { ...start, id, requestedAt: Date.now(), nodeId: null }] });
+  set({ ...state, sheet: null, pending: [...state.pending, { ...start, id }] });
   return id;
-}
-
-export function markPendingCreated(id: number, nodeId: string): void {
-  set({ ...state, pending: state.pending.map((entry) => (entry.id === id ? { ...entry, nodeId } : entry)) });
 }
 
 export function dropPending(id: number): void {

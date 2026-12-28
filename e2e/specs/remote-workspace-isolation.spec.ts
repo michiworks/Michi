@@ -31,6 +31,10 @@ test('remote gap recovery keeps the same-ID Local copy separate and never writes
     if (path === '/api/backend-connections') { await route.fulfill({ json: { connections: [connection] } }); return true; }
     if (remote && offline) { await route.fulfill({ status: 503, json: { error: 'Remote offline' } }); return true; }
     if (remote && apiPath === '/workspaces/all') { metaLoads++; await route.fulfill({ json: { workspaces: [workspace] } }); return true; }
+    if (remote && apiPath === '/persistence/capabilities') {
+      await route.fulfill({ json: { protocolVersion: 2, authoritativeTurnPersistence: true, durableNodePrerequisite: true,
+        explicitCommands: true, backgroundWorkspaceSync: false, legacySyncAccepted: true, workspaceWrites: 'v2' } }); return true;
+    }
     if (remote && apiPath === '/health') { healthyProbes++; await route.fulfill({ json: { service: 'michi-backend', status: 'healthy' } }); return true; }
     if (remote && failOneStatus && apiPath === '/agent/status') {
       failOneStatus = false;
@@ -69,7 +73,7 @@ test('remote gap recovery keeps the same-ID Local copy separate and never writes
   await page.getByRole('menuitem', { name: /^Pin/ }).click();
   const pinsTree = (write: typeof writes[number]) => (write.body as {
     commands: Array<{ type: string; payload: { id?: string; pinned_at?: number | null } }>;
-  }).commands.some(command => command.type === 'tree.upsert' && command.payload.id === 'tree-1' && typeof command.payload.pinned_at === 'number');
+  }).commands.some(command => command.type === 'tree.patch' && command.payload.id === 'tree-1' && typeof command.payload.pinned_at === 'number');
   await expect.poll(() => writes.some(write => write.remote && pinsTree(write))).toBe(true);
   expect(writes.some(write => !write.remote && pinsTree(write))).toBe(false);
   await remoteRow.getByText('Remote recovered', { exact: true }).click({ button: 'right' });

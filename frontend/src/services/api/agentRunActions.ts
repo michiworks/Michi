@@ -74,11 +74,3 @@ export async function getAgentRunChanges(identity: AgentResourceIdentity, worksp
   const query = new URLSearchParams({ workspaceId });
   return parseChanges(await responseJson(await backendFetch(`${runUrl(identity, 'changes')}?${query}`, { signal }), 'getAgentRunChanges'));
 }
-
-/** Apply puts the Run's worktree changes into the workspace's checkout; Discard drops them. */
-export async function settleAgentRunChanges(identity: AgentResourceIdentity, workspaceId: string,
-  action: 'apply' | 'discard', signal?: AbortSignal): Promise<AgentRunChanges> {
-  return parseChanges(await responseJson(await backendFetch(runUrl(identity, action), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: 1, workspaceId }), signal,
-  }), action === 'apply' ? 'applyAgentRunChanges' : 'discardAgentRunChanges'));
-}

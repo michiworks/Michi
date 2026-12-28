@@ -83,7 +83,8 @@ for (const { streaming, width } of [{ streaming: false, width: 1440 }, { streami
       node.pending_model_change = JSON.stringify({ runtimeId: 'codex', modelId: 'gpt-5.3-codex', reasoning: 'high', source: 'agent' });
       changed();
       await expect(trigger).toHaveAttribute('aria-label', /gpt-5\.3[- ]codex/i);
-      await expect(trigger.locator('.lucide-clock')).toHaveCount(1);
+      // The next model shows without a clock (0a10ca59a).
+      await expect(trigger.locator('.lucide-clock')).toHaveCount(0);
       if (streaming) await expect(trigger).not.toHaveAttribute('aria-disabled', 'true');
       await trigger.click();
       await expect(trigger).toHaveAttribute('aria-label', /High effort/);

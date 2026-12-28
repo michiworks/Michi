@@ -179,7 +179,7 @@ test('says so when the backend keeps no skills', async ({ page }) => {
   await expect(settings.getByRole('button', { name: 'New skill', exact: true })).toHaveCount(0);
 });
 
-test('a phone opens Skills from the Settings list, with New in the header and a read-only runtime skill', async ({ browser, baseURL }) => {
+test('a phone opens Skills from the Settings list, with New skill in the header and a read-only runtime skill', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {
@@ -189,7 +189,7 @@ test('a phone opens Skills from the Settings list, with New in the header and a 
     await expect(skillsRow).toContainText('1');
     await skillsRow.click();
     const header = page.getByRole('dialog', { name: 'Settings' }).locator('.ui-overlay-header');
-    await expect(header.getByRole('button', { name: 'New skill', exact: true })).toHaveText('New');
+    await expect(header.getByRole('button', { name: 'New skill', exact: true })).toHaveText('New skill');
     await row(settings, /^Claude/, 'explain').click();
     await expect(settings.getByRole('heading', { level: 1, name: 'explain' })).toBeFocused();
     await expect(settings.getByText('Read only')).toBeVisible();

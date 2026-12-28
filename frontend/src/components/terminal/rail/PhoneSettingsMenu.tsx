@@ -1,7 +1,8 @@
 import React, { useId } from 'react';
-import { ChevronRightIcon, type IconComponent } from '../icons';
+import type { IconComponent } from '../icons';
 import { useChatProjects } from '../../../state/chatStore';
 import { usePrefs } from '../../../state/prefs';
+import { useCompanionName } from '../../../state/companion/companionName';
 import { useBackendConnections } from '../../../state/useBackendConnections';
 import { useWorkflowsSettingsShown } from '../../../state/workflowScriptsAvailability';
 import { useAuthSession } from '../../../services/auth';
@@ -13,7 +14,7 @@ import { NOTIFICATION_OPTIONS } from '../pages/settings/NotificationsPane';
 import { useLibrarySkillCount } from '../pages/settings/skillsModel';
 import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsPageLabel, shownSettingsPages, type SettingsPage } from './settingsPages';
 
-type Tone = 'ok' | 'error';
+type Tone = 'ok' | 'error' | 'waiting';
 
 /** "Claude · Opus 5.5": the runtime's first word, then its model when the runtime reports one. */
 function useRuntimeSummary(): string | undefined {
@@ -68,7 +69,6 @@ function PhoneRow({ id, label, sub, icon: Icon, value, tone, status, onClick, ro
       {hasValue && <span id={valueId} className="settings-phone__value" data-tone={tone}>
         {tone && <span className="settings-phone__dot" aria-hidden="true" />}{value}
       </span>}
-      <ChevronRightIcon className="settings-phone__chevron" aria-hidden="true" />
     </button>
   );
 }
@@ -81,13 +81,19 @@ function PhoneGroup({ title, children }: { title: string; children: React.ReactN
   </>;
 }
 
+/** What the phone drawer's header says: Settings over the list, the page's name over a page. */
+export function PhoneSettingsTitle({ page }: { page: SettingsPage | null }) {
+  const name = useCompanionName();
+  return <>{page ? settingsPageLabel(page, name) : 'Settings'}</>;
+}
+
 /**
  * Settings as a phone lists it: one row per topic, grouped, each with its
  * current value, so the list says what is set before anything is opened.
  * Every row opens its page here; Skills, Trash and Archived show how many items they hold.
  * The account sits above the groups; keyboard shortcuts stay on desktop.
  */
-export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRef }: {
+export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, memoryStopped, rowRef }: {
   /** The agent's name: Settings › <name>'s row. */
   name: string;
   onOpen: (page: SettingsPage, tapped: boolean) => void;
@@ -95,6 +101,8 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRe
   history: { trash: number; archived: number };
   /** Pages upkeep needs attention: Settings › <name>'s row says so. */
   metaAgentAlert: boolean;
+  /** Learning from conversations stopped after failures: Memory's row says so. */
+  memoryStopped: boolean;
   rowRef: (id: string, button: HTMLButtonElement | null) => void;
 }) {
   const { prefs } = usePrefs();
@@ -109,6 +117,7 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRe
   const values: Partial<Record<SettingsPage, Partial<PhoneRowProps>>> = {
     runtime: { value: runtime },
     companion: metaAgentAlert ? { value: 'Needs attention', tone: 'error', status: 'needs attention' } : {},
+    memory: memoryStopped ? { value: 'Learning stopped', tone: 'waiting', status: 'learning stopped' } : {},
     skills: { value: skills || undefined },
     machines: { ...machines, status: machines.tone === 'error' ? 'connection issue' : undefined },
     appearance: { value: appearance },

@@ -70,53 +70,117 @@ describe('workflow presentation', () => {
 describe('WorkflowRunCard', () => {
   const rows = () => screen.getAllByTestId('workflow-stage-row');
 
-  it('is one row per stage with its mark and what the stage at work does, without run controls', () => {
+  const seats = (within_: HTMLElement = document.body) => within(within_).getAllByTestId('workflow-stage-seat');
+  const looks = (row: HTMLElement) => seats(row).map((seat) => seat.textContent);
+  const body = () => screen.getByTestId('workflow-stage-body');
+
+  it('is a column per stage with its agents as seats, each with its mark, without run controls', () => {
     render(<WorkflowRunCard run={run()} onOpen={vi.fn()} />);
     expect(screen.getByRole('heading', { name: 'Readonly observability probe' })).toBeTruthy();
-    expect(rows().map((row) => [row.getAttribute('data-mark'), row.querySelector('.work-row__text')?.textContent])).toEqual([
-      ['running', 'In progress: read-both'], ['pending', 'To do: combine'],
+    expect(rows().map((row) => [row.getAttribute('data-mark'), row.getAttribute('aria-label'), looks(row)])).toEqual([
+      ['running', 'read-both', ['In progress: read-alpha', 'Done: read-beta']], ['pending', 'combine', ['To do: combine']],
     ]);
-    expect(within(rows()[0]).getByTestId('workflow-now').textContent).toBe('read-alpha: Task: Read alpha.txt');
     expect(screen.queryByRole('button', { name: /^(Stop|Pause) workflow/ })).toBeNull();
     expect(screen.getByTestId('workflow-run-card').textContent).not.toMatch(/Kiro CLI|tokens/);
   });
 
-  it('opens a stage in place to its agents, and from there the run in Background work', () => {
+  it('opens a seat to one panel under the columns, and from there the run in Background work', () => {
     const onOpen = vi.fn();
     render(<WorkflowRunCard run={run()} onOpen={onOpen} />);
-    const [stage, queued] = rows();
-    // A stage with nothing to show does not open, and the card itself is no click target.
+    const [alpha, beta, queued] = seats();
+    // A step not started has nothing to open, and the card itself is no click target.
     expect(queued.tagName).toBe('DIV');
     fireEvent.click(screen.getByTestId('workflow-run-card'));
-    expect(stage.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(stage);
-    expect(stage.getAttribute('aria-expanded')).toBe('true');
-    expect(within(screen.getByRole('list', { name: 'Agents in read-both' })).getAllByTestId('workflow-stage-agent').map((line) => line.textContent)).toEqual([
-      'read-alpha: running, Task: Read alpha.txt', 'read-beta: done, BETA_MARKER=B',
-    ]);
+    expect(screen.queryByTestId('workflow-stage-body')).toBeNull();
+    fireEvent.click(alpha);
+    expect(within(body()).getByTestId('workflow-now').textContent).toBe('Task: Read alpha.txt');
+    expect(rows()[0].contains(body())).toBe(false);
+    fireEvent.click(beta);
+    expect([alpha, beta].map((seat) => seat.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
+    expect(body().textContent).toContain('BETA_MARKER=B');
     expect(onOpen).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
+    fireEvent.click(beta);
+    expect(screen.queryByTestId('workflow-stage-body')).toBeNull();
   });
 
-  it('says on its stage what it waits on the person for, with no buttons of its own', () => {
-    render(<WorkflowRunCard run={run({
-      approvals: [{
-        id: 'kiro-s-1', nodeId: 'read-alpha', title: 'Approve Write File?', requestedAt: 1,
-        options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }],
-      }],
-    })} />);
+  const approvals = [{ id: 'kiro-s-1', nodeId: 'read-alpha', title: 'Approve Write File?', requestedAt: 1, options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' as const }] }];
+
+  it('opens the seat that waits for the person and says for what, with no buttons of its own', () => {
+    render(<WorkflowRunCard run={run({ approvals })} />);
     expect(screen.getByTestId('workflow-run-card').getAttribute('aria-label')).toBe('Workflow readonly-observability-probe, needs approval');
     expect(rows()[0].getAttribute('data-mark')).toBe('waiting');
-    expect(within(rows()[0]).getByText('Waiting for you: Approve Write File?').getAttribute('data-tone')).toBe('waiting');
+    expect(seats().map((seat) => [seat.getAttribute('data-mark'), seat.getAttribute('aria-expanded')])).toEqual([['waiting', 'true'], ['done', 'false'], ['pending', null]]);
+    expect(within(body()).getByText('Waiting for you: Approve Write File?').getAttribute('data-tone')).toBe('waiting');
     expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
   });
 
-  it('says why a stage failed on its second line', () => {
+  it('opens it when the request comes later and shuts it once answered, but leaves what the person opened', () => {
+    const { rerender } = render(<WorkflowRunCard run={run()} />);
+    rerender(<WorkflowRunCard run={run({ approvals })} />);
+    expect(body().textContent).toContain('Waiting for you: Approve Write File?');
+    rerender(<WorkflowRunCard run={run()} />);
+    expect(screen.queryByTestId('workflow-stage-body')).toBeNull();
+    fireEvent.click(seats()[1]);
+    rerender(<WorkflowRunCard run={run({ approvals })} />);
+    expect(seats().map((seat) => seat.getAttribute('aria-expanded'))).toEqual(['false', 'true', null]);
+    expect(screen.getAllByTestId('workflow-stage-body')).toHaveLength(1);
+  });
+
+  it('opens the seat that failed, with why', () => {
     const nodes = run().nodes.map((node) => (node.id === 'read-both' || node.id === 'read-alpha' ? { ...node, status: 'failed' as const, error: node.id === 'read-alpha' ? 'No such file' : undefined } : node));
     render(<WorkflowRunCard run={run({ nodes })} />);
     expect(rows()[0].getAttribute('data-mark')).toBe('failed');
-    expect(within(rows()[0]).getByText('No such file').getAttribute('data-tone')).toBe('failed');
+    expect(within(body()).getByText('No such file').getAttribute('data-tone')).toBe('failed');
+  });
+
+  it('says why a stage failed or paused where none of its seats can', () => {
+    const nodes = run().nodes.map((node) => (node.id === 'read-both' ? { ...node, status: 'failed' as const, error: 'Timed out' } : node.id === 'read-alpha' ? { ...node, status: 'completed' as const } : node));
+    const { rerender } = render(<WorkflowRunCard run={run({ nodes })} />);
+    expect(screen.getByText('read-both: Timed out').getAttribute('data-tone')).toBe('failed');
+    rerender(<WorkflowRunCard run={run({ nodes: nodes.map((node) => (node.id === 'read-both' ? { ...node, status: 'completed' as const, error: undefined } : node)), status: 'paused', statusDetail: 'You paused it' })} />);
+    expect(screen.getByText('Paused: You paused it').getAttribute('data-tone')).toBe('waiting');
+  });
+
+  const phase = (id: string, status: 'completed' | 'running' | 'queued') => [
+    { id, kind: 'phase' as const, title: id, status },
+    { id: `${id}-1`, parentId: id, kind: 'agent' as const, title: `${id} one`, status, ...(status === 'completed' ? { result: `${id} is fine` } : {}) },
+  ];
+
+  it('keeps to four columns: done stages in front stand together, then the ones to come, never the one at work', () => {
+    const labels = () => within(screen.getByTestId('workflow-run-card')).getAllByRole('group').map((column) => column.getAttribute('aria-label'));
+    const done = ['s1', 's2', 's3'].flatMap((id) => phase(id, 'completed'));
+    const { rerender } = render(<WorkflowRunCard run={run({ nodes: [...done, ...phase('s4', 'running'), ...phase('s5', 'queued'), ...phase('s6', 'queued')] })} />);
+    expect(labels()).toEqual(['Done', 's4', 's5', 's6']);
+    rerender(<WorkflowRunCard run={run({ nodes: [...done, ...phase('s4', 'running'), ...['s5', 's6', 's7'].flatMap((id) => phase(id, 'queued'))] })} />);
+    expect(labels()).toEqual(['Done', 's4', 'Later']);
+    fireEvent.click(screen.getByRole('button', { name: 'Done: 3 stages' }));
+    expect(screen.getAllByTestId('workflow-folded-stage').map((line) => line.textContent)).toEqual(['s1: s1 is fine', 's2: s2 is fine', 's3: s3 is fine']);
+    fireEvent.click(screen.getByRole('button', { name: 'To do: 3 stages' }));
+    expect(screen.getAllByTestId('workflow-folded-stage').map((line) => line.textContent)).toEqual(['s5: s5 one', 's6: s6 one', 's7: s7 one']);
+  });
+
+  it('draws a stage of more than four agents as one tile of faces that opens to what waits, failed and runs', () => {
+    const state = (i: number) => (i === 1 ? 'failed' as const : i < 4 ? 'completed' as const : 'running' as const);
+    const agents = Array.from({ length: 6 }, (_, i) => ({ id: `a${i}`, parentId: 'fan', kind: 'agent' as const, title: `file ${i}`, status: state(i), ...(i === 1 ? { error: '3 tests failed' } : {}) }));
+    render(<WorkflowRunCard run={run({ nodes: [{ id: 'fan', kind: 'phase', title: 'Change each', status: 'running' }, ...agents], omittedLeaves: { fan: { completed: 8 } } })} />);
+    expect(rows()[0].textContent).toContain('11 of 14');
+    const tile = screen.getByRole('button', { name: 'In progress: Change each, 11 done, 1 failed, 2 running' });
+    expect([...tile.querySelectorAll('.wf-face')].map((face) => face.getAttribute('data-state'))).toEqual(['completed', 'failed', 'completed', 'completed', 'running', 'running']);
+    expect(tile.textContent).toBe('+8');
+    expect(tile.getAttribute('aria-expanded')).toBe('true');
+    expect(within(screen.getByRole('list', { name: 'Agents in Change each' })).getAllByRole('listitem').map((line) => line.textContent)).toEqual([
+      'file 1: failed, 3 tests failed', 'file 4: running, Working…', 'file 5: running, Working…', '3 done', '8 not listed: 8 done',
+    ]);
+  });
+
+  it('says which round a loop is on, and which attempt with why the last one did not pass', () => {
+    const loop = { id: 'gate', kind: 'loop' as const, title: 'Fix', status: 'running' as const, loop: { maxIterations: 3, onMaxIterations: 'pause' as const, until: 'green' } };
+    render(<WorkflowRunCard run={run({ nodes: [loop, { id: 'try', parentId: 'gate', kind: 'step', title: 'try', status: 'running', iteration: 1, rounds: [{ iteration: 0, status: 'failed', error: '2 tests failed' }] }] })} />);
+    expect(rows()[0].textContent).toContain('attempt 2/3');
+    fireEvent.click(seats()[0]);
+    expect(body().textContent).toContain('Attempt 2, attempt 1: 2 tests failed');
   });
 });
 

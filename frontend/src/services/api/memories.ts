@@ -19,12 +19,16 @@ import {
   type MemoryStatus,
   type MemoryUpdateRequest,
 } from 'michi-shared';
+import { backendApiBase } from '../../config/backendConnections';
+import { entityConnectionId, serverEntityId } from '../../config/backendIdentity';
 import { API_BASE_URL } from '../../config/env';
+import { backendFetch } from './backendRequest';
 import { openSseFeed } from './sseFeed';
 
 // Michi Memory on this machine's backend (backend/src/routes/memories.ts):
 // the records, the mode, the profile of the user, the guesses, the change
-// feed, and automatic memory's status (routes/memoryExtraction.ts). A conversation's
+// feed, and automatic memory's status (routes/memoryExtraction.ts). One a remote
+// Bot remembers is changed on that Bot's machine. A conversation's
 // memory setting is read from the backend that holds the conversation. A
 // backend without a route answers 404; callers show that as unavailable
 // rather than as a failure.
@@ -88,14 +92,14 @@ function isMemoryChangedEvent(value: unknown): value is MemoryChangedEvent {
     && optionalString(value.nodeId) && (value.supersedesId === undefined || value.supersedesId === null || typeof value.supersedesId === 'string');
 }
 
-async function request(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<unknown> {
+async function request(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; keepalive?: boolean; connectionId?: string } = {}): Promise<unknown> {
   const options: RequestInit = {
     ...(init.signal ? { signal: init.signal } : {}),
     ...(init.method ? { method: init.method } : {}),
     ...(init.keepalive ? { keepalive: true } : {}),
     ...(init.body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body) } : {}),
   };
-  const response = await fetch(`${API_BASE_URL}${path}`, options);
+  const response = await backendFetch(`${backendApiBase(init.connectionId)}${path}`, options, { windowIdentity: false, mapPayload: false });
   if (response.status === 204) return null;
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -151,15 +155,20 @@ export async function createMemory(input: MemoryCreateRequest): Promise<MemoryRe
   return recordOf(await request('/memories', { method: 'POST', body: input }));
 }
 
+/** Where a memory is: its id says the machine, as a remote Bot's do (state/bots/botIdentity.ts). */
+const at = (id: string) => ({ connectionId: entityConnectionId(id), path: `/memories/${encodeURIComponent(serverEntityId(id))}` });
+
 /** Rejects with a version_conflict MemoryApiError when the memory changed since `expectedVersion`. */
 export async function updateMemory(id: string, patch: MemoryUpdateRequest): Promise<MemoryRecord> {
-  return recordOf(await request(`/memories/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }));
+  const { path, connectionId } = at(id);
+  return { ...recordOf(await request(path, { method: 'PATCH', body: patch, connectionId })), id };
 }
 
 /** `keepalive`: it still goes out when the window is closing. */
 export async function deleteMemory(id: string, expectedVersion?: number, { keepalive }: { keepalive?: boolean } = {}): Promise<void> {
   const query = expectedVersion === undefined ? '' : `?expectedVersion=${expectedVersion}`;
-  await request(`/memories/${encodeURIComponent(id)}${query}`, { method: 'DELETE', keepalive });
+  const { path, connectionId } = at(id);
+  await request(`${path}${query}`, { method: 'DELETE', keepalive, connectionId });
 }
 
 /** The mode, and the one-time notice's state where the backend has it. */

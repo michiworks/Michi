@@ -2,11 +2,11 @@ import type { WorkflowTemplateLastRunV1, WorkflowTemplateShapeV1 } from 'michi-s
 import { AvatarStack, ModelAvatar } from '../../multiModel/ModelAvatar';
 import { runtimeName } from '../../workflows/RuntimeDot';
 import { formatDuration, relativePastTime } from '../../scheduled/scheduleModel';
-import { BranchIcon, CheckIcon, CloseIcon, StopIcon, UserIcon } from '../../icons';
+import { BranchIcon, CheckIcon, ChevronRightIcon, CloseIcon, StopIcon, UserIcon } from '../../icons';
 
 /**
  * What Settings › Workflows draws of a template (WorkflowTemplateShapeV1):
- * one box per `meta.phases` step with a mark per role it names, the
+ * each `meta.phases` step with a mark per role it names, the
  * runtime's letter (ModelAvatar) when meta names one and a dashed ring
  * when the run chooses it, and a diamond where you decide. Only meta is
  * drawn: how many times a step fans out and where a loop goes back to live
@@ -33,17 +33,16 @@ function RoleMark({ runtime, small }: { runtime?: string; small?: boolean }) {
   return <span aria-hidden className="wf-role-open" data-size={small ? 'sm' : undefined} />;
 }
 
-/** The card's row of steps; the card's text names the workflow, so this is decoration. */
+/** The row's steps on one line, chevrons between; the row's text names the workflow, so this is decoration. */
 export function WorkflowShapeStrip({ shape }: { shape: Shape }) {
   return (
     <ol className="wf-shape" aria-hidden="true" data-testid="workflow-shape">
       {shape.phases.map((step, index) => (
         <li key={`${index}:${step.title}`} className="wf-shape-step" data-gate={isGateStep(shape, step) ? '' : undefined}>
-          <span className="wf-shape-box">
-            {isGateStep(shape, step)
-              ? <span className="wf-gate" />
-              : <AvatarStack>{step.agents.map((role, at) => <RoleMark key={`${at}:${role}`} runtime={shape.roles[role]?.runtime} small />)}</AvatarStack>}
-          </span>
+          {index > 0 && <ChevronRightIcon size="sm" className="wf-shape-next" />}
+          {isGateStep(shape, step)
+            ? <span className="wf-gate" data-size="sm" />
+            : <AvatarStack>{step.agents.map((role, at) => <RoleMark key={`${at}:${role}`} runtime={shape.roles[role]?.runtime} small />)}</AvatarStack>}
           <span className="wf-shape-title">{isGateStep(shape, step) ? 'You' : step.title}</span>
         </li>
       ))}
@@ -119,6 +118,31 @@ export function WorkflowStepsGraph({ shape, run }: { shape: Shape; run?: Run }) 
 }
 
 const RUN_WORD: Record<Run['status'], string> = { completed: 'Done', failed: 'Failed', cancelled: 'Stopped' };
+
+/** Workflows the page's picture names; past this many, the last place says how many more. */
+const RUNS_SHOWN = 8;
+
+/** The picture's places: every workflow, or all but the last place with how many more there are. */
+export function runsShown<T>(entries: readonly T[]): { shown: readonly T[]; more: number } {
+  return entries.length <= RUNS_SHOWN ? { shown: entries, more: 0 } : { shown: entries.slice(0, RUNS_SHOWN - 1), more: entries.length - RUNS_SHOWN + 1 };
+}
+
+/** Each workflow with how its last run ended: a bar in the outcome's colour, its name, and the outcome in words. */
+export function LastRuns({ entries }: { entries: ReadonlyArray<{ key: string; name: string; lastRun?: Run }> }) {
+  const { shown, more } = runsShown(entries);
+  return (
+    <ul className="wf-runs" data-testid="workflow-last-runs">
+      {shown.map(({ key, name, lastRun }) => (
+        <li key={key} data-outcome={lastRun?.status ?? 'none'}>
+          <i aria-hidden="true" />
+          <span className="wf-runs__name" title={name}>{name}</span>
+          <span className="wf-runs__word">{lastRun ? RUN_WORD[lastRun.status] : 'Not run'}</span>
+        </li>
+      ))}
+      {more > 0 && <li className="wf-runs__more">+{more}</li>}
+    </ul>
+  );
+}
 
 /** How the last run ended: a dot and a word in its colour, when, and on the detail how long it took. */
 export function RunOutcome({ run, withDuration, now }: { run: Run; withDuration?: boolean; now?: number }) {

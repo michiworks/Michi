@@ -38,6 +38,7 @@ function raw(id: string, trees: Array<[treeId: string, rootId: string]>, extra: 
 }
 
 const quietGuards: StructureEditGuards = {
+  trashOperationsSince: () => [],
   workspaceFieldEdited: () => false,
   treeFieldEdited: () => false,
   nodeFieldEdited: () => false,

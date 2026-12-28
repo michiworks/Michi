@@ -1,11 +1,9 @@
-import type { NormalizedEvent } from "./chatEvents";
 import type { AcpAgentRuntime } from "michi-runtime/internal/adapters/kiro/AcpAgentRuntime";
 import type {
     AgentReasoning, AgentRuntime, AgentSession, ChatMessage, ExtraContext, NativeSessionDiscardResult, NewAgentSessionOptions, RuntimeSessionOwner,
 } from "../agents/types";
 import { log } from "./logger";
 import * as sessionRegistry from "../agents/sessionRegistry";
-import { normalizeWorkspaceCwd } from "../agents/tools/pathSandbox";
 import { getRuntime } from "../agents/registry";
 import { matchesSessionMcpPolicy } from 'michi-runtime/internal/core/sessionAcquisition';
 import { descriptorOf } from "michi-runtime/internal/core/descriptors";
@@ -175,10 +173,8 @@ export function primaryAgentSessionOptions(binding: PrimaryAgentBinding | null):
 }
 
 /**
- * Thin facade that brokers chat-creation requests to AcpAgentRuntime and
- * registers the resulting AgentSession with sessionRegistry. Used by
- * digestGenerator, which still takes a ChatManager handle —
- * routes/michi.ts now goes through sessionRegistry directly.
+ * Restores and releases the runtime sessions of chats. Routes reach live
+ * sessions through sessionRegistry directly.
  *
  * AcpAgentRuntime is constructed by RUNTIME_FACTORIES in server.ts; ChatManager
  * holds a reference to the registered instance instead of owning its
@@ -308,35 +304,6 @@ export class ChatManager {
             effectiveDefinition,
             profileHash: primaryProfileHash(effectiveDefinition),
         };
-    }
-
-    async newChat(
-        parentChatId?: string,
-        cwd?: string,
-        mergeContexts?: string[],
-        model?: string,
-        enableFollowUps: boolean = true,
-        contextManifest?: ExtraContext[],
-    ): Promise<string> {
-        if (!this.runtime) {
-            throw new Error("ChatManager.newChat: Kiro runtime not registered");
-        }
-        const session = await this.runtime.newSession({
-            cwd: normalizeWorkspaceCwd(cwd ?? this.defaultCwd),
-            parentChatId,
-            mergeContexts,
-            contextManifest,
-            enableFollowUps,
-            model,
-        });
-        sessionRegistry.registerSession(session);
-        return session.id;
-    }
-
-    async *sendMessage(chatId: string, userText: string): AsyncIterableIterator<NormalizedEvent> {
-        const session = sessionRegistry.getSession(chatId);
-        if (!session) throw new Error(`unknown chat: ${chatId}`);
-        yield* session.send(userText);
     }
 
     /**

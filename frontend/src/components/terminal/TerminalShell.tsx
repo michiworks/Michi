@@ -36,7 +36,7 @@ import TerminalHome from './pages/Home';
 import { useHomePreload } from './home/useHomePreload';
 import NewWorkspaceDialog from '../NewWorkspaceDialog';
 import { useDictationShortcut } from '../../hooks/useDictationShortcut';
-import { usePrefs, useDigestEnabled } from '../../state/prefs';
+import { usePrefs } from '../../state/prefs';
 import { DrawerShell } from '../ui/DrawerShell';
 import { ModalShell } from '../ui/ModalShell';
 import { buildCommands, type PageId } from '../../state/commands';
@@ -62,6 +62,7 @@ import { useReturnFromSystemWorkspace } from '../../state/assistant/userWorkspac
 import { CreateSpaceDialog, OPEN_NATIVE_PAGE_EVENT, type NativePageRoute, type OpenNativePageRoute } from './spaces/SpacesPage';
 import { SpacesSidebar, type SpacesSidebarCurrent } from './spaces/SpacesSidebar';
 import { SpaceConversationWatcher } from './spaces/conversation/SpaceConversationWatcher';
+import { CloseIcon } from './icons';
 import { MemoryNotifications } from './settings/memory/MemoryNotifications';
 import { CompanionPanelHost } from './companion/CompanionPanel';
 import { CompanionTodayLine } from './companion/CompanionTodayLine';
@@ -75,6 +76,7 @@ import { AreaRail, AreaTabs, type RailBadges } from './rail/AreaRail';
 import { useRailBadges } from './rail/useRailBadges';
 import { ScheduledSidebar } from './rail/AreaSidebars';
 import type { SettingsLevel } from './rail/SettingsMain';
+import { PhoneSettingsTitle } from './rail/PhoneSettingsMenu';
 import { openScheduledHome, requestScheduledJobDetail, setScheduledRoute, useScheduledCrumb, useScheduledRoute } from './scheduled/scheduledNav';
 import { OPEN_SETTINGS_SECTION_EVENT } from './scheduled/metaAgent/metaAgentNav';
 import { useMetaAgentOverviewSnapshot } from '../../state/metaAgent/useMetaAgentOverview';
@@ -115,7 +117,6 @@ const TerminalSpaceView = React.lazy(() => import('./spaces/SpaceView'));
 /** A choice in the drawer may land a moment after the drawer closed (a workspace loading). */
 const ROOT_CHOICE_MS = 1500;
 const TerminalMap = deferredComponent<{ onNav: (page: PageId) => void; initialView?: MapView }>(() => import('./pages/Map'), <PageLoading />);
-const TerminalDigest = React.lazy(() => import('./pages/Digest'));
 const ArtifactsDrawer = React.lazy(() => import('./ArtifactsDrawer'));
 // On a backend with unified pages, the Artifacts command opens the page picker (docs/features/unified-pages.md).
 const PagePicker = React.lazy(() => import('./pageview/PagePicker'));
@@ -155,11 +156,6 @@ export default function TerminalShell() {
   const area = areaForPage(page);
   // The view Map opens on; `key` remounts an open Map when it changes.
   const [mapStart, setMapStart] = useState<{ view: MapView; key: number }>({ view: 'graph', key: 0 });
-  // Settings › Digest. Off: the Digest page is unreachable and leaves if open.
-  const digestEnabled = useDigestEnabled();
-  useEffect(() => {
-    if (!digestEnabled && page === 'digest') setPage('dashboard');
-  }, [digestEnabled, page]);
   // Settings › Experimental › Bots. Off: the Bots area is unreachable and leaves for Conversations if open (below).
   const botModeEnabled = usePrefs().prefs.enableBotMode;
   const [spacesHome, setSpacesHome] = useState<SpacesHomeTarget>(SPACES_HOME);
@@ -241,14 +237,13 @@ export default function TerminalShell() {
   const [remoteRecoveryCut, setRemoteRecoveryCut] = useState(false);
   const openRemoteRecovery = React.useCallback(() => { setRemoteRecoveryCut(false); setRemoteRecoveryOpen(true); }, []);
   const closeRemoteRecovery = React.useCallback(() => setRemoteRecoveryOpen(false), []);
-  // Branches/Map/Digest are thread-scoped views (and Workspaces a picker): a
-  // second click on the same nav target — or a second ⌘M/⌘D/⌘O — drops back to
+  // Branches/Map are thread-scoped views (and Workspaces a picker): a
+  // second click on the same nav target — or a second ⌘M/⌘O — drops back to
   // the conversation. Fixed destination on purpose: "back" means "back to the
   // thread", not browser-style history.
   const handleNav = React.useCallback((p: PageId) => {
     // Old navigation events may still refer to the removed All threads page.
     if (p === 'threads') p = 'home';
-    if (p === 'digest' && !digestEnabled) return;
     if (p === 'bots' && !botModeEnabled) return;
     // The Overview page was folded into Map › Doc; requests for it open Doc
     // (remounting an open Map so it switches view rather than toggling shut).
@@ -268,7 +263,7 @@ export default function TerminalShell() {
       return;
     }
     setSettingsOpen(false);
-    const TOGGLE_PAGES: PageId[] = ['map', 'digest', 'workspaces'];
+    const TOGGLE_PAGES: PageId[] = ['map', 'workspaces'];
     if (p === 'spaces') {
       const route: NativePageRoute = { type: 'spaces' };
       setSpacesHome(SPACES_HOME);
@@ -276,7 +271,7 @@ export default function TerminalShell() {
       try { sessionStorage.setItem('michi.native-page-route', JSON.stringify(route)); } catch { /* optional session restore */ }
     }
     setPage((current) => (TOGGLE_PAGES.includes(p) && current === p ? 'dashboard' : p));
-  }, [digestEnabled, botModeEnabled]);
+  }, [botModeEnabled]);
   const openSpaceRoute = React.useCallback((route: NativePageRoute) => {
     setSpaceRoute(route);
     setPage(route.type === 'space' ? 'space' : 'spaces');
@@ -426,9 +421,9 @@ export default function TerminalShell() {
     location, hydrated, restore: restoreLocation, isChatLive, isScheduledJobLive, deps: navigationDeps,
   });
   const { canBack: canNavBack, canForward: canNavForward, onBack: navBack, onForward: navForward } = navigation;
-  // Map and Digest show the active workspace's thread: with the
-  // assistant's hidden workspace active they return to the user's (as Home does).
-  useReturnFromSystemWorkspace(page === 'map' || page === 'digest', activeProject, projects, selectProject);
+  // Map shows the active workspace's thread: with the
+  // assistant's hidden workspace active it returns to the user's (as Home does).
+  useReturnFromSystemWorkspace(page === 'map', activeProject, projects, selectProject);
   useLinkOpening();
   // Source links jump from Spaces to a conversation; the shell knows what Spaces
   // shows (for "Back to <page>") and how to return to it.
@@ -693,13 +688,12 @@ export default function TerminalShell() {
         'nav.home': () => { e.preventDefault(); setPage('home'); },
         'nav.dashboard': () => { e.preventDefault(); setPage('dashboard'); },
         'nav.map': () => { e.preventDefault(); handleNav('map'); },
-        'nav.digest': () => { if (digestEnabled) { e.preventDefault(); handleNav('digest'); } },
         'nav.workspaces': () => { e.preventDefault(); handleNav('workspaces'); },
       };
-      // Commands without a default, and Digest selection, run the palette's
+      // Commands without a default run the palette's
       // exact row only while offered. Build these rows lazily on the key press.
       for (const command of KEYMAP_COMMANDS) {
-        if (command.default !== null && command.id !== 'action.digest') continue;
+        if (command.default !== null) continue;
         handlers[command.id] = () => {
           const row = buildCommands(commandContext(), keymap).find(row => row.id === command.id);
           if (row) { e.preventDefault(); row.run(); }
@@ -735,11 +729,11 @@ export default function TerminalShell() {
         dispatchBotRoute({ type: 'zoom', on: false });
         return;
       }
-      // Escape exits the thread-scoped fullscreen pages back to the
+      // Escape exits the thread-scoped fullscreen Map back to the
       // conversation — same destination as the topbar's
       // ‹ back crumb. Runs after the selection branch so a first Esc on the
       // Map clears the selection and a second one leaves the page.
-      if (e.key === 'Escape' && (page === 'map' || page === 'digest')) {
+      if (e.key === 'Escape' && page === 'map') {
         e.preventDefault();
         setPage('dashboard');
         return;
@@ -753,7 +747,7 @@ export default function TerminalShell() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hydrated, keymap, commandContext, page, openPanes, slotPanes, focusedPane, zoomedPane, zoomPane, phoneLayout, tabPanes, paneItems, focusedLastMessageId, reopenCandidate, navigationDeps, activeProject?.id, newPaneOpens, focusPane, closePane, openLauncherPane, createBlankChild, selection, clearSelection, treeSelection, clearTreeSelection, selectAllTrees, prefs.sidebarCollapsed, prefs.sidebarView, setPref, handleNav, digestEnabled, navBack, navForward, canNavBack, canNavForward, remoteAuthenticationOpen, remoteRecoveryOpen, settingsOpen, projects, openTerminalPane]);
+  }, [hydrated, keymap, commandContext, page, openPanes, slotPanes, focusedPane, zoomedPane, zoomPane, phoneLayout, tabPanes, paneItems, focusedLastMessageId, reopenCandidate, navigationDeps, activeProject?.id, newPaneOpens, focusPane, closePane, openLauncherPane, createBlankChild, selection, clearSelection, treeSelection, clearTreeSelection, selectAllTrees, prefs.sidebarCollapsed, prefs.sidebarView, setPref, handleNav, navBack, navForward, canNavBack, canNavForward, remoteAuthenticationOpen, remoteRecoveryOpen, settingsOpen, projects, openTerminalPane]);
 
   useEffect(() => {
     const onEvt = () => { if (hydrated) setNewWsOpen(true); };
@@ -1170,7 +1164,6 @@ export default function TerminalShell() {
           </SpacesMetaChat>
           {page === 'dashboard' && <TerminalDashboard />}
           {page === 'map' && <LazyPage><TerminalMap key={mapStart.key} initialView={mapStart.view} onNav={handleNav} /></LazyPage>}
-          {page === 'digest' && digestEnabled && <LazyPage><TerminalDigest onNav={handleNav} /></LazyPage>}
           {page === 'workspaces' && <LazyPage><TerminalWorkspaces onNav={handleNav} /></LazyPage>}
           {page === 'workspace-manage' && (
             <LazyPage>
@@ -1216,12 +1209,14 @@ export default function TerminalShell() {
       {/* A phone's Settings fills the screen; Back (and Esc) first returns from a
           page to the list. A wider window shows Settings as a window over the app. */}
       {narrowMode ? (
-        <DrawerShell open={settingsOpen} title="Settings" width={720} motion={drawerMotion} onPresenceChange={setSettingsPresent}
+        <DrawerShell open={settingsOpen} title={<PhoneSettingsTitle page={settingsView === 'section' ? settingsPage : null} />} aria-label="Settings" width={720} motion={drawerMotion} onPresenceChange={setSettingsPresent}
           onClose={settingsStepBack ?? (() => setSettingsOpen(false))}
           onBack={settingsStepBack}
           closeControl="back"
-          headerActions={settingsView === 'section' && settingsAction ? <button type="button" className="settings-header-action"
-            aria-label={settingsAction.label} onClick={settingsAction.onClick}>{settingsAction.short ?? settingsAction.label}</button> : undefined}>
+          headerActions={settingsView === 'section' ? <>
+            {settingsAction && <button type="button" className="settings-header-action" onClick={settingsAction.onClick}>{settingsAction.label}</button>}
+            <button type="button" className="ui-overlay-close" aria-label="Close" onClick={() => setSettingsOpen(false)}><CloseIcon aria-hidden="true" /></button>
+          </> : undefined}>
           <TerminalSettingsArea page={settingsPage} onPageChange={setSettingsPage} view={settingsView} onViewChange={setSettingsView} stacked workspaceReady={hydrated} onNav={handleNav} backRef={settingsBackRef}
             onHeaderAction={setSettingsAction} />
         </DrawerShell>
@@ -1245,7 +1240,7 @@ export default function TerminalShell() {
         </React.Suspense>
       )}
       {hydrated && <SourcePopoverHost />}
-      {hydrated && <SpaceConversationWatcher page={page} />}
+      {hydrated && <SpaceConversationWatcher />}
       {hydrated && <MemoryNotifications noticeReady={prefs.onboardingCompletedAt != null && userProjectCount > 0} />}
       {hydrated && <CompanionNotifications noticeReady={prefs.onboardingCompletedAt != null} />}
       {hydrated && <BrowserTabStatus tokens={cssVars} />}

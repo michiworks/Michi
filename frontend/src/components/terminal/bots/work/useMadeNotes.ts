@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BotMadePage, BotProfile, WorkEdit } from 'michi-shared';
-import { LOCAL_BACKEND_CONNECTION_ID } from '../../../../config/backendConnections';
+import { entityConnectionId } from '../../../../config/backendIdentity';
 import { commentOnMade, fetchMadeEdits, pickEditVersion, workError } from '../../../../services/api/botWork';
 import { keep } from '../../../../state/bots/workKeep';
 import { reloadWork } from '../../../../state/bots/workStore';
@@ -9,7 +9,7 @@ import type { NoteStanding, PageBot } from '../../pageview/pageBot';
 import { useWorkSnapshot } from './useWorkSnapshot';
 
 const NO_EDITS: WorkEdit[] = [];
-const identityOf = (workspaceId: string) => ({ backendConnectionId: LOCAL_BACKEND_CONNECTION_ID, workspaceId });
+const identityOf = (workspaceId: string) => ({ backendConnectionId: entityConnectionId(workspaceId), workspaceId });
 
 /** What a page a Bot made lets its viewer do (pageview/pageBot.ts): comments go to the Bot, and what it changed for them comes back. */
 export function useMadeNotes(page: BotMadePage | null, bot: BotProfile | null): PageBot | null {
@@ -67,7 +67,7 @@ export function useMadeNotes(page: BotMadePage | null, bot: BotProfile | null): 
     stands({ state: 'sent' });
     try {
       await commentOnMade(pageId, noteId);
-      void reloadWork();
+      void reloadWork(entityConnectionId(pageId));
       return true;
     } catch (error) {
       out.current.delete(noteId);

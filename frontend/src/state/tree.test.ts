@@ -1,4 +1,4 @@
-import { activeTreeRootNodeId, buildBranchChildrenOf, buildTree, descendants, findTreeIdForNode, resolveBranchParent, storedTreeIdForNode, type TreeEdge } from './tree';
+import { activeTreeRootNodeId, buildBranchChildrenOf, buildTree, descendants, findTreeIdForNode, storedTreeIdForNode, type TreeEdge } from './tree';
 
 /** The lookup before it was indexed: a full rescan of trees and edges per call. */
 function referenceFindTreeIdForNode(nodeId: string, project: { trees: Array<{ id: string; rootNodeId: string }>; edges: readonly TreeEdge[] }): string | null {
@@ -161,33 +161,5 @@ describe('activeTreeRootNodeId', () => {
     expect(activeTreeRootNodeId(undefined)).toBeNull();
     expect(activeTreeRootNodeId({ activeTreeId: null, trees })).toBeNull();
     expect(activeTreeRootNodeId({ activeTreeId: 'archived', trees })).toBeNull();
-  });
-});
-
-describe('resolveBranchParent', () => {
-  const project = {
-    trees: [{ id: 't1', rootNodeId: 'r1' }, { id: 't2', rootNodeId: 'r2' }],
-    edges: [{ source: 'r1', target: 'a' }, { source: 'r2', target: 'b' }],
-  };
-  const nodes = {
-    r1: { kind: 'chat' }, a: { kind: 'chat' }, r2: { kind: 'chat' }, b: { kind: 'chat' },
-    gone: { kind: 'chat', deletedAt: 1 },
-    digest: { kind: 'digest', digest: { sources: ['gone', 'b', 'a'] } },
-    orphanDigest: { kind: 'digest', digest: { sources: ['gone'] } },
-    file: { kind: 'artifact' },
-  };
-
-  it('branches a chat from itself', () => {
-    expect(resolveBranchParent('a', project, nodes)).toEqual({ branchParentNodeId: 'a' });
-  });
-
-  it('branches a digest from the root of its first live source\'s thread, with the digest as context', () => {
-    expect(resolveBranchParent('digest', project, nodes)).toEqual({ branchParentNodeId: 'r2', contextFromNodeId: 'digest' });
-  });
-
-  it('refuses a digest without a live source, another kind of node, or an unknown id', () => {
-    expect(resolveBranchParent('orphanDigest', project, nodes)).toBeNull();
-    expect(resolveBranchParent('file', project, nodes)).toBeNull();
-    expect(resolveBranchParent('missing', project, nodes)).toBeNull();
   });
 });

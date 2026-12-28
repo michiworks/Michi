@@ -1,6 +1,10 @@
-import { connectionIdFromApiUrl, serverEntityId } from '../../config/backendIdentity';
+import { serverEntityId } from '../../config/backendIdentity';
 import { backendFetch } from './backendRequest';
-import { isWorkspaceStructureCursor, NODE_OUTLINE_VERSION, parseLeanNodeFields, redactRemoteLog, type ProfileActivityDay, type ProfileActivitySnapshot, type WorkspaceStructureCursor } from 'michi-shared';
+import {
+  isWorkspaceStructureCursor, NODE_OUTLINE_VERSION, parseLeanNodeFields, redactRemoteLog, TRASH_OPERATIONS_PROTOCOL, WORKSPACE_WRITES_PROTOCOL,
+  type ProfileActivityDay, type ProfileActivitySnapshot, type WorkspaceStructureCursor,
+  type TrashOperation, type WorkspaceWriteCommandType, type WorkspaceWriteRef, type WorkspaceWritesAnswer,
+} from 'michi-shared';
 import {
   activeBackendApiBase,
   backendApiBase,
@@ -63,13 +67,6 @@ export async function fetchProfileActivity(
     throw new Error('fetchProfileActivity returned a malformed snapshot');
   }
   return body;
-}
-
-export async function fetchWorkspaces(connectionId?: string): Promise<unknown[]> {
-  const res = await backendFetch(`${backendApiBase(connectionId)}/workspaces`);
-  if (!res.ok) throw new Error(`fetchWorkspaces failed: ${res.status}`);
-  const body = await res.json();
-  return body.workspaces ?? body;
 }
 
 // The structure-feed cursor each hydration read was taken at, per connection:
@@ -363,6 +360,10 @@ export interface PersistenceCapabilities {
   artifactTools?: unknown;
   /** Skipped artifact writes answered, not a failed batch ('v1'): see {@link supportsArtifactWriteAnswers}. */
   artifactWriteAnswers?: unknown;
+  /** Workspaces and trees written by create and patch ('v2'): see {@link supportsWorkspaceWrites}. */
+  workspaceWrites?: unknown;
+  /** Trims, deletions and restores taken as operations ('v1'): see {@link supportsTrashOperations}. */
+  trashOperations?: unknown;
   /** Artifacts are pages ('v1', docs/features/unified-pages.md): see {@link supportsUnifiedPages}. */
   unifiedPages?: unknown;
   /** A saved page's notes take an anchor and a done mark ('v1'): see {@link supportsPinnedNotes}. */
@@ -393,6 +394,21 @@ export function supportsPinnedNotes(capabilities: Pick<PersistenceCapabilities, 
  */
 export function supportsArtifactWriteAnswers(capabilities: Pick<PersistenceCapabilities, 'artifactWriteAnswers'> | null | undefined): boolean {
   return capabilities?.artifactWriteAnswers === 'v1';
+}
+
+/**
+ * The backend takes workspace.create / .patch and tree.create / .patch
+ * (shared/src/workspaceWrites.ts) and keeps trees' last active time itself.
+ * An older one omits the field and refuses those commands: it gets whole
+ * rows, last active time included.
+ */
+export function supportsWorkspaceWrites(capabilities: Pick<PersistenceCapabilities, 'workspaceWrites'> | null | undefined): boolean {
+  return capabilities?.workspaceWrites === WORKSPACE_WRITES_PROTOCOL;
+}
+
+/** The backend runs trims, deletions and restores itself (shared/src/trashPlan.ts). An older one gets the rows they change. */
+export function supportsTrashOperations(capabilities: Pick<PersistenceCapabilities, 'trashOperations'> | null | undefined): boolean {
+  return capabilities?.trashOperations === TRASH_OPERATIONS_PROTOCOL;
 }
 
 /**
@@ -433,7 +449,7 @@ export function fetchPersistenceCapabilities(connectionId?: string, options: { c
 
 export interface WorkspaceCommand {
   type: 'workspace.upsert' | 'tree.upsert' | 'tree.delete' | 'node.upsert' | 'node.patch'
-    | 'edge.upsert' | 'edge.delete' | 'context.upsert' | 'context.delete';
+    | 'edge.upsert' | 'edge.delete' | 'context.upsert' | 'context.delete' | WorkspaceWriteCommandType | TrashOperation['type'];
   payload: Record<string, unknown>;
 }
 
@@ -460,22 +476,34 @@ export class WorkspaceCommandsError extends Error {
 }
 
 /**
- * What a committed batch says of the artifacts it upserted and skipped:
+ * What a committed batch says it did not write. Rows, only when there are
+ * any: `existing` and `skipped` (WorkspaceWritesAnswer). Artifacts it skipped:
  * - goneContextIds: deleted (the id is tombstoned), so the sender drops them;
  * - nameTakenContextIds: written under a name another artifact holds, a
  *   stale write; they are alive, so only that write is dropped.
  * Only lists of ids are taken; an older backend sends neither (and failed a
  * batch with a taken name instead, a 500).
  */
-interface WorkspaceCommandsAnswer {
+export interface WorkspaceCommandsAnswer extends WorkspaceWritesAnswer {
   goneContextIds: string[];
   nameTakenContextIds: string[];
 }
 
-function contextIdsOf(body: unknown, field: keyof WorkspaceCommandsAnswer): string[] {
+function contextIdsOf(body: unknown, field: 'goneContextIds' | 'nameTakenContextIds'): string[] {
   const ids = body && typeof body === 'object' ? (body as Record<string, unknown>)[field] : undefined;
   if (!Array.isArray(ids)) return [];
   return ids.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 160);
+}
+
+/** The rows one of the answer's lists names; ids in renderer form (backendFetch maps these keys). */
+function writeRefsOf(body: unknown, field: keyof WorkspaceWritesAnswer): WorkspaceWritesAnswer {
+  const list = body && typeof body === 'object' ? (body as Record<string, unknown>)[field] : undefined;
+  if (!Array.isArray(list)) return {};
+  const refs = list.flatMap((ref: { workspaceId?: unknown; treeId?: unknown } | null): WorkspaceWriteRef[] => {
+    if (typeof ref?.treeId === 'string') return [{ treeId: ref.treeId }];
+    return typeof ref?.workspaceId === 'string' ? [{ workspaceId: ref.workspaceId }] : [];
+  });
+  return refs.length > 0 ? { [field]: refs } : {};
 }
 
 /**
@@ -490,7 +518,7 @@ export function workspaceCommandsBody(operationId: string, commands: readonly Wo
   return JSON.stringify({ operationId, commands, artifactIdentity: 'id' });
 }
 
-/** Commits `commands`; answers which of the artifacts they upserted the backend skipped (WorkspaceCommandsAnswer). */
+/** Commits `commands`; answers what of them the backend did not write (WorkspaceCommandsAnswer). */
 export async function applyWorkspaceCommands(
   workspaceId: string,
   operationId: string,
@@ -521,7 +549,10 @@ export async function applyWorkspaceCommands(
   // The batch committed whatever its body says: an unreadable one answers nothing skipped.
   let body: unknown = null;
   try { body = await res.json(); } catch { /* As above. */ }
-  return { goneContextIds: contextIdsOf(body, 'goneContextIds'), nameTakenContextIds: contextIdsOf(body, 'nameTakenContextIds') };
+  return {
+    goneContextIds: contextIdsOf(body, 'goneContextIds'), nameTakenContextIds: contextIdsOf(body, 'nameTakenContextIds'),
+    ...writeRefsOf(body, 'existing'), ...writeRefsOf(body, 'skipped'),
+  };
 }
 
 export async function deleteWorkspace(id: string): Promise<void> {

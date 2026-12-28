@@ -42,7 +42,6 @@ function makeActions(over: Partial<TreeMenuActions> = {}): TreeMenuActions {
     trimNode: vi.fn(),
     archiveNode: vi.fn(),
     createMergedChat: vi.fn(async () => 'm1'),
-    createDigest: vi.fn(async () => 'd1'),
     openExportPanel: vi.fn(),
     archiveTree: vi.fn(),
     focusOrOpen: vi.fn(),
@@ -132,20 +131,6 @@ describe('buildTreeContextMenu — node pin', () => {
   });
 });
 
-it('offers Digest in the multi-select menu only while Settings › Digest is on', () => {
-  const build = (digestEnabled?: boolean) => itemIds(buildTreeContextMenu({
-    targetId: 'b1',
-    project: makeProject(),
-    nodes: { r1: makeNode('r1'), b1: makeNode('b1'), b2: makeNode('b2') },
-    selection: new Set(['b1', 'b2']),
-    actions: makeActions(),
-    digestEnabled,
-  }));
-  expect(build()).not.toContain('digest');
-  expect(build()).toEqual(expect.arrayContaining(['weave', 'export']));
-  expect(build(true)).toContain('digest');
-});
-
 it('protects roots from inactive trees in single and mixed selection menus', () => {
   const project = makeProject();
   project.trees.push({ id: 't2', rootNodeId: 'r2', createdAt: 1, lastActiveAt: 1 });
@@ -171,31 +156,26 @@ describe('buildTreeContextMenu — multi-select rules', () => {
   const item = (sections: ReturnType<typeof buildTreeContextMenu>, id: string) =>
     sections.flatMap((s) => s.items).find((i) => i.id === id)!;
 
-  it('keeps the store rules by default: a streaming selection may merge and digest, a cross-thread one only digest', () => {
+  it('keeps the store rules by default: a streaming selection may merge, a cross-thread one may not', () => {
     const sections = buildTreeContextMenu({ targetId: 'b1', project: twoThreads(), nodes,
-      selection: new Set(['b1', 'b2']), actions: makeActions(), digestEnabled: true });
+      selection: new Set(['b1', 'b2']), actions: makeActions() });
     expect(item(sections, 'weave')).toMatchObject({ label: 'Merge 2 chats', disabled: true, sublabel: 'Merge needs chats from one thread.' });
-    expect(item(sections, 'digest').disabled).toBe(false);
     const same = buildTreeContextMenu({ targetId: 'b1', project: twoThreads(), nodes,
-      selection: new Set(['r1', 'b1']), actions: makeActions(), digestEnabled: true });
+      selection: new Set(['r1', 'b1']), actions: makeActions() });
     expect(item(same, 'weave').disabled).toBe(false);
     expect(item(same, 'weave').sublabel).toBeUndefined();
   });
 
-  it('refuses Merge and Digest while a selected chat streams, then across threads, when asked to', () => {
-    const rules = { requireIdle: true, requireSingleThread: true };
+  it('refuses Merge while a selected chat streams, then across threads, when asked to', () => {
+    const rules = { requireIdle: true };
     const streaming = buildTreeContextMenu({ targetId: 'b1', project: twoThreads(), nodes,
-      selection: new Set(['b1', 'b2']), actions: makeActions(), rules, digestEnabled: true });
+      selection: new Set(['b1', 'b2']), actions: makeActions(), rules });
     expect(item(streaming, 'weave')).toMatchObject({ disabled: true, sublabel: 'Wait for streaming to finish before merging.' });
-    expect(item(streaming, 'digest')).toMatchObject({
-      disabled: true, sublabel: 'Wait for streaming to finish before creating a digest.',
-    });
 
     const idle = { ...nodes, b1: makeNode('b1') };
     const crossThread = buildTreeContextMenu({ targetId: 'b1', project: twoThreads(), nodes: idle,
-      selection: new Set(['b1', 'b2']), actions: makeActions(), rules, digestEnabled: true });
+      selection: new Set(['b1', 'b2']), actions: makeActions(), rules });
     expect(item(crossThread, 'weave')).toMatchObject({ disabled: true, sublabel: 'Merge needs chats from one thread.' });
-    expect(item(crossThread, 'digest')).toMatchObject({ disabled: true, sublabel: 'Digest needs chats from one thread.' });
   });
 
   it('exports the nodes it acts on', () => {

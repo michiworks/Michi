@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PREFS, type Prefs } from '../../../../state/prefs';
 import { settingsSearchIndex } from '../../rail/settingsSearch';
+import { paneRecedeOpacity } from '../../../../hooks/usePaneShellStyle';
 import { AppearancePane } from './AppearancePane';
 import { SettingsAsideContext, SettingsLayoutContext, SettingsTargetContext } from './settingsPhone';
 
@@ -157,13 +158,37 @@ describe('Appearance focus dimming', () => {
   it('keeps multi-pane controls inert in single-page mode', () => {
     state.prefs = { ...DEFAULT_PREFS, singlePageMode: true, focusDim: 60 };
     render(<AppearancePane />);
-    for (const label of ['Dim unfocused panes', 'Dim strength', 'Pane width mode', 'Default pane width']) {
+    for (const label of ['Dim unfocused panes', 'Dim strength', 'Default pane width']) {
       expect(screen.getByText(label).closest('.settings-row')?.querySelector('[inert]')).toBeTruthy();
     }
+    const modes = within(screen.getByRole('radiogroup', { name: 'Pane width mode' })).getAllByRole('radio') as HTMLInputElement[];
+    expect(modes.map((mode) => mode.disabled)).toEqual([true, true, true]);
+    expect(screen.getByText('Pane width mode').closest('.settings-row')?.textContent).toContain('Off in single-page mode');
+  });
+
+  it('draws the second pane as far back as the panes themselves go', () => {
+    for (const focusDim of [20, 80]) {
+      state.prefs = { ...DEFAULT_PREFS, focusDim };
+      const { unmount } = render(<AppearancePane />);
+      expect((screen.getByTestId('dim-figure').querySelector('i') as HTMLElement).style.opacity).toBe(String(paneRecedeOpacity(focusDim)));
+      unmount();
+    }
+    expect(paneRecedeOpacity(80)).toBeGreaterThan(paneRecedeOpacity(20));
   });
 });
 
 describe('Appearance pane width modes', () => {
+  it('offers the three modes as one radio group, the chosen one checked', () => {
+    state.prefs = { ...DEFAULT_PREFS, paneWidthMode: 'half' };
+    render(<AppearancePane />);
+    const radio = (name: string) => screen.getByRole('radio', { name }) as HTMLInputElement;
+    const all = [radio('Fixed width'), radio('Half viewport'), radio('Half at 2, fixed at 3+')];
+    expect(all.map((mode) => mode.checked)).toEqual([false, true, false]);
+    // One name: the browser gives them one Tab stop and the arrow keys.
+    expect(new Set(all.map((mode) => mode.name)).size).toBe(1);
+    fireEvent.click(all[2]);
+    expect(setPref).toHaveBeenCalledExactlyOnceWith('paneWidthMode', 'adaptive');
+  });
 
   it('uses the reading width default without rounding it to a 20px step', () => {
     render(<AppearancePane />);

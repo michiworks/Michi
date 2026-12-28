@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { WORK_LIMITS, suggestionsOf, taskGroups, taskMap, topTask, type BotsSnapshot, type WorkSuggestion, type WorkTaskDto } from 'michi-shared';
 import { toast } from 'sonner';
+import { entityConnectionId } from '../../../../config/backendIdentity';
 import { useNow } from '../../../../hooks/useNow';
 import { isImeComposing } from '../../../../lib/ime';
 import { botRouteZoomed, dispatchBotRoute, useBotRoute } from '../../../../state/bots/botRoute';
@@ -39,7 +40,7 @@ const openQuestions = (snapshot: BotsSnapshot, task: WorkTaskDto) =>
  */
 export function BotTasksView({ botId }: { botId: string }) {
   const live = useWorkSnapshot();
-  const status = useWorkStatus();
+  const status = useWorkStatus(botId);
   const at = useNow(60_000);
   const route = useBotRoute();
   const root = useRef<HTMLElement>(null);
@@ -132,7 +133,7 @@ export function BotTasksView({ botId }: { botId: string }) {
         <button type="button" className="bot-tasks__tab bot-tasks__every" aria-pressed={every} onClick={() => setEvery(!every)}>Every Bot</button>
       </div>
       <div className="bot-tasks__scroll term-scrollbar">
-        {!snapshot.bots.length ? (
+        {!snapshot.bots.some((bot) => entityConnectionId(bot.id) === entityConnectionId(botId)) ? (
           status === 'error' ? <p className="bot-tasks__empty" role="alert">Couldn’t load tasks. <Button size="sm" onClick={() => { void reloadWork(); }}>Retry</Button></p>
             : <SkeletonList label="Loading tasks…" onRetry={() => { void reloadWork(); }} />
         ) : tab === 'scheduled' ? <Scheduled key={scope ?? ''} botIds={every ? snapshot.bots.map((bot) => bot.id) : [botId]} face={face} /> : (

@@ -35,19 +35,19 @@ export function saveTree(tree: TreeRow, userId?: string): void {
   }
   // Tombstone guard — refuse to revive trees inside a purged workspace.
   if (isWorkspaceTombstoned(tree.workspace_id)) return;
-  const existing = getDb().prepare('SELECT workspace_id, name, archived_at FROM trees WHERE id = ?')
-    .get(tree.id) as { workspace_id: string; name: string | null; archived_at: number | null } | undefined;
+  const existing = getDb().prepare('SELECT workspace_id, name, archived_at, pinned_at, root_node_id FROM trees WHERE id = ?')
+    .get(tree.id) as { workspace_id: string; name: string | null; archived_at: number | null; pinned_at: number | null; root_node_id: string } | undefined;
   getDb().prepare(`
     INSERT INTO trees (id, workspace_id, root_node_id, name, archived_at, pinned_at, last_active_at, created_at, rev)
     VALUES (@id, @workspace_id, @root_node_id, @name, @archived_at, @pinned_at, @last_active_at, @created_at, @rev)
     ON CONFLICT(id) DO UPDATE SET
       root_node_id=excluded.root_node_id, name=excluded.name,
       archived_at=excluded.archived_at, pinned_at=excluded.pinned_at,
-      last_active_at=excluded.last_active_at,
+      last_active_at=MAX(trees.last_active_at, excluded.last_active_at),
       rev=COALESCE(excluded.rev, trees.rev)
   `).run({ name: null, archived_at: null, pinned_at: null, rev: null, ...tree });
   // An upsert never moves a tree: the stored workspace stands.
-  recordTreeRowChange(existing ?? null, { ...tree, workspace_id: existing?.workspace_id ?? tree.workspace_id });
+  recordTreeRowChange(existing ?? null, { name: null, archived_at: null, pinned_at: null, ...tree, workspace_id: existing?.workspace_id ?? tree.workspace_id });
 }
 
 export function deleteTree(id: string, userId?: string): void {

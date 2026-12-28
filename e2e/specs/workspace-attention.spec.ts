@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { installMockApi, sseBody, type SseEvent } from '../fixtures/mockApi';
-import { openThreadView } from '../fixtures/shell';
+import { openMap } from '../fixtures/shell';
 
 const evidenceDir = '/tmp/michi-improvements-2026-10-24';
 
@@ -148,9 +148,9 @@ test('file pane restores its reading position after leaving the dashboard and re
   await page.mouse.wheel(0, 900);
   await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(300);
   const before = await scroller.evaluate(el => el.scrollTop);
-  await openThreadView(page, 'map');
+  await openMap(page);
   await expect(filePane).toHaveCount(0);
-  await openThreadView(page, 'map');
+  await openMap(page);
   await expect(filePane).toHaveAttribute('data-pane-id', paneId!);
   await expect(filePane.getByRole('heading', { name: 'Reading section 0', exact: true })).toHaveCount(1);
   await expect.poll(() => scroller.evaluate((el, before) => Math.abs(el.scrollTop - before), before)).toBeLessThan(2);

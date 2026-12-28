@@ -38,7 +38,7 @@ export function DisclosureChevron({ open, style }: { open: boolean; style?: Reac
 }
 
 /** Clickable list row. Hover lifts background to --term-alt unless `active`.
- *  Use for sidebar nav items, thread rows, structure-tree rows, digest entries,
+ *  Use for sidebar nav items, thread rows, structure-tree rows,
  *  settings options, and palette swatches. */
 export function Row({
   active = false,
@@ -50,7 +50,7 @@ export function Row({
   return <div className={cls} {...rest}>{children}</div>;
 }
 
-/** Bordered button — hover lifts background. For topbar map / digest buttons,
+/** Bordered button — hover lifts background. For the topbar map button,
  *  retry, reset. */
 export function BorderBtn({
   className,
@@ -142,36 +142,6 @@ export function RowKebab({
         <MoreIcon />
       </button>
       </HoverTip>
-    </span>
-  );
-}
-
-/** Bordered tag used for status labels, in its state's colour. */
-export function Tag({
-  color = 'var(--term-mid)',
-  bg = 'transparent',
-  strong = false,
-  children,
-}: {
-  color?: string;
-  bg?: string;
-  strong?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <span
-      className="t-tag"
-      style={{
-        fontFamily: 'var(--ui-font)',
-        fontSize: 'var(--fs-xs)',
-        padding: '2px 6px',
-        border: `1px solid ${color}`,
-        color,
-        background: bg,
-        fontWeight: strong ? 700 : 500,
-      }}
-    >
-      {children}
     </span>
   );
 }

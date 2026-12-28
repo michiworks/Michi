@@ -10,9 +10,8 @@
 @media (hover: hover) { .mobile-pane-trigger:hover { background: var(--term-hover-bg, var(--term-alt)); } }
 .mobile-pane-trigger:disabled { opacity: .5; cursor: not-allowed; }
 .mobile-pane-trigger:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.mobile-pane-icon, .mobile-pane-chevron, .mobile-pane-tiles [data-unread] { position: relative; display: inline-flex; }
+.mobile-pane-icon, .mobile-pane-chevron { position: relative; display: inline-flex; }
 .mobile-pane-trigger[aria-expanded='true'] .mobile-pane-chevron svg { transform: rotate(180deg); }
-.mobile-pane-chevron[data-unread]::after, .mobile-pane-tiles [data-unread]::after { content: ''; position: absolute; right: 0; top: 0; width: 5px; height: 5px; border-radius: var(--ui-radius-pill); background: var(--term-fg); }
 /* pulseBranchTarget animates the landing ring on whichever target is visible. */
 .mobile-pane-icon::after, .mobile-pane-trigger::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--term-accent); border-radius: inherit; opacity: 0; pointer-events: none; }
 .mobile-pane-icon { border-radius: var(--ui-radius-pill); }

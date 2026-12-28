@@ -13,9 +13,43 @@ export const KEYBOARD_UP_PX = 120;
  * a bottom-fixed element at the visible bottom edge. It is not a keyboard
  * reading: once iOS pans the page to the field, it shrinks while the keyboard
  * stays up.
+ * `edge` is where the reader's own bottom would be with no keyboard, in the
+ * same client coordinates. A fixed surface's is the layout viewport's bottom;
+ * one laid out in the page passes liftEdgeOf, since its box moves when WebKit
+ * scrolls the page and the layout viewport does not (owner's iPhone, 2026-12-25).
  */
-export function keyboardInsetOf(viewport: VisualViewport): number {
-  return Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+export function keyboardInsetOf(viewport: VisualViewport, edge = window.innerHeight): number {
+  return Math.max(0, Math.round(edge - viewport.height - viewport.offsetTop));
+}
+
+/**
+ * The bottom edge an in-flow surface is lifted from: its containing block's,
+ * or for a sticky one the scroller it sticks in. The layout viewport's when
+ * it has neither (fixed, or not laid out).
+ */
+export function liftEdgeOf(surface: HTMLElement | null): number {
+  let box: Element | null = null;
+  if (surface && getComputedStyle(surface).position === 'sticky') {
+    box = surface.parentElement;
+    while (box && /^(visible|clip)?$/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+  } else if (surface) {
+    box = surface.offsetParent;
+  }
+  // The padding box: offsets are measured inside the border.
+  return box ? box.getBoundingClientRect().top + box.clientTop + box.clientHeight : window.innerHeight;
+}
+
+/** Calls `update` whenever the visible area or the page under it moves. Returns the cleanup. */
+export function onVisibleAreaChange(viewport: VisualViewport, update: () => void): () => void {
+  viewport.addEventListener('resize', update);
+  viewport.addEventListener('scroll', update);
+  // The page's own scroll only: an inner scroller's does not reach the window.
+  window.addEventListener('scroll', update);
+  return () => {
+    viewport.removeEventListener('resize', update);
+    viewport.removeEventListener('scroll', update);
+    window.removeEventListener('scroll', update);
+  };
 }
 
 /** How tall the visible area is above the keyboard and its bar; readers that fit a surface to the visible area use it for the height. */
@@ -63,9 +97,10 @@ export function touchTypingField(): HTMLElement | null {
  * How much of the layout viewport's bottom an on-screen keyboard covers, in
  * CSS px. Mobile Safari does not resize the layout viewport for the keyboard,
  * so a bottom-fixed element needs this offset to stay above it. 0 when inactive
- * or when visualViewport is unavailable.
+ * or when visualViewport is unavailable. `edge`, stable across renders, is
+ * for a reader laid out in the page (keyboardInsetOf).
  */
-export function useKeyboardInset(active: boolean): number {
+export function useKeyboardInset(active: boolean, edge?: () => number): number {
   const [inset, setInset] = useState(0);
   useEffect(() => {
     const viewport = typeof window !== 'undefined' ? window.visualViewport : null;
@@ -73,20 +108,26 @@ export function useKeyboardInset(active: boolean): number {
       setInset(0);
       return;
     }
-    const measure = () => setInset(keyboardInsetOf(viewport));
+    const measure = () => setInset(keyboardInsetOf(viewport, edge?.()));
     measure();
-    viewport.addEventListener('resize', measure);
-    viewport.addEventListener('scroll', measure);
-    return () => {
-      viewport.removeEventListener('resize', measure);
-      viewport.removeEventListener('scroll', measure);
-    };
-  }, [active]);
+    return onVisibleAreaChange(viewport, measure);
+  }, [active, edge]);
   return inset;
 }
 
 /** Where a bottom-fixed panel sits above the on-screen keyboard: its bottom offset and the most it may grow. */
 export interface KeyboardFit { bottom: number; maxHeight: number }
+
+/** The fit for a surface lifted from `edge`; null while nothing covers it. */
+export function keyboardFitOf(viewport: VisualViewport, edge?: number): KeyboardFit | null {
+  const bottom = keyboardInsetOf(viewport, edge);
+  return bottom > 0 ? { bottom, maxHeight: visibleHeightOf(viewport) - 12 } : null;
+}
+
+/** `next`, or `previous` when they are the same fit, so a state update can bail out. */
+export function keepSameFit(previous: KeyboardFit | null, next: KeyboardFit | null): KeyboardFit | null {
+  return previous?.bottom === next?.bottom && previous?.maxHeight === next?.maxHeight ? previous : next;
+}
 
 /**
  * The part of the layout viewport the visual viewport doesn't show at the
@@ -101,18 +142,9 @@ export function useKeyboardFit(active: boolean): KeyboardFit | null {
       setFit(null);
       return;
     }
-    const update = () => {
-      const bottom = keyboardInsetOf(viewport);
-      const next = bottom > 0 ? { bottom, maxHeight: visibleHeightOf(viewport) - 12 } : null;
-      setFit((previous) => (previous?.bottom === next?.bottom && previous?.maxHeight === next?.maxHeight ? previous : next));
-    };
+    const update = () => setFit((previous) => keepSameFit(previous, keyboardFitOf(viewport)));
     update();
-    viewport.addEventListener('resize', update);
-    viewport.addEventListener('scroll', update);
-    return () => {
-      viewport.removeEventListener('resize', update);
-      viewport.removeEventListener('scroll', update);
-    };
+    return onVisibleAreaChange(viewport, update);
   }, [active]);
   return fit;
 }

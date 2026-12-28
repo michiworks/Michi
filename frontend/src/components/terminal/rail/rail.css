@@ -241,21 +241,22 @@ button.area-side__twist::after { content: ''; position: absolute; inset: 0 -5px;
 .area-settings__kicker { margin: 0 0 8px; font: 500 var(--fs-xs)/1 var(--ui-font); color: var(--term-muted); }
 
 /* A Settings page's primary action (useSettingsHeaderAction): beside the
-   page's title in the window, and a text button in the drawer's header on a phone. */
+   page's title in the window, and in the drawer's header on a phone. */
 .settings-titlebar { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 /* Without an action the title lays out as the page's own first child. */
 .settings-titlebar:not([data-action]) { display: contents; }
-/* Its right edge on the rows' controls, as the title's left edge is on their names. */
-.settings-titlebar > .ui-btn { flex: none; margin-top: 2px; margin-right: 4px; }
+.settings-titlebar > .ui-btn { flex: none; margin-top: 2px; }
 .settings-header-action {
-  min-height: 36px;
-  margin: -7px -6px -7px 0;
-  padding: 0 8px;
+  min-height: 44px;
+  padding: 0 14px;
   border: 0;
-  background: transparent;
-  color: var(--term-accent-text);
+  border-radius: var(--ui-radius);
+  background: color-mix(in srgb, var(--term-fg) 10%, transparent);
+  color: var(--term-fg);
   font: inherit;
-  font-size: var(--fs-2xl);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
 }
 .settings-header-action:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }

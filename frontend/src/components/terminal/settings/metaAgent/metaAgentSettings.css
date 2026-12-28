@@ -57,6 +57,5 @@
 .settings-section .meta-set__alert { margin: 12px 0 4px; }
 
 .meta-set__alert > :nth-child(n+3) { grid-column: 2; }
-.meta-set__alert + .settings-row { border-top: 0; }
 .settings-row__note.meta-set__warning { color: var(--term-waiting-text); }
 .terminal-settings:not([data-stacked]) select.meta-runtime-select { width: 220px; max-width: 100%; }

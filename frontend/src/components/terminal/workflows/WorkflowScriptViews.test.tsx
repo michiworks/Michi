@@ -106,11 +106,12 @@ describe('script runs on the chat card', () => {
       render(<WorkflowRunCard run={reviewRun()} />);
       const card = screen.getByTestId('workflow-run-card');
       expect(marks()).toEqual(['done', 'running', 'pending', 'pending']);
-      expect(within(card).getByTestId('workflow-now').textContent).toBe('GPT-6.1 sol: Reading src/payments/retry.ts');
+      fireEvent.click(within(card).getByRole('button', { name: 'In progress: GPT-6.1 sol' }));
+      expect(within(card).getByTestId('workflow-now').textContent).toBe('Reading src/payments/retry.ts');
       expect(card.textContent).not.toMatch(/tokens|Codex|Started from/);
-      // A finished stage opens to its agent and its result.
-      fireEvent.click(rows()[0]);
-      expect(within(card).getByTestId('workflow-stage-agent').textContent).toContain('Opus 5.5: done');
+      // A finished agent opens to its result, in the one panel.
+      fireEvent.click(within(card).getByRole('button', { name: 'Done: Opus 5.5' }));
+      expect(within(card).getAllByTestId('workflow-stage-body')).toHaveLength(1);
       expect(within(card).getByText('Draft v1 · 4.1k chars')).toBeTruthy();
     } finally {
       vi.useRealTimers();
@@ -150,7 +151,9 @@ describe('script runs on the chat card', () => {
     render(<WorkflowRunCard run={watchRun(true)} />);
     const waits = screen.getByText('Paused: Authentication expired · the 22h 48m left resumes after you sign in');
     expect(waits.getAttribute('data-tone')).toBe('waiting');
-    expect(waits.closest('[data-testid="workflow-stage-row"]')?.getAttribute('data-mark')).toBe('waiting');
+    expect(marks()).toEqual(['done', 'waiting', 'pending']);
+    expect(screen.getByRole('button', { name: 'Paused: CR-100000001' }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('Authentication expired · checks paused, 22h 48m left kept')).toBeTruthy();
   });
 
   it('an ask of the script itself stands on the stage at work, and says how many more there are (U3, U4)', () => {
@@ -161,8 +164,30 @@ describe('script runs on the chat card', () => {
       ],
     })} />);
     expect(marks()).toEqual(['done', 'waiting', 'pending', 'pending']);
-    expect(within(rows()[1]).getByText('Waiting for you: Both reviewers approved draft v3. Take it?, and 1 more')).toBeTruthy();
+    expect(screen.getByText('Waiting for you: Both reviewers approved draft v3. Take it?, and 1 more')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Take it' })).toBeNull();
+    // It stands on a seat of its own: no agent of the stage asked it.
+    expect(within(rows()[1]).getAllByTestId('workflow-stage-seat').map((seat) => [seat.querySelector('.seat__name')?.textContent, seat.getAttribute('data-mark')])).toEqual([
+      ['In progress: GPT-6.1 sol', 'running'], ['Done: Sonnet 5', 'done'], ['Needs you: Needs you', 'waiting'],
+    ]);
+  });
+
+  it('a wait opens to when it was checked, with Check now and Stop waiting for that wait (U5)', () => {
+    vi.useFakeTimers({ now: NOW });
+    try {
+      const checkWait = vi.fn();
+      const stopWait = vi.fn();
+      render(<WorkflowScriptCommandsContext.Provider value={{ commandsFor: () => ({ checkWait, stopWait }) }}>
+        <WorkflowRunCard run={watchRun()} identity={{ backendConnectionId: 'local', id: 'wfr_review' }} />
+      </WorkflowScriptCommandsContext.Provider>);
+      fireEvent.click(screen.getByRole('button', { name: 'Waiting: CR-100000001' }));
+      expect(screen.getByTestId('workflow-stage-body').textContent).toContain('Checked 2m ago · next in 3m');
+      fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Stop waiting' }));
+      expect([checkWait.mock.calls, stopWait.mock.calls]).toEqual([[['w2']], [['w2']]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -6,7 +6,6 @@ import {
   fetchHomeConversations,
   fetchThreadStates,
   fetchHomeSections,
-  fetchProgressCards,
   fetchSpaceActivity,
   fetchSpacesHome,
   fetchWorkspaceHome,
@@ -117,7 +116,7 @@ describe('Spaces Home API', () => {
     expect('ruleIds' in sections.done).toBe(false);
   });
 
-  it('maps activity, progress cards and the workspace list', async () => {
+  it('maps activity and the workspace list', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(ok({ items: [
         { kind: 'page-change', batchId: 'b1', pageId: 'p1', pageTitle: 'Release', workspaceId: 'ws-1', workspaceName: 'rabbitholes', at: 1, count: 2, pending: 1, ops: ['update'], summary: 'Risk', actor: 'agent', sourceKind: 'chat', sourceNodeId: 'n1',
@@ -125,15 +124,11 @@ describe('Spaces Home API', () => {
         { kind: 'conversation', threadNodeId: 'n2', title: 'Perf', workspaceId: 'ws-1', workspaceName: 'rabbitholes', startedFromPageId: 'p1', startedFromPageTitle: 'Release', at: 2 },
       ] }))
       .mockResolvedValueOnce(ok({ items: [
-        { threadNodeId: 'n2', startedFromPageId: 'p1', workspaceId: 'ws-1', workspaceName: 'rabbitholes', treeId: null, title: 'Perf', runtimeId: 'claude', status: 'done', summary: 'Done', createdAt: 1, seenAt: null, dismissedAt: null, expiresAt: null },
-      ] }))
-      .mockResolvedValueOnce(ok({ items: [
         { workspaceId: 'ws-1', workspaceName: 'rabbitholes', homePageId: null, hiddenAt: null, firstRun: { workspaceId: 'ws-1', startedAt: 1, startSeq: 4, readCount: 2, total: 3, state: 'reading', error: null, updatedAt: 1 } },
       ] }));
     vi.stubGlobal('fetch', fetchMock);
 
     const activity = await fetchSpaceActivity('host', { limit: 5 });
-    const cards = await fetchProgressCards('host');
     const workspaces = await fetchWorkspaceHomes('host');
 
     expect(String(fetchMock.mock.calls[0][0])).toContain('/spaces-home/activity?limit=5');
@@ -141,7 +136,6 @@ describe('Spaces Home API', () => {
     // An older backend's 'meta-agent' writer reads as the agent's Pages upkeep (legacyActor.ts).
     expect(activity[0]).toMatchObject({ detail: { by: { kind: 'companion', via: 'upkeep' }, action: 'rewrote' } });
     expect(activity[1]).toMatchObject({ threadNodeId: 'remote:host:n2', startedFromPageId: 'remote:host:p1' });
-    expect(cards[0]).toMatchObject({ threadNodeId: 'remote:host:n2', treeId: null, workspaceId: 'remote:host:ws-1' });
     expect(workspaces[0]).toMatchObject({ workspaceId: 'remote:host:ws-1', homePageId: null });
     expect(workspaces[0].firstRun?.workspaceId).toBe('remote:host:ws-1');
   });

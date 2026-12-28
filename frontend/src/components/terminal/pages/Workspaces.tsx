@@ -49,7 +49,6 @@ export function buildCard(p: Project, snapshot: Record<string, ChatNodeState>, s
   const liveIds = p.chatIds.filter((id) => !snapshot[id]?.deletedAt && isSidebarConversationNode(snapshot[id]));
   const liveCount = liveIds.length;
   const streaming = liveIds.filter((id) => streamingIds.has(id)).length;
-  const digests = liveIds.filter((id) => snapshot[id]?.kind === 'digest').length;
 
   const liveTrees = p.trees.filter((t) => isSidebarListedThread(t, snapshot[t.rootNodeId]));
   const sortedTrees = [...liveTrees].sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0));
@@ -105,7 +104,6 @@ export function buildCard(p: Project, snapshot: Record<string, ChatNodeState>, s
     nodes.push({
       title,
       lastActiveAt: lastMessageAt(n),
-      kind: n.kind === 'digest' ? 'digest' : 'chat',
     });
   }
 
@@ -120,7 +118,6 @@ export function buildCard(p: Project, snapshot: Record<string, ChatNodeState>, s
     branches: branchesTotal,
     threadCount: liveTrees.length,
     streaming,
-    digests,
     lastTs,
     failed,
     threads,

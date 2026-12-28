@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyWorkspaceCommands, fetchAllWorkspacesMeta, fetchNodeWorkspace, fetchPersistenceCapabilities, fetchTreeMessages, fetchTreeMessagePage,
-  supportsArtifactWriteAnswers, supportsPaneInspection, takeHydrationStructureCursor, workspacesFromMetaBody,
+  supportsArtifactWriteAnswers, supportsPaneInspection, takeHydrationStructureCursor, workspacesFromMetaBody, supportsWorkspaceWrites,
 } from './persistence';
 import { RemoteServiceRecoveryError } from './remoteRecovery';
 import { fetchStream } from './streamTransport';
@@ -181,6 +181,40 @@ describe('a committed command batch names the artifacts whose upserts it skipped
     // An empty batch is not sent.
     expect(await applyWorkspaceCommands('ws', 'op', [])).toEqual(none);
     expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('names the rows it did not write, a remote\'s in renderer form, and only well-formed ones', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => answer({
+      ok: true, existing: [{ workspaceId: 'ws' }, { treeId: 't1' }], skipped: [{ treeId: 't2' }, null, { treeId: 7 }, 'x'],
+    })));
+    expect(await applyWorkspaceCommands('ws', 'op', commands)).toEqual({
+      ...none, existing: [{ workspaceId: 'ws' }, { treeId: 't1' }], skipped: [{ treeId: 't2' }],
+    });
+    const remote = (id: string) => backendEntityId('r', id);
+    expect(await applyWorkspaceCommands(remote('ws'), 'op', commands)).toEqual({
+      ...none, existing: [{ workspaceId: remote('ws') }, { treeId: remote('t1') }], skipped: [{ treeId: remote('t2') }],
+    });
+  });
+
+  it('sends a remote its own ids in creates and patches', async () => {
+    const fetch = vi.fn().mockImplementation(async () => answer({ ok: true }));
+    vi.stubGlobal('fetch', fetch);
+    const remote = (id: string) => backendEntityId('r', id);
+    await applyWorkspaceCommands(remote('ws'), 'op', [
+      { type: 'workspace.patch', payload: { id: remote('ws'), active_tree_id: remote('t1'), settings: { instructions: 'Be brief' } } },
+      { type: 'tree.create', payload: { id: remote('t1'), workspace_id: remote('ws'), root_node_id: remote('n1') } },
+      { type: 'tree.patch', payload: { id: remote('t2'), root_node_id: remote('n2') } },
+    ]);
+    expect(JSON.parse(String((fetch.mock.calls[0][1] as RequestInit).body)).commands.map((command: { payload: unknown }) => command.payload)).toEqual([
+      { id: 'ws', active_tree_id: 't1', settings: { instructions: 'Be brief' } },
+      { id: 't1', workspace_id: 'ws', root_node_id: 'n1' },
+      { id: 't2', root_node_id: 'n2' },
+    ]);
+  });
+
+  it('takes creates and patches only from a backend that says v2', () => {
+    expect([{ workspaceWrites: 'v2' }, { workspaceWrites: 'v3' }, { workspaceWrites: true }, {}, null].map(supportsWorkspaceWrites))
+      .toEqual([true, false, false, false, false]);
   });
 
   it('says this window matches artifacts by id only, to a remote workspace too (an older backend ignores the field)', async () => {

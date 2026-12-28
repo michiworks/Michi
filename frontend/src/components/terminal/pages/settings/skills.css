@@ -5,7 +5,7 @@
 .skills-section .settings-section__head { flex-wrap: wrap; align-items: center; row-gap: 6px; }
 .skills-section .settings-history__group { margin-top: 14px; }
 .skills-path { min-width: 0; overflow: hidden; font-family: var(--message-code-font); text-overflow: ellipsis; }
-.skills-note { margin: 0 4px 4px; }
+.skills-note { margin: 0 0 4px; }
 .skills-problem { color: var(--term-danger-text); }
 .skills-workspace { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--term-muted); font-size: var(--fs-md); }
 .skills-workspace .ui-select { width: auto; max-width: 240px; }
@@ -16,7 +16,6 @@
   width: 100%;
   padding: 11px var(--settings-inset) 11px 52px;
   border: 0;
-  border-top: 1px solid var(--term-line);
   background: transparent;
   color: var(--term-accent-text);
   font: inherit;
@@ -34,12 +33,10 @@
   color: var(--term-danger-text);
   font-size: var(--fs-lg);
 }
-.skills-error + .settings-history__row { border-top: 1px solid var(--term-line); }
 .skills-error > span { flex: 1; }
 .skills-error .ui-btn { color: var(--term-fg); }
 .skills-status { display: flex; align-items: center; gap: 10px; padding: 12px var(--settings-inset); color: var(--term-muted); font-size: var(--fs-lg); }
 .skills-status > span { flex: 1; }
-.skills-status + .settings-history__row { border-top: 1px solid var(--term-line); }
 
 /* Icon buttons (TrashIconButton: ↻, Copy path, Dismiss). Their own styles are
    in Trash.css, which only Scheduled loads; these stand without it. */
@@ -60,7 +57,7 @@
 .skills-settings .trash-icon-button:is(:disabled, [aria-disabled='true']) { opacity: 0.5; cursor: progress; }
 .skills-settings .trash-icon-button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 @media (hover: hover) and (pointer: fine) {
-  .skills-settings .trash-icon-button:not(:disabled, [aria-disabled='true']):hover { background: var(--term-alt); color: var(--term-fg); }
+  .skills-settings .trash-icon-button:not(:disabled, [aria-disabled='true']):hover { background: var(--settings-control); color: var(--term-fg); }
 }
 .skills-location .trash-icon-button { width: 22px; height: 22px; }
 @media (pointer: coarse) { .skills-settings .trash-icon-button { width: 44px; height: 44px; } }
@@ -87,7 +84,6 @@
 
 /* New skill and Edit. */
 .skills-field { padding: 12px 0; }
-.skills-field + .skills-field { border-top: 1px solid var(--term-line); }
 .skills-field .ui-input { width: 100%; margin-top: 8px; font-size: var(--fs-lg); }
 .skills-field textarea { resize: vertical; line-height: 1.55; }
 .skills-field .skills-mono { font-family: var(--message-code-font); font-size: var(--fs-md); }
@@ -100,16 +96,16 @@
 .skills-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
 /* Phone: the drawer's sizes. A touch screen's fields read 16px or more (index.css), so focusing one does not zoom the page. */
-.terminal-settings--drawer[data-stacked] .skills-workspace { width: 100%; font-size: var(--fs-sm); }
-.terminal-settings--drawer[data-stacked] .skills-workspace .ui-select { flex: 1; max-width: none; min-height: 40px; }
-.terminal-settings--drawer[data-stacked] .settings-history__toolbar .skills-source { flex: 1; max-width: none; min-height: 40px; }
+.terminal-settings--drawer[data-stacked] .skills-workspace { flex: 1 1 calc(100% - 52px); min-width: 0; }
+.terminal-settings--drawer[data-stacked] .skills-workspace .ui-select { flex: 1; max-width: none; min-height: 44px; }
+.terminal-settings--drawer[data-stacked] .settings-history__toolbar .skills-source { flex: 1 0 100%; max-width: none; min-height: 44px; }
 .terminal-settings--drawer[data-stacked] .skills-more button { min-height: 48px; padding-left: 56px; }
 .terminal-settings--drawer[data-stacked] :is(.skills-error, .skills-status) { flex-wrap: wrap; }
-.terminal-settings--drawer[data-stacked] .skills-settings .settings-history__toolbar .trash-icon-button { width: 40px; height: 40px; }
-.terminal-settings--drawer[data-stacked] .skills-location .trash-icon-button { width: 36px; height: 36px; }
-/* Finger-sized targets: small buttons 36px, the empty library's New skill 44px. */
-.terminal-settings--drawer[data-stacked] .skills-settings .ui-btn--sm { min-height: 36px; font-size: var(--fs-md); }
-.terminal-settings--drawer[data-stacked] .skills-settings .settings-history__empty .ui-btn:not(.ui-btn--sm) { min-height: 44px; font-size: var(--fs-md); }
+.terminal-settings--drawer[data-stacked] .skills-settings .settings-history__toolbar .trash-icon-button { width: 44px; height: 44px; }
+.terminal-settings--drawer[data-stacked] .skills-location .trash-icon-button { width: 44px; height: 44px; }
+/* Finger-sized targets: 44px. */
+.terminal-settings--drawer[data-stacked] .skills-settings .ui-btn--sm { min-height: 44px; }
+.terminal-settings--drawer[data-stacked] .skills-settings .settings-history__empty .ui-btn:not(.ui-btn--sm) { min-height: 44px; }
 .terminal-settings--drawer[data-stacked] .skills-settings .settings-history__details .settings-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .terminal-settings--drawer[data-stacked] .skills-settings .settings-history__details dd { text-align: left; }
 .terminal-settings--drawer[data-stacked] .skills-field .ui-input { min-height: 44px; }
@@ -124,8 +120,6 @@
   font-feature-settings: "calt" 0, "liga" 0;
 }
 .skills-settings .settings-history__end { min-width: 0; }
-.skills-settings :is(.settings-history__card, .settings-history__empty) { margin-inline: 4px; }
-.terminal-settings[data-stacked] .skills-settings :is(.settings-history__card, .settings-history__empty) { margin-inline: 0; }
 .skills-settings .settings-history__error ul { padding: 0; list-style: none; }
 .skills-dialog .skills-field__error { color: var(--term-danger-text); }
 .skills-rendered h1 { font-size: var(--fs-3xl); }
@@ -139,4 +133,4 @@
 .skills-status::before { content: ''; width: 12px; height: 12px; border: 1px solid var(--term-line); border-top-color: var(--term-mid); border-radius: 50%; animation: skills-spin var(--t-loop-fast) linear infinite; }
 @keyframes skills-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .skills-status::before { animation: none; } }
-.terminal-settings .skills-settings :is(.ui-input, .ui-select), .skills-dialog .ui-input { background-color: var(--term-surface); border: 1px solid var(--term-line); }
+.skills-dialog .ui-input { background-color: var(--term-surface); border: 1px solid var(--term-line); }

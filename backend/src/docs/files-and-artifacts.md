@@ -63,7 +63,7 @@ If a source stops opening:
 1. Confirm the backend connection and workspace folder.
 2. Check the reported target path/URL and access permissions.
 3. For an external reference, restore the target or add/relink the correct source.
-4. Re-read changed files and rebuild dependent summaries/digests where appropriate.
+4. Re-read changed files and rebuild dependent summaries where appropriate.
 
 A symlink/reference is not an independent copy. Back up the original target and preserve or recreate its relationship after migration. See `data-and-backups` before removing source files.
 

@@ -1,5 +1,5 @@
 import type { ChatStreamPayloads, TokenCounts, RuntimeWarning, AgentSessionState } from 'michi-shared';
-import type { AgentCommand, PermissionOption, PlanEntry, SubagentActivityPayload, SubagentPatch, UserInputAnswer, UserInputQuestion } from "michi-shared";
+import type { AgentCommand, PlanEntry, SubagentActivityPayload, SubagentPatch, UserInputAnswer, UserInputQuestion } from "michi-shared";
 import type { SteeringReport } from 'michi-shared';
 
 export type { AgentCommand, FormField, FormFieldType, FormFieldValue, PermissionOption, PlanEntry, SubagentActivityPayload, SubagentInfo, SubagentPatch, UserInputAnswer, UserInputQuestion } from "michi-shared";

@@ -44,7 +44,7 @@ import {
   onMetaAgentGuardRetry, recordMetaAgentGuardCheck,
 } from '../metaAgent/guardStatus';
 import { failHomeRun, planHomeRun, settleHomeRun, sweepMetaAgentHome, type HomeRunPlan } from '../metaAgent/firstRun';
-import { failWatchRun, planWatchRun, settleWatchRun, withWorkspaceInstructions, type WatchRunPlan } from '../metaAgent/watches';
+import { withWorkspaceInstructions } from '../metaAgent/workspaceInstructions';
 import { registerScheduledWorkspacePurge } from './workspacePurge';
 import {
   isScheduledOnlyThread, moveRunThreadToWorkspace, pruneAllScheduledOnlyThreads, pruneScheduledOnlyThreads, sweepDeletedJobThreads,
@@ -213,8 +213,7 @@ interface ActiveRun {
   runtimeProfile?: ScheduledRunRuntimeProfile;
   attentionRequested?: boolean;
   homeRun?: Extract<HomeRunPlan, { id: string }>;
-  watchRun?: WatchRunPlan;
-  /** A workspace's automatic memory extraction (memory/extractionRun.ts); bound like a watch check. */
+  /** A workspace's automatic memory extraction (memory/extractionRun.ts); bound to its extraction run. */
   memoryExtraction?: boolean;
   memoryRun?: { id: string; prompt: string };
   /** The memory run planned a batch and asked a model: when it ends, the coordinator checks again soon for the next conversation. */
@@ -1115,9 +1114,6 @@ export class ScheduledJobScheduler {
         // The owner's summary or the home's editor pass took this manual run: the workspace's own work follows it, manually too.
         if (manual && (plan?.kind === 'home-summary' || plan?.kind === 'home-edit')) this.maintenance.ask(job.id);
         if (plan) active.homeRun = plan;
-        // A due watch check runs before conversation work; its interval counts from this start.
-        else active.watchRun = planWatchRun({ workspaceId: job.workspaceId, ownerUserId: job.ownerUserId ?? LOCAL_AGENT_OWNER_ID,
-          jobId: job.id, runId: run.id, now: this.clock() }) ?? undefined;
       }
       if (managedMaintenance) {
         // Resolved once per run: a settings change applies from the next run, never to this one.
@@ -1127,7 +1123,7 @@ export class ScheduledJobScheduler {
         active.runtimeProfile = profile;
         active.maintenanceConfigRevision = managedMaintenance.revision;
       }
-      const cursor = active.homeRun || active.watchRun ? null : managedMaintenance?.completionCursor ?? job.conversationCursor;
+      const cursor = active.homeRun ? null : managedMaintenance?.completionCursor ?? job.conversationCursor;
       if (cursor != null) {
         const ownerUserId = job.ownerUserId ?? LOCAL_AGENT_OWNER_ID;
         if (managedMaintenance) {
@@ -1200,15 +1196,14 @@ export class ScheduledJobScheduler {
         }
       }
       const homeRun = active.homeRun;
-      const watchRun = active.watchRun;
       const ownerUserId = job.ownerUserId ?? LOCAL_AGENT_OWNER_ID;
       // The workspace's instructions join every run that writes this workspace; the Spaces Home summary spans all of them.
       const memoryRun = active.memoryRun;
-      const prompt = memoryRun ? memoryRun.prompt : watchRun ? watchRun.prompt
+      const prompt = memoryRun ? memoryRun.prompt
         : homeRun?.kind === 'home-summary' ? homeRun.prompt
           : managedMaintenance ? withWorkspaceInstructions(homeRun?.prompt ?? job.prompt, job.workspaceId, ownerUserId)
             : job.prompt;
-      const boundRun = homeRun ?? watchRun ?? memoryRun;
+      const boundRun = homeRun ?? memoryRun;
       const handle = await this.deps.executor.start(prompt === job.prompt ? job : { ...job, prompt }, run, {
         onAttention: (kind) => this.onAttention(job, active, kind),
         signal: active.controller.signal,
@@ -1267,13 +1262,6 @@ export class ScheduledJobScheduler {
         error = settled.error;
         summary = settled.summary ?? summary;
       }
-      if (active.watchRun) {
-        const settled = settleWatchRun({ id: active.watchRun.id, ownerUserId: job.ownerUserId ?? LOCAL_AGENT_OWNER_ID,
-          status, error, turnId: handle.turnId, now: this.clock() });
-        status = settled.status;
-        error = settled.error;
-        summary = settled.summary ?? summary;
-      }
       if (active.memoryRun) {
         // Commits the staged memory_extract answer and the cursor together; the reply never settles it.
         const settled = settleMemoryExtractionRun({ id: active.memoryRun.id, ownerUserId: job.ownerUserId ?? LOCAL_AGENT_OWNER_ID,
@@ -1311,11 +1299,10 @@ export class ScheduledJobScheduler {
       this.recordMetaAgentCheck(job, active, error ?? message);
       if (!active.finalized && !this.repo.ownsRun(run.id, active.lease)) this.loseOwnership(active, this.clock());
       // A run stopped from outside (shutdown, lost ownership) is not the agent's failure: as after
-      // setup, its home, watch or memory row is left for the next run's stale sweep. A timeout still counts.
+      // setup, its home or memory row is left for the next run's stale sweep. A timeout still counts.
       if (!active.finalized || active.stopCause === 'timed_out') {
         const ownerUserId = job.ownerUserId ?? LOCAL_AGENT_OWNER_ID;
         if (active.homeRun) failHomeRun(active.homeRun.id, ownerUserId, message, this.clock(), error);
-        if (active.watchRun) failWatchRun(active.watchRun.id, ownerUserId, message, this.clock(), active.stopCause !== 'cancelled');
         if (active.memoryRun) failMemoryExtractionRun(active.memoryRun.id, ownerUserId, message, this.clock(), active.stopCause === 'cancelled');
       }
       if (!active.finalized) {

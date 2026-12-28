@@ -15,10 +15,9 @@ vi.mock('../../../state/prefs', async () => {
 // The real TipTap composer: an insert must go through the same document and
 // draft the user types into.
 const createThread = vi.fn(async () => 'new-node-id');
-const createChildChat = vi.fn(async () => 'child-node-id');
 const sendMessage = vi.fn();
 const storeState: Record<string, unknown> = {
-  createThread, createChildChat, sendMessage, selectProject: vi.fn(), agentStatus: null, refreshAgentStatus: vi.fn(),
+  createThread, sendMessage, selectProject: vi.fn(), agentStatus: null, refreshAgentStatus: vi.fn(),
   availableModes: [], defaultModeId: null, projects: [],
 };
 vi.mock('../../../state/chatStore', async () => ({
@@ -64,7 +63,6 @@ beforeAll(async () => { await import('../../MentionEditor'); });
 beforeEach(() => {
   __resetManageComposerSessionStateForTests();
   createThread.mockClear();
-  createChildChat.mockClear();
   sendMessage.mockClear();
   storeState.projects = [{ id: 'ws1', name: 'Workspace', cwd: '/tmp', artifacts: [] }];
 });
@@ -127,13 +125,5 @@ describe('ManageComposer insert', () => {
     act(() => { editorOf().commands.focus('end'); });
     fireEvent.click(screen.getByRole('button', { name: 'Mention a chat or artifact' }));
     expect(draft().value).toBe('帮我看看@');
-  });
-
-  it('works the same in a digest follow-up composer', async () => {
-    const { ref } = await mount({ parentNodeId: 'digest-1' });
-    type('Explain this');
-    act(() => { ref.current!.insert('Shorter, please'); });
-    expect(draft().value).toBe('Explain this\nShorter, please');
-    expect(createChildChat).not.toHaveBeenCalled();
   });
 });

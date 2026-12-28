@@ -84,6 +84,18 @@ describe('Bot conversations and the landing thread', () => {
     }
   });
 
+  it('name their Bot as this window does when they are another machine’s', () => {
+    const id = (value: string) => `remote:dev:${value}`;
+    const local = raw(null);
+    const state = hydrateBackendWorkspaces([{
+      ...local,
+      workspace: { ...local.workspace, id: id('ws1') },
+      trees: local.trees.map((tree) => ({ ...tree, id: id(tree.id), root_node_id: id(tree.root_node_id) })),
+      nodes: local.nodes.map((row) => ({ ...row, id: id(row.id), tree_id: id(row.tree_id) })),
+    }]);
+    expect(state.nodes[id('main')]?.botId).toBe(id('bot-builder'));
+  });
+
   it('are not landed on when the open thread moves away in another window', () => {
     const local = hydrateBackendWorkspaces([raw('t-gone', [['t-gone', 'gone', 5], ['t-mine', 'mine', 10], ['t-main', 'main', 20]])]);
     expect(local.projects[0].activeTreeId).toBe('t-gone');
@@ -95,7 +107,7 @@ describe('Bot conversations and the landing thread', () => {
       removals: { workspaceIds: new Set(), treeIds: new Set(['t-gone']), nodeIds: new Set(['gone']) },
       readStartedAt: 1_000,
       guards: {
-        workspaceFieldEdited: () => false, treeFieldEdited: () => false, nodeFieldEdited: () => false,
+        trashOperationsSince: () => [], workspaceFieldEdited: () => false, treeFieldEdited: () => false, nodeFieldEdited: () => false,
         pendingDeletes: () => ({ treeIds: new Set(), edgeIds: new Set() }), pendingEdgeUpserts: () => new Set(), heldByBackendBefore: () => false,
       },
     })!;

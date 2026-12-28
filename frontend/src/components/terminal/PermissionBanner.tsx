@@ -57,7 +57,6 @@ export default function PermissionBanner({ permission, copy, onRespond, error, r
           <WorkRow mark="waiting" className="t-permission-title">
             <span className="t-permission-name">{headline}</span>
             {' '}
-            {/* Always there: openConversation.ts finds the request by it. */}
             <span data-testid="permission-source" className="t-permission-source">
               {permission.from ?? (permission.source ? permissionSourceLabel(permission.source) : null)}
             </span>

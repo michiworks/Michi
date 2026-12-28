@@ -3,7 +3,7 @@
 .time-pane__controls { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 .time-pane__total { color: var(--term-fg); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
 
-.time-line__track { position: relative; height: 16px; overflow: hidden; border-radius: var(--ui-radius-sm); background: var(--term-alt); }
+.time-line__track { position: relative; height: 16px; overflow: hidden; border-radius: var(--ui-radius-sm); background: var(--settings-control); }
 .time-line__track i { position: absolute; top: 0; bottom: 0; min-width: 1px; background: var(--time-color); }
 .time-line__hours { position: relative; height: 16px; margin-top: 4px; color: var(--term-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .time-line__hours span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
@@ -19,10 +19,10 @@
 .time-row__name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .time-row__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .time-row__ws {
-  flex: none; padding: 0 6px; border-radius: var(--ui-radius-sm); background: var(--term-alt);
+  flex: none; padding: 0 6px; border-radius: var(--ui-radius-sm); background: var(--settings-control);
   color: var(--term-muted); font-size: var(--fs-xs); line-height: 16px;
 }
-.time-row__bar { display: flex; height: 6px; overflow: hidden; border-radius: var(--ui-radius-pill); background: var(--term-alt); }
+.time-row__bar { display: flex; height: 6px; overflow: hidden; border-radius: var(--ui-radius-pill); background: var(--settings-control); }
 .time-row__bar i { display: block; height: 100%; min-width: 2px; background: var(--time-color); }
 .time-row__ms { color: var(--term-mid); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: right; }
 

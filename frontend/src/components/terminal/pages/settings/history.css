@@ -1,36 +1,39 @@
 /* ── Settings › Trash, Archived and Skills (HistoryList.tsx) ────────
    Lists inside the Settings card system (Settings.css): a bar that sticks
-   while the rows scroll, titled groups as cards of rows, and an item's
+   while the rows scroll, titled groups as grounds of rows, and an item's
    read-only detail as a level of the page. */
 
 .settings-history__lede {
   max-width: 68ch;
-  margin: -6px 4px 22px;
+  margin: 0 0 20px;
   color: var(--term-muted);
-  font-size: var(--fs-lg);
+  font-size: var(--fs-md);
   line-height: 1.55;
   text-wrap: pretty;
 }
-.settings-history__note { margin: 8px 4px 0; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; }
+.settings-history__note { margin: 8px 0 0; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; }
 
 /* The bar: search, filters and sort, or the selection's actions. */
 .settings-history__toolbar {
-  --history-pad: 32px;
   position: sticky;
-  top: -22px;
+  top: calc(-1 * var(--settings-pad-top));
   z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 52px;
-  margin: 18px calc(-1 * var(--history-pad)) 0;
-  /* Its fields start on the text column, 4px inside the section's edge. */
-  padding: 10px calc(var(--history-pad) + 4px);
+  margin: 10px calc(-1 * var(--settings-pad-x)) 0;
+  padding: 10px var(--settings-pad-x);
   background: var(--settings-page);
 }
-.terminal-settings--drawer .settings-history__toolbar { --history-pad: 16px; top: -18px; }
-.settings-history__search.ui-search { flex: 1 1 200px; height: 32px; background: var(--settings-card); }
+/* At the top of the page the window's own glass shows behind the bar; it takes its ground as rows come under it. */
+@supports (animation-timeline: scroll()) {
+  .settings-history__toolbar { animation: settings-toolbar-ground linear both; animation-timeline: scroll(nearest); animation-range: 40px 120px; }
+}
+@keyframes settings-toolbar-ground { from { background: transparent; } }
+.terminal-settings[data-cards] .settings-history__list + .settings-section { margin-top: 32px; }
+.settings-history__search.ui-search { flex: 1 1 200px; height: 32px; }
 .settings-history__search input { font-size: var(--fs-lg); }
 .settings-history__filter {
   display: inline-flex;
@@ -39,7 +42,6 @@
   max-width: 100%;
   padding: 2px;
   overflow-x: auto;
-  border: 1px solid var(--term-line);
   border-radius: var(--ui-radius);
   background: var(--settings-card);
   scrollbar-width: none;
@@ -49,7 +51,7 @@
   flex: none;
   align-items: center;
   gap: 5px;
-  height: 26px;
+  height: 28px;
   padding: 0 9px;
   border: 0;
   border-radius: var(--ui-radius-sm);
@@ -61,7 +63,7 @@
   cursor: pointer;
 }
 .settings-history__filter button em { color: var(--term-faint); font-size: var(--fs-sm); font-style: normal; font-variant-numeric: tabular-nums; }
-.settings-history__filter button[aria-pressed='true'] { background: var(--term-alt); color: var(--term-fg); }
+.settings-history__filter button[aria-pressed='true'] { background: var(--settings-control); color: var(--term-fg); }
 .settings-history__filter button[aria-pressed='true'] em { color: var(--term-muted); }
 .settings-history__filter button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .settings-history__tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -76,9 +78,9 @@
   align-items: center;
   gap: 8px 10px;
   margin-top: 6px;
-  padding: 8px var(--settings-inset);
-  border: 1px solid color-mix(in srgb, var(--term-select) 35%, var(--term-line));
-  background: color-mix(in srgb, var(--term-select) 7%, var(--settings-card));
+  padding: 10px var(--settings-inset);
+  border-radius: var(--ui-radius);
+  background: color-mix(in srgb, var(--term-select) 9%, transparent);
   font-size: var(--fs-lg);
 }
 .settings-history__notice > svg { flex: none; color: var(--term-select); }
@@ -90,16 +92,17 @@
   gap: 10px;
   margin-top: 10px;
   padding: 8px 8px 8px var(--settings-inset);
-  border: 1px solid color-mix(in srgb, var(--term-danger) 40%, var(--term-line));
-  background: color-mix(in srgb, var(--term-danger) 7%, var(--settings-card));
+  border-radius: var(--ui-radius);
+  background: color-mix(in srgb, var(--term-danger) 9%, transparent);
   color: var(--term-fg);
   font-size: var(--fs-lg);
 }
 .settings-history__error > span { flex: 1; }
 
 /* ── Groups and rows ─────────────────────────────────────────────── */
-.settings-history__group { margin-top: 18px; }
-.settings-history__group-title { display: flex; align-items: center; gap: 8px; margin: 0 4px 7px; color: var(--term-mid); font-size: var(--fs-md); font-weight: 600; }
+.settings-history__group { margin-top: 28px; }
+.settings-history__toolbar + .settings-history__group { margin-top: 10px; }
+.settings-history__group-title { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; color: var(--term-muted); font-size: var(--fs-md); font-weight: 500; }
 .settings-history__group-title em { color: var(--term-faint); font-style: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
 .settings-history__badge {
   display: inline-grid;
@@ -116,7 +119,7 @@
 }
 .settings-history__ws { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .settings-history__ws::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: var(--ui-radius-sm); background: var(--ws-accent); }
-.settings-history__card { margin: 0; padding: 0; list-style: none; border: 1px solid var(--term-line); background: var(--settings-card); }
+.settings-history__card { margin: 0; padding: 5px 0; overflow: hidden; list-style: none; border-radius: var(--ui-radius); background: var(--settings-card); }
 
 .settings-history__row {
   position: relative;
@@ -128,8 +131,7 @@
   padding: 8px var(--settings-inset) 8px 12px;
   transition: background var(--t-soft) var(--t-ease);
 }
-.settings-history__row + .settings-history__row::before { content: ''; position: absolute; top: 0; left: 52px; right: 0; border-top: 1px solid var(--term-line); }
-.settings-history__row[data-selected] { background: color-mix(in srgb, var(--term-accent) 7%, var(--settings-card)); }
+.settings-history__row[data-selected] { background: color-mix(in srgb, var(--term-accent) 7%, transparent); }
 .settings-history__row:has(.settings-history__open:focus-visible) { box-shadow: inset 0 0 0 2px var(--term-accent); outline: 2px solid transparent; outline-offset: -2px; }
 
 /* The kind's icon, until the pointer, the keyboard or a selection asks for the checkbox. */
@@ -137,7 +139,7 @@
 /* With a checkbox, the lead is its label: all 28px of it select the row (ST-21, ST-28). */
 label.settings-history__lead { cursor: pointer; }
 label.settings-history__lead:has(.settings-history__check:disabled) { cursor: not-allowed; }
-.settings-history__kind { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--ui-radius-sm); background: var(--term-alt); color: var(--term-mid); transition: opacity var(--t-soft) var(--t-ease); }
+.settings-history__kind { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--ui-radius-sm); color: var(--term-faint); transition: opacity var(--t-soft) var(--t-ease); }
 .settings-history__lead .settings-history__check { position: absolute; opacity: 0; }
 .settings-history__row:is(:focus-visible, :has(:focus-visible)) .settings-history__check,
 [data-history-selecting] .settings-history__check { opacity: 1; }
@@ -162,7 +164,7 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 /* The whole row opens the item; the checkbox and the actions sit above it. */
 .settings-history__open::after { content: ''; position: absolute; inset: 0 0 0 52px; }
 .settings-history__open:focus-visible { outline: none; }
-.settings-history__title { overflow: hidden; color: var(--term-fg); font-size: var(--fs-lg); font-weight: 500; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.settings-history__title { overflow: hidden; color: var(--term-fg); font-size: var(--fs-xl); font-weight: 500; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .settings-history__meta { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; color: var(--term-muted); font-size: var(--fs-md); white-space: nowrap; }
 .settings-history__meta > * { flex: none; overflow: hidden; text-overflow: ellipsis; }
 .settings-history__meta > :last-child { flex: 0 1 auto; }
@@ -200,8 +202,8 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 [data-history-selecting] .settings-history__actions { display: none; }
 [data-history-selecting] .settings-history__row .settings-history__when { opacity: 1; }
 @media (hover: hover) and (pointer: fine) {
-  .settings-history__row:hover { background: color-mix(in srgb, var(--term-alt) 55%, var(--settings-card)); }
-  .settings-history__row[data-selected]:hover { background: color-mix(in srgb, var(--term-accent) 10%, var(--settings-card)); }
+  .settings-history__row:hover { background: color-mix(in srgb, var(--term-fg) 4%, transparent); }
+  .settings-history__row[data-selected]:hover { background: color-mix(in srgb, var(--term-accent) 10%, transparent); }
   .settings-history__row:hover .settings-history__check { opacity: 1; }
   .settings-history__row:hover .settings-history__kind { opacity: 0; }
   .settings-history__row:hover .settings-history__actions { opacity: 1; pointer-events: auto; }
@@ -217,18 +219,16 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
   .terminal-settings--window .settings-history__kind { opacity: 0; }
 }
 
-.settings-history__empty { margin-top: 18px; padding: 28px 24px 30px; border: 1px dashed var(--term-line-s); text-align: center; }
+.settings-history__empty { margin-top: 18px; padding: 28px 24px 30px; border-radius: var(--ui-radius); background: var(--settings-card); text-align: center; }
 /* The icon is a block (it would sit left of the centred text); auto margins centre it. */
 .settings-history__empty > svg { margin-inline: auto; color: var(--term-faint); stroke-width: 1.3; }
-.settings-history__empty h3 { margin: 10px 0 4px; font-size: var(--fs-3xl); font-weight: 600; }
-/* In the window the box sits on the text column, like the rows' rules; a phone's cards have their own edge. */
-.terminal-settings--window .settings-history__empty { margin-inline: 4px; }
+.settings-history__empty h3 { margin: 10px 0 4px; font-size: var(--fs-2xl); font-weight: 600; }
 .settings-history__empty p { max-width: 46ch; margin: 0 auto; color: var(--term-muted); font-size: var(--fs-lg); line-height: 1.55; text-wrap: pretty; }
 .settings-history__empty .ui-btn { margin-top: 14px; }
 
 .settings-history__loading { display: grid; gap: 8px; margin-top: 18px; }
 /* Flat bars on the soft skeleton pulse (index.css), as Scheduled and Trash draw theirs: opacity only (MO-13). */
-.settings-history__loading span { height: 54px; border: 1px solid var(--term-line); background: color-mix(in srgb, var(--term-fg) 6%, transparent); animation: t-skeleton-pulse-soft var(--t-loop) ease-in-out infinite; }
+.settings-history__loading span { height: 54px; border-radius: var(--ui-radius); background: color-mix(in srgb, var(--term-fg) 6%, transparent); animation: t-skeleton-pulse-soft var(--t-loop) ease-in-out infinite; }
 
 /* ── An item's detail ─────────────────────────────────────────────── */
 /* Item levels drill in from the right. Back also returns to Your memories,
@@ -243,37 +243,37 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  margin: -4px 0 10px;
+  margin: 0;
+  min-height: 32px;
   padding: 2px 6px 2px 0;
   border: 0;
   background: transparent;
-  color: var(--term-accent-text);
+  color: var(--term-muted);
   font: inherit;
-  font-size: var(--fs-lg);
+  font-size: var(--fs-md);
   cursor: pointer;
 }
-.settings-history__back:hover { text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) { .settings-history__back:hover { color: var(--term-fg); } }
 .settings-history__back:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.settings-history__detail-title { margin: 0 4px 4px; font-size: var(--fs-3xl); font-weight: 600; line-height: 1.35; text-wrap: balance; }
+.settings-history__detail-title { margin: 0 0 4px; font-size: var(--fs-2xl); font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .settings-history__detail-title:focus { outline: none; }
 /* A level whose title is the page's (pageTitle): its kind follows close under it. */
 .terminal-settings .settings-history__detail > h1.terminal-settings-heading { margin-bottom: 4px; text-wrap: balance; }
-.settings-history__detail-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 4px 22px; color: var(--term-muted); font-size: var(--fs-lg); }
-.settings-history__lock { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; padding: 1px 7px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); font-size: var(--fs-sm); }
+.settings-history__detail-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 20px; color: var(--term-muted); font-size: var(--fs-lg); }
+.settings-history__lock { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; padding: 2px 8px; border-radius: var(--ui-radius); background: var(--settings-control); font-size: var(--fs-sm); }
 .settings-history__details { margin: 0; }
-.terminal-settings[data-cards] .settings-history__details .settings-row { grid-template-columns: 150px minmax(0, 1fr); padding: 10px 0; }
+.terminal-settings[data-cards] .settings-history__details .settings-row { grid-template-columns: 150px minmax(0, 1fr); }
 .settings-history__details dt { color: var(--term-muted); font-size: var(--fs-lg); }
 .settings-history__details dd { min-width: 0; margin: 0; font-size: var(--fs-lg); overflow-wrap: anywhere; }
 .settings-history__details dd[data-soon] { color: var(--term-waiting-text); }
 .settings-history__details code { color: var(--term-mid); font-family: var(--message-code-font); font-size: var(--fs-md); }
 .settings-history__contents { margin: 0; padding-block: 0; list-style: none; }
-.terminal-settings[data-cards] .settings-history__contents .settings-row { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; padding: 9px 0; font-size: var(--fs-lg); }
+.terminal-settings[data-cards] .settings-history__contents .settings-row { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; font-size: var(--fs-lg); }
 .settings-history__contents svg { color: var(--term-faint); }
 .settings-history__contents small { color: var(--term-muted); font-size: var(--fs-sm); }
 .settings-history__contents button { padding: 0; border: 0; background: none; color: var(--term-accent-text); font: inherit; text-align: left; cursor: pointer; }
 .settings-history__transcript { padding-block: 4px; }
 .settings-history__message { padding: 12px 0; }
-.settings-history__message + .settings-history__message { border-top: 1px solid var(--term-line); }
 .settings-history__message h4 { margin: 0 0 4px; color: var(--term-muted); font-size: var(--fs-sm); font-weight: 500; }
 .settings-history__message p {
   display: -webkit-box;
@@ -296,15 +296,14 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 .settings-history__transcript .settings-history__loading span { height: 36px; }
 .settings-history__detail-actions {
   position: sticky;
-  bottom: -36px;
+  bottom: calc(-1 * var(--settings-pad-bottom));
   z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: 24px -32px -36px;
-  padding: 12px 32px 16px;
-  border-top: 1px solid var(--term-line);
+  margin: 24px calc(-1 * var(--settings-pad-x)) calc(-1 * var(--settings-pad-bottom));
+  padding: 12px var(--settings-pad-x) 16px;
   background: var(--settings-page);
 }
 .settings-history__detail-actions .ui-btn { padding: 7px 14px; font-size: var(--fs-lg); }
@@ -313,19 +312,16 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 /* ── Phone ─────────────────────────────────────────────────────────
    Finger-sized rows; a tap opens the item (or selects it with Select on),
    and the detail's actions sit at the bottom of the screen. */
-.terminal-settings--drawer[data-stacked] .settings-history__lede { margin-top: -10px; font-size: var(--fs-md); }
-.terminal-settings--drawer[data-stacked] .settings-history__note { font-size: var(--fs-sm); }
-.terminal-settings--drawer[data-stacked] .settings-history__toolbar { position: static; margin-inline: 0; padding-inline: 0; }
+.terminal-settings--drawer[data-stacked] .settings-history__lede { margin-top: 4px; }
+.terminal-settings--drawer[data-stacked] .settings-history__toolbar { position: static; margin-inline: 0; padding-inline: 0; background: transparent; animation: none; }
 /* While selecting, the bar with the selection's actions stays in reach. */
-.terminal-settings--drawer[data-stacked] .settings-history__toolbar[data-selecting] { position: sticky; margin-inline: -16px; padding-inline: 16px; }
-.terminal-settings--drawer[data-stacked] .settings-history__search.ui-search { flex-basis: 100%; height: 40px; }
+.terminal-settings--drawer[data-stacked] .settings-history__toolbar[data-selecting] { position: sticky; margin-inline: calc(-1 * var(--settings-pad-x)); padding-inline: var(--settings-pad-x); background: var(--settings-page); }
+.terminal-settings--drawer[data-stacked] .settings-history__search.ui-search { flex-basis: 100%; height: 44px; }
 .terminal-settings--drawer[data-stacked] .settings-history__filter { flex: 1 1 auto; }
-.terminal-settings--drawer[data-stacked] .settings-history__filter button { height: 32px; font-size: var(--fs-sm); }
-.terminal-settings--drawer[data-stacked] .settings-history__toolbar .ui-btn { min-height: 36px; font-size: var(--fs-md); }
+.terminal-settings--drawer[data-stacked] .settings-history__filter button { height: 40px; }
+.terminal-settings--drawer[data-stacked] .settings-history__toolbar .ui-btn { min-height: 44px; }
 .terminal-settings--drawer[data-stacked] .settings-history__notice { font-size: var(--fs-sm); }
-.terminal-settings--drawer[data-stacked] .settings-history__group-title { font-size: var(--fs-sm); }
 .terminal-settings--drawer[data-stacked] .settings-history__row { grid-template-columns: 32px minmax(0, 1fr) auto; min-height: 64px; padding-block: 10px; }
-.terminal-settings--drawer[data-stacked] .settings-history__row + .settings-history__row::before { left: 56px; }
 .terminal-settings--drawer[data-stacked] .settings-history__lead,
 .terminal-settings--drawer[data-stacked] .settings-history__kind { width: 32px; height: 32px; }
 .terminal-settings--drawer[data-stacked] .settings-history__open::after { left: 0; }
@@ -333,12 +329,12 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 .terminal-settings--drawer[data-stacked] .settings-history__row:not([data-history-selecting] *) .settings-history__kind { opacity: 1; }
 .terminal-settings--drawer[data-stacked] .settings-history__check { width: 20px; height: 20px; border-radius: var(--ui-radius-pill); }
 .terminal-settings--drawer[data-stacked] .settings-history__check:checked::after { left: 6.5px; top: 3px; width: 5px; height: 10px; }
-.terminal-settings--drawer[data-stacked] .settings-history__title { display: -webkit-box; font-size: var(--fs-md); white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.terminal-settings--drawer[data-stacked] .settings-history__title { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .terminal-settings--drawer[data-stacked] .settings-history__meta,
 .terminal-settings--drawer[data-stacked] .settings-history__when { font-size: var(--fs-sm); }
 .terminal-settings--drawer[data-stacked] .settings-history__end { display: flex; gap: 6px; min-width: 0; }
 .terminal-settings--drawer[data-stacked] .settings-history__chevron { color: var(--term-faint); }
-.terminal-settings--drawer[data-stacked] .settings-history__detail-title { font-size: 22px; }
+.terminal-settings--drawer[data-stacked] .settings-history__detail-title { font-size: var(--fs-2xl); }
 .terminal-settings--drawer[data-stacked] .settings-history__detail-kind { font-size: var(--fs-md); }
 .terminal-settings--drawer[data-stacked] .settings-history__details .settings-row { grid-template-columns: minmax(0, auto) minmax(0, 1fr); min-height: 48px; }
 .terminal-settings--drawer[data-stacked] .settings-history__details dt,
@@ -346,10 +342,7 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 .terminal-settings--drawer[data-stacked] .settings-history__details dd { text-align: right; }
 .terminal-settings--drawer[data-stacked] .settings-history__message p { font-size: var(--message-body-size); }
 .terminal-settings--drawer[data-stacked] .settings-history__detail-actions {
-  bottom: -40px;
-  margin: 24px -16px -40px;
-  padding: 10px 16px calc(14px + env(safe-area-inset-bottom));
-  background: var(--term-surface);
+  padding: 10px var(--settings-pad-x) calc(14px + env(safe-area-inset-bottom));
 }
 .terminal-settings--drawer[data-stacked] .settings-history__detail-actions .ui-btn { flex: 1; min-height: 44px; font-size: var(--fs-md); }
 .terminal-settings--drawer[data-stacked] .settings-history__detail-actions p { display: none; }

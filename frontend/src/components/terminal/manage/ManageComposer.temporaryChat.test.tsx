@@ -1,8 +1,8 @@
 /**
  * Home's composer for a temporary chat: dashed, with its own placeholder; its
  * send starts the thread as a temporary chat (marked at once, and asked for
- * with the first message) and turns Home's switch off. A regular send and a
- * digest follow-up ask for nothing.
+ * with the first message) and turns Home's switch off. A regular send
+ * asks for nothing.
  */
 import React from 'react';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
@@ -17,7 +17,6 @@ vi.mock('../../../state/prefs', async () => {
 
 const store = vi.hoisted(() => ({
   createThread: vi.fn((..._args: unknown[]) => 'new-node-id'),
-  createChildChat: vi.fn(async (..._args: unknown[]) => 'child-node-id'),
   sendMessage: vi.fn(),
 }));
 vi.mock('../../../state/chatStore', async () => ({
@@ -62,7 +61,6 @@ const frame = (container: HTMLElement) => container.querySelector('[data-tempora
 beforeEach(() => {
   __resetManageComposerSessionStateForTests();
   store.createThread.mockClear();
-  store.createChildChat.mockClear();
   store.sendMessage.mockClear();
   act(() => resetTemporaryChatDraft());
 });
@@ -93,17 +91,5 @@ describe('Home’s composer for a temporary chat', () => {
     await waitFor(() => expect(store.sendMessage).toHaveBeenCalledOnce());
     expect(store.createThread).toHaveBeenCalledWith(undefined);
     expect(store.sendMessage).toHaveBeenCalledWith('new-node-id', 'Plan the trip', undefined);
-  });
-
-  it('never makes a digest follow-up temporary', async () => {
-    act(() => setTemporaryChatDraft(true));
-    const draft = renderHook(() => useTemporaryChatDraft());
-    const { container } = render(<ManageComposer workspaceId="ws1" parentNodeId="digest-1" temporary onSubmitted={vi.fn()} />);
-    expect(frame(container)).toBeNull();
-    await type('Explain this');
-    send();
-    await waitFor(() => expect(store.createChildChat).toHaveBeenCalledOnce());
-    expect((store.createChildChat.mock.calls[0]![2] as { temporary?: boolean } | undefined)?.temporary).toBeUndefined();
-    expect(draft.result.current).toBe(true);
   });
 });

@@ -263,34 +263,6 @@ it('keeps the full typed error and finishes replay after the foreground response
   } finally { stop(); vi.unstubAllGlobals(); }
 });
 
-it('keeps a lost POST response outcome unknown with its original turn identity and never resends', async () => {
-  const fetchMock = vi.fn().mockRejectedValue(new TypeError('response lost after side effect'));
-  vi.stubGlobal('fetch', fetchMock);
-  const onErrorPayload = vi.fn();
-  streamMessage('lost-response-chat', 'perform side effect', { onErrorPayload }, { turnId: 'lost-original' });
-  try {
-    await vi.waitFor(() => expect(onErrorPayload).toHaveBeenCalledOnce());
-    expect(onErrorPayload).toHaveBeenCalledWith(expect.objectContaining({ code: 'turn_outcome_unknown', turnId: 'lost-original' }));
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).turnId).toBe('lost-original');
-  } finally { vi.unstubAllGlobals(); }
-});
-
-it.each([502, 504])('keeps a POST answered %i by a gateway outcome unknown and never resends', async (status) => {
-  // The desktop proxy answers 502 when the remote's reply is lost; the write may have reached it.
-  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'Remote backend unavailable: socket hang up', code: 'remote_starting' }), { status }));
-  vi.stubGlobal('fetch', fetchMock);
-  const onErrorPayload = vi.fn();
-  streamMessage('gateway-chat', 'perform side effect', { onErrorPayload }, { turnId: 'gateway-original' });
-  try {
-    await vi.waitFor(() => expect(onErrorPayload).toHaveBeenCalledOnce());
-    expect(onErrorPayload).toHaveBeenCalledWith(expect.objectContaining({
-      message: 'Remote backend unavailable: socket hang up', code: 'turn_outcome_unknown', turnId: 'gateway-original',
-    }));
-    expect(fetchMock).toHaveBeenCalledOnce();
-  } finally { vi.unstubAllGlobals(); }
-});
-
 it.each([409, 503])('keeps a %i refusal before the turn began without resending', async (status) => {
   const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'Message not started: the backend is restarting. Please try again.', code: 'turn_begin_failed' }), { status }));
   vi.stubGlobal('fetch', fetchMock);
@@ -303,26 +275,107 @@ it.each([409, 503])('keeps a %i refusal before the turn began without resending'
   } finally { vi.unstubAllGlobals(); }
 });
 
-it('keeps an externally aborted POST outcome unknown while an explicit user cancel stays aborted', async () => {
-  const externalError = vi.fn();
-  const externalAborted = vi.fn();
-  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new DOMException('connection generation changed', 'AbortError')));
-  try {
-    streamMessage('external-abort-chat', 'side effect', { onErrorPayload: externalError, onAborted: externalAborted }, { turnId: 'external-original' });
-    await vi.waitFor(() => expect(externalError).toHaveBeenCalledOnce());
-    expect(externalError).toHaveBeenCalledWith(expect.objectContaining({ code: 'turn_outcome_unknown', turnId: 'external-original' }));
-    expect(externalAborted).not.toHaveBeenCalled();
+describe('a send whose response is lost', () => {
+  const enc = new TextEncoder();
+  const id = { turnId: 'lost-original', nodeId: 'lost-chat', assistantId: 'lost-answer' };
+  const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const gone = () => json({ error: 'The live reply is no longer available.', code: 'turn_replay_unavailable' }, 410);
+  const replayed = () => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+    controller.enqueue(enc.encode(encodeChatStreamEvent({ event: 'turn_start', data: { ...id, userText: 'hi', seq: 0 } })));
+    controller.enqueue(enc.encode(encodeChatStreamEvent({ event: 'chunk', data: { ...id, text: 'The answer', seq: 1 } })));
+    controller.enqueue(enc.encode(encodeChatStreamEvent({ event: 'done', data: { ...id, stopReason: 'end_turn', persisted: true, seq: 2 } })));
+    controller.close();
+  } }), { headers: { 'Content-Type': 'text/event-stream' } });
+  /** The backend as this window reaches it: the POST answered by `post`, the turn's replay and saved row by the others. */
+  const backend = (post: () => Promise<Response>, stream: () => Promise<Response>, saved = async () => json({ error: 'not_found' }, 404)) =>
+    vi.fn((url: string) => String(url).endsWith('/message') ? post() : String(url).includes('/stream?') ? stream() : saved());
+  const lost = async (): Promise<Response> => { throw new TypeError('response lost after side effect'); };
+  const send = (fetchMock: ReturnType<typeof backend>) => {
+    vi.stubGlobal('fetch', fetchMock);
+    const handlers = { onErrorPayload: vi.fn(), onAborted: vi.fn(), onChunk: vi.fn(), onDone: vi.fn(), onRetryStart: vi.fn(), onRetryEnd: vi.fn(), onSavedTurn: vi.fn(() => true) };
+    const stop = streamMessage('lost-chat', 'perform side effect', handlers, { turnId: 'lost-original' });
+    return { handlers, stop, posts: () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/message')).length };
+  };
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-    const userError = vi.fn();
-    const userAborted = vi.fn();
-    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener('abort', () => reject(new DOMException('user cancelled', 'AbortError')), { once: true });
-    })));
-    const cancel = streamMessage('user-abort-chat', 'side effect', { onErrorPayload: userError, onAborted: userAborted }, { turnId: 'user-original' });
-    cancel();
-    await vi.waitFor(() => expect(userAborted).toHaveBeenCalledOnce());
-    expect(userError).not.toHaveBeenCalled();
-  } finally { vi.unstubAllGlobals(); }
+  it.each<[string, () => Promise<Response>]>([
+    ['the network drops it', lost],
+    ['the connection changes', async () => { throw new DOMException('connection generation changed', 'AbortError'); }],
+    // The desktop proxy answers 502 when the remote's reply is lost; the write may have reached it.
+    ['a gateway answers 502', async () => json({ error: 'Remote backend unavailable: socket hang up', code: 'remote_starting' }, 502)],
+    ['a gateway answers 504', async () => json({ error: 'timeout' }, 504)],
+    ['a repeated request finds the turn began', async () => json({ error: 'This message was already sent.', code: 'turn_already_began' }, 409)],
+  ])('follows the turn it began when %s, without an error or a second send', async (_name, post) => {
+    const fetchMock = backend(post, async () => replayed());
+    const { handlers, stop, posts } = send(fetchMock);
+    try {
+      await vi.waitFor(() => expect(handlers.onDone).toHaveBeenCalledOnce());
+      expect(handlers.onChunk.mock.calls.map(([text]) => text)).toEqual(['The answer']);
+      expect(handlers.onErrorPayload).not.toHaveBeenCalled();
+      expect(handlers.onRetryStart).toHaveBeenCalledOnce();
+      expect(handlers.onRetryEnd).toHaveBeenCalledOnce();
+      expect(String(fetchMock.mock.calls[1][0])).toContain('/chats/lost-chat/stream?fromSeq=0&fromTurnId=lost-original');
+      expect(posts()).toBe(1);
+    } finally { stop(); }
+  });
+
+  it('waits for a backend that cannot be reached yet, then follows the turn', async () => {
+    vi.useFakeTimers();
+    let reachable = false;
+    const { handlers, stop, posts } = send(backend(lost, async () => { if (!reachable) return lost(); return replayed(); }));
+    try {
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(handlers.onErrorPayload).not.toHaveBeenCalled();
+      expect(handlers.onDone).not.toHaveBeenCalled();
+      reachable = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(handlers.onDone).toHaveBeenCalledOnce();
+      expect(posts()).toBe(1);
+    } finally { stop(); }
+  });
+
+  it('takes the saved result of a turn whose replay is gone', async () => {
+    const saved = { ...id, status: 'completed', stopReason: 'end_turn', completedAt: 20, lastSeq: 4, message: { id: 'lost-answer', role: 'assistant' } };
+    const { handlers, stop } = send(backend(lost, async () => gone(), async () => json(saved, 200)));
+    try {
+      await vi.waitFor(() => expect(handlers.onSavedTurn).toHaveBeenCalledOnce());
+      expect(handlers.onErrorPayload).not.toHaveBeenCalled();
+    } finally { stop(); }
+  });
+
+  it.each<[string, () => Promise<Response>, string]>([
+    ['the network', lost, 'response lost after side effect'],
+    ['a gateway', async () => json({ error: 'Remote backend unavailable: socket hang up', code: 'remote_starting' }, 502), 'Remote backend unavailable: socket hang up'],
+  ])('keeps the outcome unknown when the backend knows no such turn (%s), and never resends', async (_name, post, message) => {
+    const { handlers, stop, posts } = send(backend(post, async () => gone()));
+    try {
+      await vi.waitFor(() => expect(handlers.onErrorPayload).toHaveBeenCalledOnce());
+      expect(handlers.onErrorPayload).toHaveBeenCalledWith({ message, code: 'turn_outcome_unknown', turnId: 'lost-original' });
+      expect(handlers.onAborted).not.toHaveBeenCalled();
+      expect(posts()).toBe(1);
+    } finally { stop(); }
+  });
+
+  it('says a restart cut the turn short when one did', async () => {
+    const { handlers, stop } = send(backend(lost, async () => json({ error: 'Michi restarted', code: 'backend_restarted' }, 410)));
+    try {
+      await vi.waitFor(() => expect(handlers.onErrorPayload).toHaveBeenCalledOnce());
+      expect(handlers.onErrorPayload).toHaveBeenCalledWith(expect.objectContaining({ code: 'backend_restarted' }));
+    } finally { stop(); }
+  });
+
+  it('stays aborted when the user stops it, before or after the response is lost', async () => {
+    const pending = send(backend(() => new Promise<Response>(() => {}), lost));
+    pending.stop();
+    expect(pending.handlers.onAborted).toHaveBeenCalledOnce();
+    const looking = send(backend(lost, () => new Promise<Response>(() => {})));
+    await vi.waitFor(() => expect(looking.handlers.onRetryStart).toHaveBeenCalledOnce());
+    looking.stop();
+    expect(looking.handlers.onAborted).toHaveBeenCalledOnce();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(pending.handlers.onErrorPayload).not.toHaveBeenCalled();
+    expect(looking.handlers.onErrorPayload).not.toHaveBeenCalled();
+  });
 });
 
 describe('foreground resume after the live replay is gone', () => {

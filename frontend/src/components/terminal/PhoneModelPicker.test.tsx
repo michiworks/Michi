@@ -7,6 +7,7 @@ import { PhoneModelPicker } from './PhoneModelPicker';
 import { backTarget, hasBackLayer, registerBackLayer } from '../../lib/backStack';
 
 const baseProps: ComposerModelPickerProps = {
+  connectionId: undefined,
   anchor: { x: 100, y: 650, anchorBottom: 610 },
   agentStatus: {
     runtime: 'codex', label: 'Codex', model: 'fast', reasoning: 'medium', hasRequiredKey: true,

@@ -99,6 +99,24 @@ function bigWorkspace(treeCount: number) {
   return { project, nodes };
 }
 
+describe('chunks of creates and patches', () => {
+  const command = (type: WorkspaceCommand['type'], payload: Record<string, unknown>): WorkspaceCommand => ({ type, payload });
+
+  it('keep the workspace first with its active tree and that tree\'s root, and deletes last', () => {
+    for (const write of ['create', 'patch'] as const) {
+      const chunks = chunkWorkspaceCommands([
+        command('tree.delete', { id: 'gone' }),
+        command('node.upsert', { id: 'n2', parent_node_id: null }),
+        command('node.patch', { id: 'n1', parent_node_id: null }),
+        command(`tree.${write}`, { id: 't2', root_node_id: 'n2' }),
+        command(`tree.${write}`, { id: 't1', root_node_id: 'n1' }),
+        command(`workspace.${write}`, { id: 'ws', active_tree_id: 't1' }),
+      ], 3);
+      expect(chunks.map((chunk) => chunk.map(({ payload }) => payload.id))).toEqual([['ws', 't1', 'n1'], ['t2', 'n2', 'gone']]);
+    }
+  });
+});
+
 describe('chunkWorkspaceCommands', () => {
   it('splits a whole-workspace write into chunks the backend commits one after another', () => {
     const { project, nodes } = bigWorkspace(200);

@@ -1,5 +1,5 @@
 import { withCommandReceipt } from './commandReceipts';
-import { mergeLegacyComposerDraft, mergeWindowComposerDraft } from 'michi-shared';
+import { ARTIFACT_EDIT_FIELDS, mergeLegacyComposerDraft, mergeWindowComposerDraft, type ArtifactEditField, type TrashOperation, type WorkspaceWriteCommandType, type WorkspaceWritesAnswer } from 'michi-shared';
 import { getDb, runAfterCommit, runInTransaction } from './db';
 import { DomainError, type DomainErrorDetails } from './domainErrors';
 import { log } from './logger';
@@ -16,6 +16,7 @@ import {
   getWorkspace,
   markNodeCompletionSeen,
   markNodeViewed,
+  runTrashOperation,
   saveContext,
   saveEdge,
   saveNode,
@@ -24,8 +25,11 @@ import {
   type ContextRow,
 } from './dbRepository';
 import { publishNodeCompletionSeen, type NodeCompletionSeen } from './attentionSignals';
+import { createTreeRow, createWorkspaceRow, patchTreeRow, patchWorkspaceRow } from './repository/workspacePatches';
 
 export type WorkspaceCommandType =
+  | WorkspaceWriteCommandType
+  | TrashOperation['type']
   | 'workspace.upsert'
   | 'tree.upsert'
   | 'tree.delete'
@@ -54,7 +58,7 @@ export interface ApplyWorkspaceCommandsInput {
   artifactIdentity?: 'id';
 }
 
-export interface ApplyWorkspaceCommandsResult {
+export interface ApplyWorkspaceCommandsResult extends WorkspaceWritesAnswer {
   operationId: string;
   applied: Array<{ type: WorkspaceCommandType; id: string }>;
   /**
@@ -86,6 +90,16 @@ function optionalString(value: unknown): string | null {
 
 function optionalNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function readTrashOperation({ type, payload }: WorkspaceCommand & { type: TrashOperation['type'] }): TrashOperation {
+  const id = readId(payload, type);
+  const { at, group_id: groupId } = payload;
+  const named = typeof groupId === 'string' && groupId.trim().length > 0 && groupId.length <= 160;
+  if (typeof at !== 'number' || !Number.isFinite(at) || (type !== 'trash.restore' && !named)) {
+    throw new DomainError('invalid_argument', 'invalid_trash_operation', `${type} needs a time and a deletion group`);
+  }
+  return type === 'trash.restore' ? { type, id, at } : { type, id, group_id: groupId as string, at };
 }
 
 function updatedComposerDraft(raw: string | null | undefined, payload: Record<string, unknown>): string | null {
@@ -153,6 +167,11 @@ function assertContextWorkspace(id: string, workspaceId: string): boolean {
   const deletedFrom = contextTombstoneWorkspace(id);
   if (deletedFrom !== null && deletedFrom !== workspaceId) throw entityWorkspaceMismatch('contexts', id);
   return deletedFrom !== null;
+}
+
+function readArtifactEdits(value: unknown): ArtifactEditField[] {
+  if (Array.isArray(value) && value.every((field) => (ARTIFACT_EDIT_FIELDS as readonly unknown[]).includes(field))) return value;
+  throw new DomainError('invalid_argument', 'invalid_artifact_edits', 'edited names a field a window does not edit');
 }
 
 function originConflict(of: 'node' | 'message'): DomainError {
@@ -330,6 +349,9 @@ export function applyWorkspaceCommands(
       request: { workspaceId, commands: input.commands }, now: Date.now(),
     }, () => {
       const applied: ApplyWorkspaceCommandsResult['applied'] = [];
+      const existing: NonNullable<WorkspaceWritesAnswer['existing']> = [];
+      const skipped: NonNullable<WorkspaceWritesAnswer['skipped']> = [];
+      const refusedOperations: NonNullable<WorkspaceWritesAnswer['refusedOperations']> = [];
       const goneContextIds = new Set<string>();
       const nameTakenContextIds = new Set<string>();
       // Upserts waiting for a name a later command of the batch may free.
@@ -436,6 +458,9 @@ export function applyWorkspaceCommands(
        * free is free here too; skipping a case variant as well would drop a
        * write the backend accepts, of an artifact the workspace may already
        * hold beside one differing only in case (agents save names exactly).
+       *
+       * With `edited` (ARTIFACT_EDIT_FIELDS) an artifact already here takes only
+       * those fields, a pin also when its new name is held; without, all of it.
        */
       const upsertContext = (id: string, payload: Record<string, unknown>): 'written' | 'gone' | { heldBy: string } => {
         if (payload.workspace_id !== workspaceId) throw new DomainError('conflict', 'context_workspace_mismatch', 'context must belong to route workspace');
@@ -449,6 +474,21 @@ export function applyWorkspaceCommands(
         const name = String(payload.name ?? '');
         const holder = getDb().prepare('SELECT id FROM contexts WHERE workspace_id = ? AND name = ? AND id <> ?')
           .get(workspaceId, name, id) as { id: string } | undefined;
+        const edited = payload.edited === undefined ? null : readArtifactEdits(payload.edited);
+        const held = edited && getDb().prepare('SELECT * FROM contexts WHERE id = ?').get(id) as ContextRow | undefined;
+        if (edited && held) {
+          const renames = edited.includes('name');
+          const free = renames && !holder;
+          if (free || edited.includes('pinned_at')) {
+            saveContext({
+              ...held,
+              ...(free ? { name } : {}),
+              ...(edited.includes('pinned_at') ? { pinned_at: optionalNumber(payload.pinned_at) } : {}),
+              updated_at: Math.max(held.updated_at, optionalNumber(payload.updated_at) ?? Date.now()),
+            }, input.ownerUserId ?? undefined);
+          }
+          return renames && holder ? { heldBy: holder.id } : 'written';
+        }
         if (holder) return { heldBy: holder.id };
         const { nodeId: originNodeId, messageId: originMessageId } = contextOrigin(id, workspaceId, payload, batchNodeIds);
         saveContext({
@@ -477,6 +517,43 @@ export function applyWorkspaceCommands(
         const payload = command.payload;
         const id = commandEntityId(command);
         switch (command.type) {
+          case 'workspace.create':
+          case 'workspace.patch': {
+            if (id !== workspaceId) throw new DomainError('conflict', 'workspace_id_mismatch', 'workspace command id must match route workspace');
+            const outcome = command.type === 'workspace.create'
+              ? createWorkspaceRow(id, payload, input.ownerUserId)
+              : patchWorkspaceRow(id, payload);
+            if (outcome === 'existing') existing.push({ workspaceId: id });
+            if (outcome === 'skipped') skipped.push({ workspaceId: id });
+            if (outcome !== 'applied') continue;
+            break;
+          }
+          case 'tree.create':
+          case 'tree.patch': {
+            if (command.type === 'tree.create' && payload.workspace_id !== workspaceId) {
+              throw new DomainError('conflict', 'tree_workspace_mismatch', 'tree must belong to route workspace');
+            }
+            assertEntityWorkspace('trees', id, workspaceId);
+            const outcome = command.type === 'tree.create'
+              ? createTreeRow(id, workspaceId, payload)
+              : patchTreeRow(id, workspaceId, payload);
+            if (outcome === 'existing') existing.push({ treeId: id });
+            if (outcome === 'skipped') skipped.push({ treeId: id });
+            if (outcome !== 'skipped' && (command.type === 'tree.create' || 'root_node_id' in payload)) touchedTreeIds.add(id);
+            if (outcome !== 'applied') continue;
+            break;
+          }
+          case 'node.trim':
+          case 'node.trash':
+          case 'trash.restore':
+          case 'trash.relabel': {
+            const outcome = runTrashOperation(workspaceId, readTrashOperation({ type: command.type, payload }), input.ownerUserId ?? undefined);
+            if (!outcome.ok) {
+              refusedOperations.push({ type: command.type, reason: outcome.reason });
+              continue;
+            }
+            break;
+          }
           case 'workspace.upsert': {
             if (id !== workspaceId) throw new DomainError('conflict', 'workspace_id_mismatch', 'workspace command id must match route workspace');
             const existing = getWorkspace(workspaceId);
@@ -660,8 +737,10 @@ export function applyWorkspaceCommands(
             }
             deleteContext(id, input.ownerUserId ?? undefined);
             break;
-          default:
-            throw new DomainError('invalid_argument', 'unsupported_workspace_command', `unsupported workspace command ${(command as WorkspaceCommand).type}`);
+          default: {
+            const unsupported: never = command.type;
+            throw new DomainError('invalid_argument', 'unsupported_workspace_command', `unsupported workspace command ${unsupported}`);
+          }
         }
         applied.push({ type: command.type, id });
       }
@@ -703,14 +782,20 @@ export function applyWorkspaceCommands(
 
       // A client that derives trees differently from the backend is worth knowing about.
       if (treesSetFromParent > 0) log.warn('workspace', 'node trees set from their parents', { count: treesSetFromParent });
-      getDb().prepare('UPDATE workspaces SET persistence_version = 2 WHERE id = ?').run(workspaceId);
+      // A batch made only of existing creates or missing patches leaves those rows untouched.
+      if (existing.length + skipped.length + refusedOperations.length !== input.commands.length || input.commands.length === 0) {
+        getDb().prepare('UPDATE workspaces SET persistence_version = 2 WHERE id = ?').run(workspaceId);
+      }
       const result: ApplyWorkspaceCommandsResult = {
         operationId: input.operationId,
         applied,
+        ...(existing.length > 0 ? { existing } : {}),
+        ...(skipped.length > 0 ? { skipped } : {}),
+        ...(refusedOperations.length > 0 ? { refusedOperations } : {}),
         ...(goneContextIds.size > 0 ? { goneContextIds: [...goneContextIds] } : {}),
         ...(nameTakenContextIds.size > 0 ? { nameTakenContextIds: [...nameTakenContextIds] } : {}),
       };
-      // A retry of this operation answers the same, gone and name-taken ids included.
+      // A retry answers the same, including creates and patches that wrote nothing.
       return result;
     });
   }));

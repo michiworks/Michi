@@ -87,7 +87,7 @@ export function createSpacesLiveUpdatesMock() {
       }
       if (method === 'GET' && /^\/pages\/[^/]+\/changes$/.test(path)) return answer(route, { changes: [], nextAfter: 0, nextBefore: null, hasMore: false });
       if (method === 'GET' && /^\/pages\/[^/]+\/activity-seen$/.test(path)) return answer(route, { lastSeenChangeSeq: 0 });
-      if (method === 'GET' && /^\/pages\/[^/]+\/(layout-rules|progress-cards)$/.test(path)) return answer(route, { items: [] });
+      if (method === 'GET' && /^\/pages\/[^/]+\/layout-rules$/.test(path)) return answer(route, { items: [] });
       if (method === 'GET' && path === '/spaces') return answer(route, { items: [{
         ...pages.get(LIVE_PAGE_ID), blocks: undefined, workspaceName: 'Release work', childTitles: [], pageCount: 1, databaseCount: 0, contributorNodeIds: [], hasContent: true,
       }], nextCursor: null });

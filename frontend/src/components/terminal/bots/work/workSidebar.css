@@ -1,18 +1,28 @@
 /* The Bots sidebar (WorkSidebar.tsx). Its rows are the area sidebars' rows
-   (rail.css .area-side__row) at a thread row's height: a 22px mark, then the
-   words, all on one line down the column. Not .work-row: that is the
-   conversation's row (terminal/WorkRow.css). */
+   (rail.css .area-side__row): a face, then the words, all on one line down the
+   column. Not .work-row: that is the conversation's row
+   (terminal/WorkRow.css). */
+.work-side { --bot-mark: 34px; }
+.work-side[data-roomy] { --bot-mark: 40px; }
 .work-side__head { min-height: 26px; margin-top: 8px; padding-bottom: 6px; }
 .work-side__head .sidebar-view-search { margin-right: -8px; }
 .work-side__head .sidebar-view-search[aria-pressed='true'] { background: var(--term-alt2); color: var(--term-fg); }
 .work-side__count { margin-left: 7px; color: var(--term-waiting-text); }
+/* The machine its Bots live on: a cloud after a remote one's name, and whether it is offline said once, at the end. */
+.work-side__machine { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-side__head > .baseline-cloud { margin-left: 6px; color: var(--term-faint); }
+.work-side__offline { flex: none; margin-left: auto; font-size: var(--fs-sm); }
 .work-side section + section { margin-top: 14px; }
-.bot-row.is-strong + .bot-row.is-strong { margin-top: 6px; }
+.bot-row.is-strong + .bot-row.is-strong { margin-top: 2px; }
+.work-side[data-roomy] .bot-row.is-strong + .bot-row.is-strong { margin-top: 4px; }
 
 .area-side__row.bot-row { gap: 8px; line-height: 1.5; }
-/* A face is 1px taller than the line; the row keeps a thread row's 34px. */
-.bot-row__mark { display: grid; margin-block: -1px; place-items: center; flex: none; width: 22px; color: var(--term-muted); }
+.bot-row__mark { display: grid; place-items: center; flex: none; width: var(--bot-mark); color: var(--term-muted); }
 .bot-row.is-strong { font-weight: 500; }
+.bot-row.is-away .bot-row__title { color: var(--term-muted); }
+/* With one line of words, a face is a little taller than it: the row keeps a thread row's 34px. */
+.bot-row.is-short { color: var(--term-mid); font-weight: 400; }
+.bot-row.is-short .bot-row__mark { margin-block: -2px -1px; }
 /* A title too long fades out at the row's end, as a thread's does. */
 .bot-row__title {
   flex: 1;
@@ -21,6 +31,37 @@
   -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
   mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
 }
+
+/* The name, and when; under them what it is at. */
+.work-side[data-roomy] .bot-row:not(.is-new, .is-short) { align-items: flex-start; }
+.bot-row__words { flex: 1; min-width: 0; }
+.bot-row__head { display: flex; align-items: baseline; gap: 8px; line-height: 20px; }
+/* The fade takes the gap before the time, so a name that fits is whole. */
+.bot-row__head .bot-row__title {
+  margin-right: -8px;
+  padding-right: 8px;
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - 12px), transparent);
+}
+.bot-row__time { flex: none; color: var(--term-muted); font-size: var(--sb-ts-fs, var(--fs-sm)); font-weight: 400; font-variant-numeric: tabular-nums; }
+.bot-row__line { display: block; overflow: hidden; color: var(--term-muted); font-size: var(--sb-ts-fs, var(--fs-sm)); font-weight: 400; line-height: 18px; text-overflow: ellipsis; }
+.work-side[data-roomy] .bot-row__line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+/* What is new is in the ink until it was seen: no dot. */
+.bot-row__line:is([data-mood='done'], [data-mood='failed']) { color: var(--term-fg); }
+.bot-row__line[data-mood='needs'] { color: var(--term-waiting-text); }
+.bot-row__line:is([data-mood='idle'], [data-mood='asleep']) { color: var(--term-faint); }
+.bot-row__doing { animation: fadeIn var(--t-enter) var(--t-ease); }
+@media (prefers-reduced-motion: reduce) { .bot-row__doing { animation: none; } }
+
+/* With Michi alone, the place of the next one. */
+.bot-row.is-new { color: var(--term-muted); font-weight: 400; }
+.bot-row__new { display: grid; place-items: center; width: 34px; height: 34px; border: 1px dashed var(--term-line-s); border-radius: var(--ui-radius-pill); color: var(--term-faint); }
 
 /* A question that waits: two lines of it at most, then its task and when it is due. */
 .area-side__row.work-ask { align-items: flex-start; }

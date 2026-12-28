@@ -8,7 +8,7 @@ import { formatMichiAge } from '../content/michiFormat';
 // its layouts read it through.
 
 export interface ThreadPreview { title: string; age: string; branches: number; activeAt: number }
-export interface NodeMeta { title: string; lastActiveAt: number; kind: 'chat' | 'digest' }
+export interface NodeMeta { title: string; lastActiveAt: number }
 export interface WorkspaceCardData {
   id: string;
   name: string;
@@ -21,7 +21,6 @@ export interface WorkspaceCardData {
   branches: number;
   threadCount: number;
   streaming: number;
-  digests: number;
   lastTs: number;
   /** The workspace's newest conversation ended in an error. */
   failed: { title: string; outcomeUnknown: boolean } | null;

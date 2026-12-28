@@ -81,7 +81,6 @@ input.bot-field { field-sizing: fixed; }
 .bot-faces :is(.bot-faces__face, .bot-faces__hue):has(:focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
 
 /* ── Where ── */
-.bot-places { display: grid; gap: 6px; }
 .bot-places__row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .bot-place {
   display: inline-flex;
@@ -105,8 +104,29 @@ input.bot-field { field-sizing: fixed; }
 button.bot-place { cursor: pointer; transition: background var(--t-quick) var(--t-ease), border-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease); }
 @media (hover: hover) { button.bot-place:hover { background: var(--term-hover-bg); } }
 button.bot-place:active { background: var(--term-alt2); }
-.bot-place[aria-pressed='true'] { border-color: var(--term-fg); background: var(--term-alt); color: var(--term-fg); }
+.bot-place[aria-pressed='true'] { border-color: transparent; background: var(--term-alt2); color: var(--term-fg); }
 button.bot-place:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.bot-place[aria-expanded='true'] { background: var(--term-hover-bg); }
+
+/* The list behind "N more": a menu, or a phone's sheet. Under a page's middle
+   it fits on one side of its chip whatever the window's height. */
+.bot-places__search { display: flex; align-items: center; padding-left: var(--m-rowX); }
+.bot-places__search > svg { flex: none; color: var(--term-muted); }
+.bot-places__list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.michi-menu .bot-places__list { max-height: min(290px, calc(50dvh - 80px)); }
+.bot-places__list .ui-menu-item > svg { flex: none; color: var(--term-muted); }
+.bot-places__list .ui-menu-item { color: var(--term-mid); font-weight: 400; }
+.bot-places__list .ui-menu-item[aria-selected='true'] { color: var(--term-fg); }
+.bot-places__list .bot-places__folder { padding-left: calc(var(--m-rowX) + 14px + var(--m-gap)); }
+.bot-places__fold { display: grid; flex: none; place-items: center; width: 24px; height: 24px; margin-block: -4px; margin-left: calc(4px - var(--m-gap)); padding: 0; border: 0; border-radius: var(--ui-radius-sm); background: none; color: var(--term-muted); cursor: pointer; }
+.bot-places__fold > svg { transition: transform var(--t-quick) var(--t-ease); }
+.bot-places__fold[aria-expanded='true'] > svg { transform: rotate(90deg); }
+@media (hover: hover) { .bot-places__fold:hover { background: var(--term-alt2); color: var(--term-fg); } }
+.bot-places__end { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+.bot-places__check { width: 14px; }
+.bot-places__check > svg { display: block; }
+.bot-places__sheet { display: flex; flex-direction: column; box-sizing: border-box; height: min(560px, 70dvh); }
+.bot-places__sheet .bot-places__list { flex: 1 1 auto; }
 
 /* ── New Bot ── */
 .new-bot { display: grid; justify-items: center; gap: 16px; margin: 20px 0 12px; }
@@ -197,6 +217,10 @@ button.bot-place:focus-visible { outline: var(--focus-ring); outline-offset: 1px
   .bot-faces__face { width: 48px; height: 48px; }
   .bot-faces__hue { width: 44px; height: 44px; }
   button.bot-place { min-height: 44px; }
+  .bot-places__sheet { --m-searchHeight: 48px; }
+  .bot-places__sheet .bot-places__search > input { font-size: var(--fs-2xl); }
+  .bot-places__sheet .ui-menu-item { min-height: 46px; font-size: var(--fs-xl); }
+  .bot-places__fold { width: 44px; height: 44px; margin-block: -6px; }
   /* The switch keeps its size; its place takes the finger. */
   .bot-routine__head { flex-wrap: wrap; gap: 2px 10px; padding-top: 12px; }
   .bot-routine__when { order: 1; flex: 1 0 100%; padding: 0 0 8px 26px; }

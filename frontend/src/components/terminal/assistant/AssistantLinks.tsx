@@ -146,7 +146,7 @@ export function AssistantLinkScope({ children }: { children: React.ReactNode }) 
 }
 
 /**
- * The whole app: Markdown anywhere (chats, pages, digests, artifacts, drawers)
+ * The whole app: Markdown anywhere (chats, pages, artifacts, drawers)
  * renders native `michi://` links as chips. Inner scopes may add their own.
  */
 export function MichiLinkScope({ children }: { children: React.ReactNode }) {

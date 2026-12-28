@@ -30,8 +30,6 @@ export interface KeymapCommand {
   label: string;
   /** Null: no key until the user gives it one. */
   default: Chord | null;
-  /** Shown and run only while Settings › Digest is on. */
-  digest?: true;
   /** Only when the Profile page is built in (VITE_MICHI_PROFILE_PAGE). */
   profile?: true;
   forward?: readonly ChordForward[];
@@ -45,7 +43,6 @@ export const KEYMAP_COMMANDS = [
   { id: 'nav.dashboard', group: 'navigation', label: 'Dashboard', default: 'Mod+1' },
   { id: 'nav.map', group: 'navigation', label: 'Map', default: 'Mod+M' },
   { id: 'nav.branches', group: 'navigation', label: 'Map as doc', default: null },
-  { id: 'nav.digest', group: 'navigation', label: 'Thread digest', default: 'Mod+D', digest: true },
   { id: 'nav.workspaces', group: 'navigation', label: 'Workspaces', default: 'Mod+O' },
   { id: 'nav.spaces', group: 'navigation', label: 'Pages', default: null },
   { id: 'nav.all-tasks', group: 'navigation', label: 'All tasks', default: null },
@@ -75,7 +72,6 @@ export const KEYMAP_COMMANDS = [
   { id: 'thread.new-temporary', group: 'threads', label: 'New temporary chat', default: null },
   { id: 'chat.stop', group: 'threads', label: 'Stop reply', default: null },
   { id: 'thread.archive', group: 'threads', label: 'Archive current thread', default: null },
-  { id: 'action.digest', group: 'threads', label: 'Digest from selected chats', default: 'Shift+Mod+D', digest: true },
   // The agent
   { id: 'companion.ask', group: 'agent', label: 'Open {agent}', default: 'Mod+J', forward: ['browser', 'frame'] },
   { id: 'companion.today', group: 'agent', label: '{agent}: Today', default: 'Shift+Mod+J', forward: ['frame'] },

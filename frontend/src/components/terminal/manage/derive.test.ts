@@ -2,12 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   deriveTreeRows,
   deriveArchivedTreeRows,
-  deriveDigests,
   groupTreeRows,
   threadBucket,
 } from './derive';
 import type { Project, ChatNodeState } from '../../../state/chatTypes';
-import type { DigestState } from '../../../state/digest';
 
 function mkProject(overrides: Partial<Project> = {}): Project {
   return {
@@ -128,72 +126,6 @@ describe('Meta agent maintenance runs and page helpers', () => {
     expect(rows.filter((r) => r.kind !== 'label').map((r) => ('nodeId' in r ? r.nodeId : r.kind))).toEqual(['u', 'u-branch']);
     expect(deriveTreeRows(project, nodes, 'maintenance')).toEqual([]);
     expect(deriveArchivedTreeRows(project, nodes, '')).toEqual([]);
-  });
-});
-
-describe('deriveDigests', () => {
-  function mkDigest(overrides: Partial<DigestState> = {}): DigestState {
-    return {
-      sources: [],
-      sourceFingerprints: {},
-      content: '',
-      generatedAt: 0,
-      viewedAt: 0,
-      status: 'idle',
-      ...overrides,
-    };
-  }
-
-  it('filters by project, kind, and not-deleted', () => {
-    const project = mkProject({
-      chatIds: ['c1', 'c2', 'd1', 'd2', 'd3'],
-      trees: [{ id: 't1', rootNodeId: 'c1', createdAt: 0, lastActiveAt: 0 }],
-      edges: [{ source: 'c1', target: 'c2', kind: 'branch' }],
-    });
-    const nodes: Record<string, ChatNodeState> = {
-      c1: mkNode({ nodeId: 'c1' }),
-      c2: mkNode({ nodeId: 'c2' }),
-      d1: mkNode({
-        nodeId: 'd1',
-        kind: 'digest',
-        title: 'A',
-        digest: mkDigest({ sources: ['c1', 'c2'], content: 'one two three', generatedAt: 100 }),
-      }),
-      d2: mkNode({ nodeId: 'd2', kind: 'chat', title: 'B' }),
-      d3: mkNode({ nodeId: 'd3', kind: 'digest', deletedAt: 1, title: 'C' }),
-    };
-    const out = deriveDigests(project, nodes);
-    expect(out).toHaveLength(1);
-    expect(out[0].nodeId).toBe('d1');
-    expect(out[0].excerpt.length).toBeGreaterThan(0);
-    expect(out[0].sourceCount).toBe(2);
-    expect(out[0].updatedAt).toBe(100);
-  });
-
-  it('excerpts a saved digest without its metadata sentinels', () => {
-    const project = mkProject({ chatIds: ['d1'] });
-    const nodes: Record<string, ChatNodeState> = {
-      d1: mkNode({ nodeId: 'd1', kind: 'digest', digest: mkDigest({ content: '[TITLE: Internal]\n# Result\n\nSummary.\n\n[BRANCH-OVERVIEW: Z]' }) }),
-    };
-    expect(deriveDigests(project, nodes)[0].excerpt).toBe('# Result Summary.');
-  });
-
-  it('counts sources like the digest detail view, including chats branched after generation', () => {
-    const project = mkProject({
-      chatIds: ['c1', 'c2', 'c3', 'd1'],
-      trees: [{ id: 't1', rootNodeId: 'c1', createdAt: 0, lastActiveAt: 0 }],
-      edges: [
-        { source: 'c1', target: 'c2', kind: 'branch' },
-        { source: 'c1', target: 'c3', kind: 'branch' },
-      ],
-    });
-    const nodes: Record<string, ChatNodeState> = {
-      c1: mkNode({ nodeId: 'c1' }),
-      c2: mkNode({ nodeId: 'c2' }),
-      c3: mkNode({ nodeId: 'c3' }),
-      d1: mkNode({ nodeId: 'd1', kind: 'digest', digest: mkDigest({ sources: ['c1', 'c2'] }) }),
-    };
-    expect(deriveDigests(project, nodes)[0].sourceCount).toBe(3);
   });
 });
 

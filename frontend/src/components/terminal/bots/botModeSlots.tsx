@@ -1,23 +1,27 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   openTasksOf, type BotProfile, type BotsSnapshot, type WorkTaskDto,
 } from 'michi-shared';
-import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
+import { projectConnectionId } from '../../../config/backendConnections';
+import { entityConnectionId, LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendIdentity';
 import { isSystemWorkspace } from '../../../state/assistant/systemWorkspace';
 import { openBotTask, openDecision } from '../../../state/bots/botDestination';
 import { botRouteZoomed, dispatchBotRoute, useBotRoute, type BotRouteState, type BotSidePage } from '../../../state/bots/botRoute';
+import { useBotMachineOf, useBotMachines } from '../../../state/bots/botMachines';
 import { useBotMemory } from '../../../state/bots/botMemory';
-import { useBot, useBotProfiles, useBotRoutines, useNeedsYou, useWorkOpen, useWorkStatus } from '../../../state/bots/workHooks';
+import { useBot, useBotProfiles, useBotRoutines, useNeedsYou, useWorkMachines, useWorkOpen, useWorkStatus } from '../../../state/bots/workHooks';
 import { getWorkStore, reloadWork, subscribeWorkStore, workActions, type WorkResult, type WorkStoreState } from '../../../state/bots/workStore';
 import { conversationTitle } from '../../../state/branchAnchors';
-import { useNodesSelector, useOptionalChatNodeReader, useOptionalChatProjects } from '../../../state/chatStore';
-import type { Project } from '../../../state/chatTypes';
+import { shallowArrayEqual, useNodesSelector, useOptionalChatNodeReader, useOptionalChatProjects, useStructuralSelector } from '../../../state/chatStore';
+import type { ChatNodeState, Project } from '../../../state/chatTypes';
+import { workspacesByRecentUse } from '../../../state/home/homeWorkspaceOrder';
 import { recordUndo } from '../../../state/undoStack';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { confirmDialog } from '../../ui/ConfirmDialog';
 import { Button } from '../../ui/controls';
 import { LoadingNote, SkeletonList } from '../../ui/Loading';
 import { HoverTip } from '../../ui/Popover';
+import { BaselineCloud } from '../../WorkspaceLocation';
 import { FolderIcon, FoldersIcon, ListChecksIcon, SlidersIcon } from '../icons';
 import { SidebarScroller } from '../SidebarScroller';
 import type { BotModeSlots } from './BotMode';
@@ -33,7 +37,7 @@ import { BotTasksView } from './work/BotTasksView';
 import { BotTaskView } from './work/BotTaskView';
 import { NewBot } from './work/NewBot';
 import { cardFor, cardsIn } from './work/questionsHere';
-import { WorkSidebar, type WorkSidebarProps } from './work/WorkSidebar';
+import { WorkSidebar, type WorkSidebarProps, type WorkSideMachine } from './work/WorkSidebar';
 
 /** What fills Bot mode, on the window's own Bots (state/bots/workStore.ts); where each part goes is BotMode's. */
 export const BOT_MODE_SLOTS: BotModeSlots = {
@@ -58,6 +62,7 @@ const closeSide = () => dispatchBotRoute({ type: 'close' });
 const openNewBot = () => dispatchBotRoute({ type: 'new' });
 const openOver = (nodeId: string) => dispatchBotRoute({ type: 'over', page: { kind: 'conversation', nodeId } });
 const retry = () => { void reloadWork(); };
+const livesOn = (connectionId: string) => (bot: BotProfile) => entityConnectionId(bot.id) === connectionId;
 
 // ---------------------------------------------------------------- the sidebar
 
@@ -68,6 +73,18 @@ function currentRow(route: BotRouteState, waiting: ReadonlySet<string>): WorkSid
   return { kind: 'bot', id: route.botId };
 }
 
+/** This machine, then each remote one that has Bots, or cannot show whether it has. */
+function useSideMachines(bots: readonly BotProfile[]): WorkSideMachine[] {
+  const statuses = useWorkMachines();
+  const machineOf = useBotMachines();
+  return Object.entries(statuses).flatMap(([connectionId, status]) => {
+    const machine = machineOf(connectionId);
+    const has = bots.some((bot) => bot.archivedAt === null && livesOn(connectionId)(bot));
+    const failed = status === 'error' && !has;
+    return !machine.remote || has || machine.offline || failed ? [{ ...machine, failed }] : [];
+  });
+}
+
 export function BotSidebar() {
   useWorkOpen();
   const status = useWorkStatus();
@@ -76,7 +93,9 @@ export function BotSidebar() {
   const route = useBotRoute();
   const phone = usePhoneLayout();
   const readNode = useOptionalChatNodeReader();
-  if (!snapshot.bots.length && status !== 'ready') {
+  const machines = useSideMachines(snapshot.bots);
+  const replying = useNodesSelector((nodes) => snapshot.bots.map((bot) => bot.nodeId).filter((id) => nodes[id]?.status === 'streaming'), shallowArrayEqual);
+  if (!snapshot.bots.length && machines.length === 1 && status !== 'ready') {
     return (
       <div className="area-side">
         <SidebarScroller className="area-side__grow">
@@ -91,10 +110,10 @@ export function BotSidebar() {
     );
   }
   return (
-    <WorkSidebar snapshot={snapshot} newBotOpen={route.making}
+    <WorkSidebar snapshot={snapshot} machines={machines} replying={replying} newBotOpen={route.making} onRetry={(connectionId) => { void reloadWork(connectionId); }}
       // A phone's list is a page of its own: with nothing over it, nothing is open.
       current={phone && !route.inside ? null : currentRow(route, new Set(waiting.map((decision) => decision.id)))}
-      onOpenDecision={(decision) => openDecision(decision, (nodeId) => cardFor(cardsIn(readNode?.(nodeId)?.messages ?? []), snapshot.tasks, decision) !== null)}
+      onOpenDecision={(decision) => openDecision(decision, (nodeId) => cardFor(cardsIn(readNode?.(nodeId)?.messages ?? [], nodeId), snapshot.tasks, decision) !== null)}
       onOpenBot={(botId) => dispatchBotRoute({ type: 'bot', botId, keepTasks: !phone })}
       onNewBot={openNewBot} />
   );
@@ -113,10 +132,19 @@ function NoBot() {
 
 function MainChat({ botId }: { botId: string }) {
   const bot = useBot(botId);
-  const places = useBotPlaces();
+  const machine = useBotMachineOf(botId);
+  const places = useBotPlaces(machine.connectionId);
   const { side } = useBotRoute();
   const answering = useNodesSelector((nodes) => !!bot && nodes[bot.nodeId]?.status === 'streaming');
   const working = useSnapshot().tasks.some((task) => task.botId === botId && task.state === 'working') || answering;
+  if (!bot && machine.offline) {
+    return (
+      <div className="bot-mode__empty">
+        <span role="status">{machine.name} is offline</span>
+        <Button busy={machine.connecting} busyLabel="Connecting…" onClick={machine.reconnect}>Reconnect</Button>
+      </div>
+    );
+  }
   if (!bot) return <SkeletonList label="Loading…" onRetry={retry} />;
   const about = side.at(-1)?.kind === 'about';
   const listed = side.at(-1)?.kind === 'tasks';
@@ -124,8 +152,9 @@ function MainChat({ botId }: { botId: string }) {
   return (
     <>
       <header className="bot-mode__caption">
-        <BotFace seed={bot.seed} hue={bot.hue} builtin={bot.builtin} size={22} mood={working ? 'working' : 'idle'} />
+        <BotFace seed={bot.seed} hue={bot.hue} builtin={bot.builtin} size={22} mood={machine.offline ? 'asleep' : working ? 'working' : 'idle'} />
         <h2 className="bot-mode__name">{bot.name}</h2>
+        {machine.remote && <span className="bot-mode__machine" title={machine.name}><BaselineCloud /><span>{machine.name}</span></span>}
         {where && <span className="bot-mode__place" title={where}>{bot.scope[0].workspaceId === null ? <FoldersIcon /> : <FolderIcon />}<span>{where}</span></span>}
         <span className="bot-mode__actions">
           <HoverTip label="Tasks">
@@ -194,26 +223,27 @@ function foldersIn({ cwd, folders = [] }: Project): string[] {
   return root ? folders.flatMap(({ path }) => (path.startsWith(`${root}/`) ? [path.slice(root.length + 1).replace(/\/+$/, '')] : [])) : [];
 }
 
-/** The workspaces a Bot can work in: this backend's, with their folders and those a Bot is in already. */
-function useBotPlaces(): BotPlace[] {
+/** The workspaces a Bot of one machine can work in: that machine's, used last first, with their folders and those a Bot is in already. */
+function useBotPlaces(connectionId: string): BotPlace[] {
   const projects = useOptionalChatProjects()?.projects;
   const bots = useBotProfiles();
+  const here = useMemo(() => (projects ?? []).filter((project) => !project.archivedAt && !project.deletedAt && !isSystemWorkspace(project)
+    && projectConnectionId(project) === connectionId), [projects, connectionId]);
+  const recent = useStructuralSelector(useCallback((nodes: Record<string, ChatNodeState>) => workspacesByRecentUse(here, nodes, null), [here]), shallowArrayEqual);
   return useMemo(() => {
     const scopes = bots.filter((bot) => bot.archivedAt === null).flatMap((bot) => bot.scope);
-    return (projects ?? [])
-      .filter((project) => !project.archivedAt && !project.deletedAt && !isSystemWorkspace(project)
-        && (!project.backendConnectionId || project.backendConnectionId === LOCAL_BACKEND_CONNECTION_ID))
-      .map((project) => ({
-        id: project.id, name: project.name,
-        folders: [...new Set([...foldersIn(project), ...scopes.flatMap(({ workspaceId, path }) => (workspaceId === project.id && path ? [path] : []))])],
-      }));
-  }, [bots, projects]);
+    return recent.map((project) => ({
+      id: project.id, name: project.name,
+      folders: [...new Set([...foldersIn(project), ...scopes.flatMap(({ workspaceId, path }) => (workspaceId === project.id && path ? [path] : []))])],
+    }));
+  }, [bots, recent]);
 }
 
 function About({ botId }: { botId: string }) {
   const bot = useBot(botId);
-  const bots = useBotProfiles();
-  const places = useBotPlaces();
+  const connectionId = entityConnectionId(botId);
+  const bots = useBotProfiles().filter(livesOn(connectionId));
+  const places = useBotPlaces(connectionId);
   const { made } = useSnapshot();
   const routines = useBotRoutines(botId);
   const cards = useMemo(() => routines.routines.map(routineForCard), [routines.routines]);
@@ -253,11 +283,17 @@ async function archive({ id, name }: BotProfile): Promise<void> {
 
 function NewBotSurface() {
   const bots = useBotProfiles();
-  const places = useBotPlaces();
+  const statuses = useWorkMachines();
+  const machineOf = useBotMachines();
+  const [connectionId, setConnectionId] = useState(LOCAL_BACKEND_CONNECTION_ID);
+  const places = useBotPlaces(connectionId);
+  // The chosen one stays while it is away: what was typed waits for it.
+  const machines = Object.entries(statuses).map(([id, status]) => ({ ...machineOf(id), status }))
+    .filter((machine) => !machine.remote || machine.connectionId === connectionId || (machine.status === 'ready' && !machine.offline));
   const create = async (input: Parameters<typeof workActions.create>[0]) => {
-    const made = await workActions.create(input);
+    const made = await workActions.create(input, connectionId);
     if (!made.ok) throw new Error(made.error);
     dispatchBotRoute({ type: 'bot', botId: made.value.id });
   };
-  return <NewBot bots={bots} places={places} onCreate={create} onClose={goBack} />;
+  return <NewBot bots={bots} machines={machines} connectionId={connectionId} onMachine={setConnectionId} places={places} onCreate={create} onClose={goBack} />;
 }

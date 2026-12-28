@@ -1,8 +1,9 @@
 import { RollingCount } from './RollingCount';
 import { RESORT_MOVE } from '../../motion/resort';
-import React, { createContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
 import { MinusIcon } from './icons';
+import { focusPaneComposer } from './paneFocus';
 import { DUR, EASE, TRANSITION } from '../../motion/tokens';
 
 /**
@@ -146,7 +147,60 @@ export function useAnnounceNew(keys: readonly string[], text: (fresh: readonly s
   }, [keys.join('\n'), announce]);
 }
 
-export type NoticeTone = 'ask' | 'interrupted';
+/**
+ * Where the keyboard goes when a notice's rows leave under it. `keys` are the
+ * rows' `data-row-key`, in order; each row's main button carries
+ * `data-row-action`. `focusAfter(key)`: that row is leaving, so go on to the
+ * next one (or the one before). `keepFocus(run)`: `run` can take away the
+ * button it was pressed on, or the whole card. Focus then goes, in the commit
+ * that follows, to a row still listed, else the next shell notice (not
+ * `card`), else the composer (ST-10).
+ */
+export function useNoticeRowFocus({ keys, card, focusedNodeId }: { keys: readonly string[]; card: string; focusedNodeId: string | null }): {
+  list: React.RefObject<HTMLUListElement | null>;
+  focusAfter: (key: string) => void;
+  keepFocus: (run: () => void) => void;
+} {
+  const list = useRef<HTMLUListElement>(null);
+  /** The row the keyboard moves to once the one it was on leaves the list. */
+  const [focusRow, setFocusRow] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusRow) return;
+    const row = [...(list.current?.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find((el) => el.dataset.rowKey === focusRow);
+    row?.querySelector<HTMLElement>('[data-row-action]')?.focus();
+    setFocusRow(null);
+  }, [focusRow, keys]);
+
+  const pending = useRef(false);
+  const [, setRuns] = useState(0);
+  useLayoutEffect(() => {
+    if (!pending.current) return;
+    pending.current = false;
+    const live = (el: Element | null | undefined) => !!el && el.isConnected && !el.closest('[inert]');
+    const active = document.activeElement;
+    if (active !== document.body && live(active)) return;
+    const row = list.current?.querySelector<HTMLElement>('[data-row-action]');
+    const notice = [...document.querySelectorAll<HTMLElement>('.shell-notices .shell-notice-title, .shell-notices .shell-notice-tab')]
+      .find((el) => live(el) && !el.closest(card));
+    const target = live(row) ? row : notice;
+    if (target) target.focus();
+    else focusPaneComposer([...document.querySelectorAll<HTMLElement>('.terminal-pane')].find((pane) => pane.dataset.nodeId === focusedNodeId));
+  });
+  return {
+    list,
+    focusAfter: (key) => {
+      const at = keys.indexOf(key);
+      setFocusRow(keys[at + 1] ?? keys[at - 1] ?? null);
+    },
+    keepFocus: (run) => {
+      pending.current = true;
+      setRuns((count) => count + 1);
+      run();
+    },
+  };
+}
+
+export type NoticeTone = 'ask' | 'interrupted' | 'failed';
 
 /** A count, as the pane caption's ◆1 shows one: mono digits in the notice's colour. */
 export function NoticeCount({ tone, count }: { tone: NoticeTone; count: number }) {

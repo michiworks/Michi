@@ -612,7 +612,6 @@ describe('PaneInspectionService.inspect — surface targets (P1-6b)', () => {
 
   test('every PaneKind in the shared PANE_KINDS array is inspectable', () => {
     seedNode('coverage-chat-node', { kind: 'chat' });
-    seedNode('coverage-digest-node', { kind: 'digest' });
     seedNode('coverage-artifact-node', { kind: 'artifact' });
     const runs = new AgentRunsRepository();
     const run = createRun(runs, 'coverage-run-1');
@@ -620,7 +619,6 @@ describe('PaneInspectionService.inspect — surface targets (P1-6b)', () => {
     const targetForKind: Record<string, () => { locator: { nodeId: string } | { runId: string } | { paneId: string } }> = {
       chat: () => ({ locator: { nodeId: 'coverage-chat-node' } }),
       'agent-run': () => ({ locator: { runId: run.id } }),
-      digest: () => ({ locator: { nodeId: 'coverage-digest-node' } }),
       artifact: () => ({ locator: { nodeId: 'coverage-artifact-node' } }),
       launcher: () => ({ locator: { paneId: registerSurface('launcher') } }),
       files: () => ({ locator: { paneId: registerSurface('files') } }),
@@ -649,6 +647,12 @@ describe('PaneInspectionService.inspect — surface targets (P1-6b)', () => {
     }
 
     assert.deepEqual(failures, [], `every PaneKind must be inspectable; failures:\n${failures.join('\n')}`);
+  });
+
+  test('a digest node left over from the removed Digest feature is not found, never read as a chat', () => {
+    seedNode('old-digest', { kind: 'digest' });
+    assert.throws(() => inspect(caller(), { locator: { nodeId: 'old-digest' } }),
+      (err: unknown) => err instanceof PaneInspectionError && err.code === 'NOT_FOUND');
   });
 });
 

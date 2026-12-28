@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/9f4cd982-0371-4921-9776-79ab58295346
 Suppose your agent suggests two ways to fix a bug. Select each suggestion in
 the reply and ask a follow-up in a new branch. Both branches share the
 conversation up to that point. Compare them in adjacent panes, then use
-**Weave** or **Digest** to combine the findings into a plan.
+**Weave** to combine the findings into a plan.
 
 Branches share files when they use the same folder. For independent edits,
 give each branch its own Git worktree and workspace folder.

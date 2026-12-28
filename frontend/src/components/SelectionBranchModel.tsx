@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import type { BranchModelSelection } from 'michi-shared';
 import { fetchRuntimeCatalog, type AgentStatus } from '../services/api';
@@ -60,7 +60,7 @@ export function SelectionBranchModel({ source, value, onChange }: {
         {changed && <span>{label.replace(/^(?:GPT-|Claude )/i, '')}</span>}
       </button>
     </HoverTip>
-    <AnimatePresence>{anchor && <ComposerModelPicker anchor={anchor} zIndex="calc(var(--z-selection) + 1)" agentStatus={source.agentStatus}
+    <AnimatePresence>{anchor && <ComposerModelPicker anchor={anchor} zIndex="calc(var(--z-selection) + 1)" connectionId={source.connectionId} agentStatus={source.agentStatus}
       resolvedBinding={binding} catalogCapabilities={catalog.capabilities} providerModels={catalog.models}
       providers={catalog.providers} modelsLoading={catalog.loading} modelsWaiting={catalog.waiting} modelsError={catalog.error}
       onSwitchRuntime={async (runtime) => {

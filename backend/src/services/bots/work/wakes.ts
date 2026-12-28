@@ -8,6 +8,7 @@ import type { TurnRef } from '../../turnTrust';
 import type { RenderedWake, WakeSource, WakeVerdict } from '../../wakes/wakeSources';
 import { hasPendingWake, onWakeSettled, oweWake, settleWake, type WakeRecord } from '../../wakes/wakeStore';
 import { botModeFeature } from '../featureGate';
+import { typedBehind } from './asked';
 import { workDecisions } from './decisions';
 import { decisionsOf, tasksOf, updateTask, wholeTree } from './rows';
 import { taskDtos, workLiveFacts } from './snapshot';
@@ -192,15 +193,19 @@ function compose(wake: WakeRecord): RenderedWake | WakeVerdict {
                   : 'Go on with this task.'}`,
     ].join('\n\n');
     // What the person said or answered reads as theirs in the conversation; what its Bot passed on, as a message from there.
-    const byUser = news.words.filter(({ word }) => word.by === 'user'), attachments = byUser.flatMap(({ word }) => word.attachments ?? []);
+    const byUser = news.words.filter(({ word }) => word.by === 'user');
+    // Also the files of a message its Bot opened this for or passed on: its own conversation cannot open them.
+    const attachments = [...(news.first ? typedBehind(task.from, task.createdAt).flatMap(asked => asked.attachments) : []),
+      ...news.words.flatMap(({ word }) => word.by === 'user' ? word.attachments ?? [] : typedBehind(word.from, word.at).flatMap(asked => asked.attachments))];
+    const files = attachments.length ? { attachments } : {};
     const theirs = [...byUser.map(({ word }) => word.text), ...answered].join('\n\n');
     const sources = [...news.closed.flatMap(workedBy), ...(news.first ? openedBy(task) : [])];
     const beforeStart: RenderedWake['beforeStart'] = session => {
       for (const from of sources) carrySenderTrust(from.nodeId, from.turnId, { nodeId: task.nodeId!, turnId: wake.id }, session.runtimeId);
     };
-    if (theirs) return { text, displayText: theirs, beforeStart, ...(attachments.length ? { userMetadata: { attachments } } : {}) };
+    if (theirs) return { text, displayText: theirs, beforeStart, ...(attachments.length ? { userMetadata: files } : {}) };
     const passed = news.words.map(({ word }) => word.text).join('\n\n') || (news.first ? task.detail || task.title : '');
-    return { text, displayText: passed, beforeStart, ...(passed ? { userMetadata: sentFrom(view) } : {}) };
+    return { text, displayText: passed, beforeStart, ...(passed || attachments.length ? { userMetadata: { ...(passed ? sentFrom(view) : {}), ...files } } : {}) };
   });
 }
 

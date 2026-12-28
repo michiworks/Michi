@@ -22,9 +22,8 @@ of the switch does not establish support in a particular CLI or account.
 
 ## Limits
 
-A new branch does not inherit this choice; it starts off. The digest follow-up
-composer does not offer the switch. Stopping the chat can stop its background
-workflows, and changes from YOLO to Ask cannot retroactively approve operations
+A new branch does not inherit this choice; it starts off. Stopping
+the chat can stop its background workflows, and changes from YOLO to Ask cannot retroactively approve operations
 already permitted by the runtime. Workflow token usage appears on workflow cards;
 Michi does not provide a separate workflow budget or size control here.
 

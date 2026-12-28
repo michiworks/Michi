@@ -206,7 +206,7 @@ test('the title menu opens Review and a blank branch at once, with no Map or New
   const menu = page.getByRole('dialog', { name: 'Branches and panes' });
   await trigger.click();
   const tiles = menu.locator('.mobile-pane-tiles button');
-  // Digest is off by default; Browser needs the desktop app.
+  // Browser needs the desktop app.
   await expect(tiles).toHaveText(['Review', 'Terminal', 'Artifacts']);
   for (const tile of await tiles.all()) expect((await tile.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expect(menu.getByRole('button', { name: 'Map', exact: true })).toHaveCount(0);

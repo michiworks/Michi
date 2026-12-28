@@ -176,6 +176,7 @@ test("a running run's progress arrives as patches against the run the feed sent,
   await page.goto('/');
   await openThreadFromSidebar(page, 'Audits');
   const card = page.locator('[data-msg-id="answer"]').getByTestId('workflow-run-card');
+  await card.getByRole('button', { name: 'In progress: scan' }).click();
   await expect(card.getByTestId('workflow-now')).toContainText('Updating cancellation guards');
   await expect(card.getByTestId('workflow-now')).not.toContainText('Edit b.ts');
   expect(subscribeUrl).toContain('patches=1');

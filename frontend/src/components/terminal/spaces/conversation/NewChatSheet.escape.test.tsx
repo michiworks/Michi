@@ -17,10 +17,6 @@ vi.mock('../../../../state/chatStore', () => ({
   useNodesSelector: (selector: (nodes: Record<string, unknown>) => unknown) => selector({}),
 }));
 vi.mock('../../../../state/assistant/systemWorkspace', () => ({ isSystemWorkspace: () => false }));
-vi.mock('../../../../services/api/spacesHome', () => ({ dismissProgressCard: vi.fn() }));
-vi.mock('../../../../state/pages/useSpacesHome', () => ({
-  useProgressCards: () => ({ data: [], status: 'ready', error: null, stale: false, refresh: vi.fn() }),
-}));
 
 import { NewChatSheetSlot } from './SpaceConversationSlot';
 import { openNewChatSheet, resetSpaceConversationsForTests } from '../../../../state/spaceConversations/store';

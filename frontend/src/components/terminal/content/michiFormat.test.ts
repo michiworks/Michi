@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { michiStateLabel, formatDateValue, formatDay, formatMichiAge, formatMichiAgo, formatDigestAge, formatMichiClock } from './michiFormat';
+import { michiStateLabel, formatDateValue, formatDay, formatMichiAge, formatMichiAgo, formatMichiClock } from './michiFormat';
 
 const NOW = Date.UTC(2026, 9, 20, 12, 0, 0);
 const SEC = 1000;
@@ -46,17 +46,6 @@ describe('formatMichiAgo', () => {
     expect(formatMichiAgo(NOW - 45 * SEC, NOW)).toBe('just now');
     expect(formatMichiAgo(NOW - 40 * MIN, NOW)).toBe('40m ago');
     expect(formatMichiAgo(NOW - 15 * DAY, NOW)).toBe('2w ago');
-  });
-});
-
-describe('formatDigestAge', () => {
-  it('counts days past a day and reads a missing time as a dash', () => {
-    expect(formatDigestAge(0, NOW)).toBe('—');
-    expect(formatDigestAge(NOW - 45 * SEC, NOW)).toBe('just now');
-    expect(formatDigestAge(NOW - 61 * SEC, NOW)).toBe('1m ago');
-    expect(formatDigestAge(NOW - 23 * HOUR, NOW)).toBe('23h ago');
-    expect(formatDigestAge(NOW - 15 * DAY, NOW)).toBe('15d ago');
-    expect(formatDigestAge(NOW + 5 * MIN, NOW)).toBe('just now');
   });
 });
 

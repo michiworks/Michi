@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useStructuralSelector } from '../../state/chatStore';
 import type { ChatNodeState, Project, ProjectEdge, Tree } from '../../state/chatTypes';
 import type { JobRowJob } from '../../state/conversationOrigin';

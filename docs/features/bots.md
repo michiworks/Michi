@@ -1,6 +1,6 @@
 # Bots
 
-更新：2026-12-24 · 阶段：实现中
+更新：2026-12-26 · 阶段：实现中
 
 实现位置：分支 `bots/model`。开关：Settings › Experimental › Bots，默认关。
 
@@ -11,6 +11,8 @@
 三样东西：**Bot 是职责，不会结束；任务是有终点的事，步骤也是任务；决定是只有人能答的问题。** 对话、回合、消息沿用现有的表，只是干活的地方。
 
 代码里的唯一来源：类型、状态函数、选择器在 `shared/src/botWork.ts`；服务接口在 `backend/src/services/bots/work/contract.ts`；建改 Bot 只在 `work/profiles.ts`；对话回合和这套东西只在 `backend/src/agents/botTurnPort.ts` 相接。表在迁移 `0149_bot_work.sql`、`0150_bot_routines.sql`、`0152_work_edits.sql`、`0154_work_suggestions.sql`；`0151_bot_work_only.sql` 删掉旧的任务、步骤、账本表。
+
+每台机器一份快照，各读各的，在 `frontend/src/state/bots/workStore.ts` 合成一份；远程的请求走连接的代理，id 在 `botWork.ts` 进出时换成窗口里的写法（`botIdentity.ts`）。
 
 窗口读一次 `GET /bots/snapshot` 就画得出来：Bot、没关的任务和刚关的、决定、它提议的（`suggestions`）、正在做什么，外加两样查出来的：Bot 做的页面（`made`，看页面第 1 版是谁写的）和 Bot 之间说的话（`talk`）。`GET /bots/conversations/:nodeId` 说一个对话属于哪个 Bot、哪件任务，通知和链接靠它落到对的地方。
 
@@ -26,6 +28,7 @@
 - R7 默认只露出：要人定的、关掉的顶层任务、失败、Bot 替他定的。步骤在卡片和任务页上，原始过程要点「Open conversation」。
 - R8 「做了什么」是查询，不是模型写的总结。没有新东西时 `result` 留空，不显示。
 - R9 Bot 每回合开头带上没关的任务，和上一回合之后变过的任务、决定。没有账本，没有游标表。
+- R11 `detail` 是 Bot 的改写，可能漏掉人定的限制。所以任务每回合开头另带人的原话：开这件任务的那条消息（连同插进那次回复的话）、之后说过的最近 6 句、Bot 从主对话转达时的那条消息；子任务带整件任务的。附件列出路径，第一次读到时直接交给它。人没改口的限制都算数。只查现有的消息，不另存（`work/asked.ts`）。
 - R10 任务和决定只有这两张表，不写进 Pages 的任务库。普通对话里等人的事仍在首页和 Today，不进 `decisions`。
 
 ### 几个 Bot
@@ -103,7 +106,7 @@
 
 长相和位置按 2026-12-23 定稿的 Mock。界面文字英文，尽量少字。
 
-- **左栏**：上面 Needs you，下面 Bots。Needs you 一条：Bot 的脸、问题（最多两行）、任务名、期限（今天是强调色）。点开的是那个 Bot 的对话，问题在任务卡那一步上原地打开；对话里没有这张卡时才打开任务页。眼睛图标 = 只看 Needs you。Bots 下面只有 Bot；**不放任务，不放进度，不放竖条，不放未读点**。
+- **左栏**：上面 Needs you，下面 Bots。Needs you 一条：Bot 的脸、问题（最多两行）、任务名、期限（今天是强调色）。点开的是那个 Bot 的对话，问题在任务卡那一步上原地打开；对话里没有这张卡时才打开任务页。眼睛图标 = 只看 Needs you。Bots 下面只有 Bot，一个两行（owner 2026-12-26，mock `mocks/bots-sidebar/` A）：名字和时间，下面一句话。这句话先后是：`Waiting for you`、做完或没做成还没看过的结果、正在做的动作（只写动作，不写任务名和次数，至少停 5 秒再换）、在等谁、`Stopped`；闲着时是最近一件任务的结果，7 天里没有就写它的职责（`botLine.ts`）。脸跟着变，右下角的记号说还有什么开着：实心点、转圈、虚线圈。6 个以内脸 40px、那句话最多两行；多于 6 个脸 34px、一行，闲着的只剩名字。位置不变。只有 Michi 一个时下面留一行 New Bot。**不放任务，不放进度，不放竖条，不放未读点**。
 - **和 Bot 的对话**：最上面 Since you left（做完的、失败的、它替你定的，后者右边有 Change）；任务卡：名字、`2 of 6`、每一步一行：状态图形、名字、右边一句话；做完以后只剩名字，和名字下面完整的一句结论（owner 2026-12-24）。运行中的回合也不显示 working、thinking 和工具行。有问题的那一步右边写的是问题本身，按下去在卡里打开（原因、选项、按钮），不去别的页。输入框只有一行：`Message Travel` 和发送，图和文件直接拖进来，没有模型和权限。回复还在跑时发的话默认 Steer 进去（owner 2026-12-24），runtime 不收就留在队列里。
 - **在对话里回答**：一次只打开一个问题；开着时输入框是 `Or say it your way`，写的字回答它。答完，这个对话里下一个问题自己打开；输入框里有没发的字时不自动打开。看不到任何一个在问的步骤，或者打开的那个滚出去了，输入框上面浮一行：黄点、问题、不止一个时的个数、箭头；按下去滚回去并打开。审批不能在这里答，卡里只有 Open conversation。
 - **右边一栏**：文件、任务、Bot 的一页共用一个宽度，记在 `panelWidths` 的 `bot-side`；没拖过时占一半。拖左边的线，它至少 360、对话至少 400，拖到头就停住；单击在最宽和最窄之间换，双击回到一半。放不下 360 + 400 时这一栏盖住对话，关掉就回来。文件、对话和 Tasks 可以 Zoom（⤢ 或 ⇧⌘↵）：在 Bots 里占满，再按一次或 Esc 回到原来的宽度。文件顶上只有一行：标题还看得见时写它放在哪，滚过去以后写标题；去 Pages 在 ⋯ 里。手机铺满。
@@ -112,13 +115,17 @@
 - **几个 Bot**：步骤画成图，下面是它们之间的话，输入框右边是收件人的脸。
 - **Bot 的一页**：脸、名字、职责，都在原处改，改了就生效，没有 Save；Where、Routines（一格一次运行，亮的是它开过口的，空心的是没跑成又试成的）、Made、Settings（Model、Permissions、Archive）。
 - **记忆一页**：Bot 的一页 Settings › Memory 打开，右边是主题名，一条都没有就没有这一行。脸、`What Travel remembers`、每个主题一段话；点一句：Open conversation、Correct、Forget。Forget 先从页面上拿掉，Undo 的提示过去以后才真的删（删了的笔记接口还原不了），这段时间里关窗口就马上删。
-- **建一个**：只要名字。脸由名字算出来，避开已有的。
+- **Where 怎么选**：Every project 和最近用的 4 个项目直接点，其余和文件夹在 `N more` 里搜，可以连着选几个；建的时候和 Bot 的一页是同一个（`BotPlaces.tsx`）。
+- **建一个**：只要名字。脸由名字算出来，避开已有的。连着别的机器时多一行 Runs on，Where 和 Model 跟着换成那台机器的。
+- **别的机器上的 Bot**（owner 2026-12-26）：一个 Bot 只在一台机器上，不复制。窗口里有哪台远程机器的 workspace，就读那台的 Bot。左栏一台机器一组，Needs you 合在上面；对话顶上名字后面写机器名。断线满 5 分钟才说（和 Pages 一样）：组名右边 Offline，脸闭眼、只剩名字（断线前在做什么已经不作数），输入框换成一行「Build box is offline」和 Reconnect；还没读到过那台的 Bot 时马上说。
 - **状态图形**：`needs_you` 黄色实心点；`working` 转圈；`waiting` 虚线圈，字淡；`done` 灰勾；`failed` 灰叉，不用红；`stopped` 两竖；`dropped` 名字划掉。
 - 复用：`frontend/src/components/ui`、`ComposerShell`、`StepsCard` 的行、`chatBubbles.css`、`BottomSheet`、`HoverTip`、`Segmented`。新样式先看 `docs/design/ux-guidelines.md`。
 
 ## 还没做
 
-在任务页上直接批准工具调用（现在要点 Open conversation）。
+- 在任务页上直接批准工具调用（现在要点 Open conversation）。
+- 把一个 Bot 搬到另一台机器；Dev 的窗口看 Mac 上的 Bot（连接只有 Mac → Dev 一个方向）。
+- 远程 Bot 的记忆在别处改了，开着的记忆页不会自己更新，重新打开才读到。
 
 ## 没试过
 

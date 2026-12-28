@@ -1,6 +1,7 @@
 import { WORK_TOOL, parseWorkCardOutput, type WorkCardOutput } from 'michi-shared';
 import type { AssistantBlock, ChatMessage, ChatNodeState, ToolCallState } from '../../../../state/chatTypes';
 import { answerBlockShowsText } from '../../../../state/streamingProjection';
+import { backendEntityId, entityConnectionId } from '../../../../config/backendIdentity';
 import { michiToolNamed, normalizeToolResultEnvelope } from '../../../../lib/turnPageReceipt';
 
 /** A reply in the talk with a Bot: what its calls draw, and the reply without how it was made. */
@@ -32,12 +33,18 @@ function cardOf(tool: ToolCallState): BotCard | null {
   return null;
 }
 
-/** The cards of a reply, in the order its calls ran: a task or a routine once, where it first came up. */
-export function botCards(tools: readonly ToolCallState[]): BotCard[] {
+/**
+ * The cards of a reply, in the order its calls ran: a task or a routine once,
+ * where it first came up. The calls name a task as the machine of their
+ * conversation, `nodeId`, does.
+ */
+export function botCards(tools: readonly ToolCallState[], nodeId: string): BotCard[] {
+  const connectionId = entityConnectionId(nodeId);
   const cards = new Map<string, BotCard>();
   for (const tool of tools) {
-    const card = cardOf(tool);
-    if (!card) continue;
+    const found = cardOf(tool);
+    if (!found) continue;
+    const card = found.kind === 'task' ? { ...found, task: { ...found.task, taskId: backendEntityId(connectionId, found.task.taskId) } } : found;
     const key = card.kind === 'task' ? `task:${card.task.taskId}` : `routine:${card.jobId}`;
     if (!cards.has(key)) cards.set(key, card);
   }
@@ -73,7 +80,7 @@ function saidBlocks(message: ChatMessage): AssistantBlock[] {
   }
   const shows = out.some((block) => block.kind !== 'answer' || answerBlockShowsText(block));
   // With no block the reply's pending dots show; a card already says it is there.
-  if (!shows && botCards(message.toolCalls).length) return [apart(message.id)];
+  if (!shows && message.toolCalls.some(cardOf)) return [apart(message.id)];
   return out;
 }
 

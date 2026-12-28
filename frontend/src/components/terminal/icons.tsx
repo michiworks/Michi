@@ -1,5 +1,6 @@
 import React from 'react';
 import type { DelegationAccess } from 'michi-shared';
+import type { PaneWidthMode } from '../../state/paneLayout';
 import type { LucideIcon, LucideProps } from 'lucide-react';
 import {
   AlarmClock, AppWindow, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight,
@@ -97,6 +98,33 @@ export function HomeIcon({ size, ...rest }: IconProps) {
       <path d="M2.5 8 L8 3 L13.5 8" />
       <path d="M4 7.4 V13 H12 V7.4" />
       <path d="M6.8 13 V9.8 H9.2 V13" />
+    </svg>
+  );
+}
+
+export function MapIcon({ size, ...rest }: IconProps) {
+  // Top-down node graph — a root branching to two children: the dagre topology at a glance.
+  return (
+    <svg {...base(size, rest)}>
+      <circle cx="8" cy="3.4" r="1.5" />
+      <circle cx="4" cy="12.6" r="1.5" />
+      <circle cx="12" cy="12.6" r="1.5" />
+      <path d="M8 4.9V7.4" />
+      <path d="M8 7.4H4V11.1" />
+      <path d="M8 7.4H12V11.1" />
+    </svg>
+  );
+}
+
+export function BranchesIcon({ size, ...rest }: IconProps) {
+  // Vertical timeline — a spine with filled beads and body lines: read the branch log top to bottom.
+  return (
+    <svg {...base(size, rest)}>
+      <path d="M4 3.5V12.5" />
+      <path d="M7 4h5M7 8h4M7 12h5" />
+      <circle cx="4" cy="4" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="8" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="12" r="1.2" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -627,6 +655,24 @@ export function AccessReachFigure({ tier, narrowed = false, ...rest }: Omit<Icon
         <path d="M22 14.5h7" {...REACH.read} />
         <circle cx="25.5" cy="14.5" r="1.7" fill="currentColor" />
       </>}
+    </svg>
+  );
+}
+
+/** Panes side by side from x 14, 3 apart: y, height, then each one's width. */
+const PANE_ROWS: Record<PaneWidthMode, ReadonlyArray<readonly [y: number, height: number, widths: readonly number[]]>> = {
+  fixed: [[10, 36, [28, 28, 28]]],
+  half: [[10, 36, [45, 44]]],
+  adaptive: [[8, 18, [45, 44]], [30, 18, [28, 28, 28]]],
+};
+
+/** Pane width mode as the panes it makes (Settings › Appearance), on a 120 × 56 screen; the first pane of a row is the darker one. */
+export function PaneModeFigure({ mode }: { mode: PaneWidthMode }) {
+  return (
+    <svg viewBox="0 0 120 56" fill="currentColor" aria-hidden="true" focusable="false" data-mode={mode}>
+      {PANE_ROWS[mode].flatMap(([y, height, widths]) => widths.map((width, index) => (
+        <rect key={`${y}-${index}`} x={14 + widths.slice(0, index).reduce((sum, w) => sum + w + 3, 0)} y={y} width={width} height={height} rx="2" fillOpacity={index === 0 ? 0.52 : 0.22} />
+      )))}
     </svg>
   );
 }

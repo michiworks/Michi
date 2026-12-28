@@ -22,7 +22,6 @@ vi.mock('../services/api', () => ({
   listBackendConnections: apiMocks.listBackendConnections,
   fetchTreeMessageSnapshot: vi.fn(async () => ({ messages: [] })),
   fetchTreeMessagePage: vi.fn(async () => ({ messages: [] })),
-  fetchWorkspaces: vi.fn(),
 }));
 
 import { backendEntityId } from '../config/backendIdentity';
@@ -366,6 +365,44 @@ describe('artifact deletes and upserts: the later one wins', () => {
     await settle(10_000);
     expect(calls()).toHaveLength(2);
     expect(result.current.projects[0].artifacts).toEqual([]);
+  });
+});
+
+describe('what an artifact write says this window changed', () => {
+  type Artifact = NonNullable<Project['artifacts']>[number];
+  const edit = (patch: Partial<Artifact>) => (project: Project): Project => ({
+    ...project, artifacts: project.artifacts!.map((artifact) => ({ ...artifact, ...patch })),
+  });
+  const written = () => calls().map(([, , commands]) => commands.map(({ type, payload }) => [type, payload.name, payload.pinned_at, [...payload.edited as string[]].sort()]));
+
+  it.each([
+    ['a pin', { pinnedAt: 5 }, ['notes', 5, ['pinned_at']]],
+    ['a rename', { name: 'plan', updatedAt: 9 }, ['plan', null, ['name']]],
+    // The backend's own news: the row goes only to be made where it is missing.
+    ['an agent save', { size: 900, filePath: 'v2.md', updatedAt: 9 }, ['notes', null, []]],
+  ] as const)('%s', async (_kind, patch, expected) => {
+    const { result } = renderHook(() => useHarness(workspace('ws-1', 1)));
+    await settle();
+    act(() => result.current.change('ws-1', edit(patch)));
+    await settle(10_000);
+    expect(written()).toEqual([[['context.upsert', ...expected]]]);
+  });
+
+  it('adds up over a write that failed, an undo included, and starts over once written', async () => {
+    apiMocks.applyWorkspaceCommands.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const { result } = renderHook(() => useHarness(workspace('ws-1', 1)));
+    await settle();
+    act(() => result.current.change('ws-1', edit({ pinnedAt: 5 })));
+    await settle(2_000);
+    act(() => result.current.change('ws-1', edit({ pinnedAt: undefined, name: 'plan' })));
+    await settle(10_000);
+    act(() => result.current.change('ws-1', edit({ pinnedAt: 8 })));
+    await settle(10_000);
+    expect(written()).toEqual([
+      [['context.upsert', 'notes', 5, ['pinned_at']]],
+      [['context.upsert', 'plan', null, ['name', 'pinned_at']]],
+      [['context.upsert', 'plan', 8, ['pinned_at']]],
+    ]);
   });
 });
 

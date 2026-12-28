@@ -2,7 +2,7 @@ import React from 'react';
 import { toast } from 'sonner';
 import type { WorkspaceHomeSummaryDto } from 'michi-shared';
 import { UpdateIcon } from '../../icons';
-import { useProgressCards, useSpaceActivity, useSpacesHome, useSpacesHomeWorkspaces } from '../../../../state/pages/useSpacesHome';
+import { useSpaceActivity, useSpacesHome, useSpacesHomeWorkspaces } from '../../../../state/pages/useSpacesHome';
 import { retryMetaAgentGuard, useMetaAgent } from '../../../../state/metaAgent/useMetaAgent';
 import { metaAgentStatus, type MetaAgentStatusKind } from '../../../../state/metaAgent/metaAgentStatus';
 import { firstRunActive, firstRunProgress, retrySpacesFirstRunNow, spacesHomeUpdating, useSpacesFirstRun } from '../../../../state/metaAgent/spacesFirstRun';
@@ -17,7 +17,7 @@ import { MetaAgentGuardAlert } from '../../settings/metaAgent/MetaAgentGuardAler
 import { metaAgentRuntimeLabel } from '../../settings/metaAgent/runtimeCopy';
 import { HomePlaceholder, useHomeDocument } from './HomeDocument';
 import { SpaceActivityList } from './HomeActivity';
-import { NewChatSheetSlot, SpaceProgressCardList, type SpaceConversationScope } from './homeLinks';
+import { NewChatSheetSlot, type SpaceConversationScope } from './homeLinks';
 import { DEFAULT_META_STATUS, MetaAgentStatusLine, type MetaAgentHomeStatus, type MetaAgentLineMode } from './MetaAgentStatusLine';
 import { homeDateLabel, latestAgentWrite, splitHomeBlocks } from './homeFormat';
 import { formatMichiAgo } from '../../content/michiFormat';
@@ -77,7 +77,6 @@ function SpacesHomeView({ now }: SpacesHomeViewProps) {
   const home = useSpacesHome(backendConnectionId);
   const workspaces = useSpacesHomeWorkspaces(backendConnectionId);
   const activity = useSpaceActivity(backendConnectionId);
-  const cards = useProgressCards(backendConnectionId);
   const agent = useMetaAgent();
   const firstRun = useSpacesFirstRun(backendConnectionId);
   const overviewLoad = useMetaAgentOverview();
@@ -127,7 +126,6 @@ function SpacesHomeView({ now }: SpacesHomeViewProps) {
     home.refresh();
     workspaces.refresh();
     activity.refresh();
-    cards.refresh();
     doc.pageState.refresh();
     void runMetaAgentUpdate(backendConnectionId);
   };
@@ -200,7 +198,6 @@ function SpacesHomeView({ now }: SpacesHomeViewProps) {
           {doc.renderBlocks(segments.lead, 'lead')}
           {empty && <HomePlaceholder />}
         </div>
-        <SpaceProgressCardList scope={homeScope} cards={cards.data ?? []} everyPage onChanged={cards.refresh} />
         {doc.renderBlocks(segments.middle, 'middle')}
         {empty && <HomePlaceholder title="This week’s focus" />}
         <SpaceActivityList key={backendConnectionId} items={activity.data} clock={clock} onOpen={nav.openActivity} />

@@ -32,7 +32,7 @@ function withFeed(card: React.ReactNode, runs: RunSummaryV1[]) {
   return render(<RunsDomainProvider api={api}>{card}</RunsDomainProvider>);
 }
 
-it("matches a v1 branch by chat node and opens a child chat from the completed run's column", () => {
+it("matches a v1 branch by chat node and opens a child chat from its seat in the completed run", () => {
   const { run } = compareRunModel(workflow)!;
   const onOpenDrawer = vi.fn();
   withFeed(<MultiModelRunCard run={{ ...run, multiModel: { ...run.multiModel!, phase: 'completed' } }} identity={identity} onOpenDrawer={onOpenDrawer} />, [
@@ -40,8 +40,8 @@ it("matches a v1 branch by chat node and opens a child chat from the completed r
     summary('chat-run', { executor: 'thread', nodeId: 'chat-child', parentRunId: 'branch-2', title: 'Check the cursor', status: 'idle' }),
   ]);
   const open = screen.getByRole('button', { name: 'Open Check the cursor, Idle' });
-  // The answers sit side by side once the run has ended; the branch's Runs stay in its column.
-  expect(open.closest('[data-testid="mm-col"]')?.getAttribute('data-key')).toBe('t2');
+  // The answers sit side by side once the run has ended; the branch's Runs stay at the end of its seat.
+  expect(open.closest('[data-testid="mm-seat-foot"]')?.getAttribute('data-key')).toBe('t2');
   fireEvent.click(open);
   expect(revealNode).toHaveBeenCalledWith('chat-child');
   expect(onOpenDrawer).not.toHaveBeenCalled();
@@ -57,7 +57,7 @@ it('matches a compare.js branch by effect key even when two steps use the same c
     summary('check', { parentRunId: parent, title: 'Check memory use', status: 'waiting' }),
   ]);
   const child = screen.getByText('Check memory use');
-  expect(child.closest('[data-testid="mm-row"]')?.getAttribute('data-key')).toBe('t3');
+  expect(child.closest('[data-testid="mm-seat-foot"]')?.getAttribute('data-key')).toBe('t3');
   expect(child.closest('li')?.textContent).toContain('Waiting');
 });
 
@@ -68,10 +68,11 @@ it('groups children under their workflow agent and say steps, omitting steps wit
     summary('one', { parentRunId: `say:${run.id}:${node.effectKey}`, status: 'completed' }),
     summary('two', { parentRunId: 'ar_lint', title: 'Read the logs', status: 'failed' }),
   ]);
-  // They are in the opened stage.
-  screen.getAllByTestId('workflow-stage-row').filter((row) => row.hasAttribute('aria-expanded')).forEach((row) => fireEvent.click(row));
+  // They are in the opened seat: the one a request waits on stands open, and the card has one open at a time.
   const review = within(screen.getByRole('list', { name: 'Runs under Review answers' }));
   expect(review.getByRole('listitem').textContent).toBe('CodexDone');
+  fireEvent.click(screen.getByRole('button', { name: 'In progress: Check code' }));
+  expect(screen.queryByRole('list', { name: 'Runs under Review answers' })).toBeNull();
   const lint = within(screen.getByRole('list', { name: 'Runs under Check code' }));
   expect(lint.getByRole('listitem').textContent).toContain('Read the logsFailed');
   expect(screen.queryByRole('list', { name: 'Runs under empty' })).toBeNull();

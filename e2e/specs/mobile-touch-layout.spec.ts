@@ -341,7 +341,7 @@ test('Settings on a phone opens on its section list, then a full-width section; 
   const back = drawer.locator('.ui-overlay-header').getByRole('button', { name: 'Back', exact: true });
   const content = drawer.locator('.terminal-settings-content');
 
-  // First level: only the list, grouped cards with one row per page, each
+  // First level: only the list, one row per page under its group, each
   // nearly as wide as the screen.
   await expect(nav).toBeVisible();
   await expect(content).toBeHidden();
@@ -351,7 +351,6 @@ test('Settings on a phone opens on its section list, then a full-width section; 
     const box = (await row.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(48);
     expect(box.width).toBeGreaterThanOrEqual(340);
-    await expect(row.locator('.settings-phone__chevron')).toBeVisible();
   }
   expect(await drawer.locator('.terminal-settings-sidebar').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('settings-phone-list.png'), animations: 'disabled' });

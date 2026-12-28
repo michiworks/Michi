@@ -105,7 +105,7 @@ export function stripSentinelsStreamingSafe(raw: string): VisibleProjection {
 /**
  * Single-source projection helper: given a `ChatMessage` whose `text` field
  * is the raw stream buffer, return the user-visible string + offset remapper.
- * Every UI/export/search/digest/copy/mobile path that reads "what the user
+ * Every UI/export/search/copy/mobile path that reads "what the user
  * should see" must go through this helper so sentinels never leak.
  */
 export function deriveVisibleMessage(m: { text: string }): VisibleProjection {

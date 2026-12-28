@@ -1,122 +1,37 @@
-/* A proposed delegation policy (DelegationPolicyCard): the multi-model card's
-   shell, header, pills and footer (MultiModelRunCard.css), with a route per
-   rule, the guidance as a quote, the changes it makes, and its defaults as
-   pills at the foot. */
+/* A proposed delegation policy (DelegationPolicyCard). While it waits: seats on
+   the raised ground (Seat.css), one per rule, then what holds for all of them.
+   Once answered, one row in the multi-model card's compact shell
+   (MultiModelRunCard.css). */
+.dp-card { margin: 4px 0 10px; }
+.dp-card .title { min-width: 0; margin: 0; overflow: hidden; font: inherit; text-overflow: ellipsis; white-space: nowrap; }
+.dp-card .title .scope,
 .mm-card .title .scope {
   color: var(--term-muted);
   font-weight: 400;
 }
-.mm-card .dp-muted { display: inline-flex; flex-shrink: 0; color: var(--term-muted); }
-.mm-card .gsum {
-  margin: 4px 0 0;
-  font-size: var(--fs-md);
-  line-height: 1.5;
-  color: var(--term-mid);
-  overflow-wrap: anywhere;
-}
-.mm-card .gmeta {
-  margin: 4px 0 0;
-  font-size: var(--fs-xs);
-  color: var(--term-muted);
-}
-.mm-card .gsec {
-  margin: 12px 0 0;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: var(--term-mid);
-}
-.mm-card .gbadge {
-  flex-shrink: 0;
-  padding: 0 6px;
-  border: 1px solid var(--term-line-s);
-  border-radius: var(--ui-radius);
-  font-size: var(--fs-xs);
-  line-height: 18px;
-  color: var(--term-muted);
-}
+.dp-wait { display: grid; flex: none; place-items: center; color: var(--term-waiting); }
+.dp-card .gmeta { color: var(--term-muted); font: 400 var(--fs-md)/18px var(--ui-font); }
+.seat-ground__head > .gmeta { flex: none; margin-left: auto; }
+.dp-card .dp-stale { margin: -4px 4px 10px; color: var(--term-waiting-text); }
+.dp-text { margin: 10px 4px 0; color: var(--term-mid); font-size: var(--fs-md); line-height: 19px; }
+.dp-sec { margin: 14px 4px 6px; color: var(--term-muted); font: 500 var(--fs-md)/18px var(--ui-font); }
 
-/* a route: [task class] → [model avatar and name] [reasoning] [tier] [where it runs].
-   The task-class tags share one column (subgrid), so every route's arrow and
-   model start at the same x whatever its tag's length; "when" sits under the model. */
-.mm-card .dp-routes {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  column-gap: 8px;
-  margin-top: 10px;
-}
-.mm-card .gsec + .dp-routes { margin-top: 4px; }
-.mm-card .dp-route {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  padding: 8px 0;
-  border-top: 1px solid var(--term-line);
-}
-.mm-card .dp-route:first-child {
-  border-top: 0;
-  padding-top: 0;
-}
-.mm-card .dp-line {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  /* The tag stays on the route's first line when its pills wrap (a phone). */
-  align-items: baseline;
-  min-width: 0;
-  margin: 0;
-  font-size: var(--fs-md);
-  line-height: 1.5;
-  color: var(--term-mid);
-}
-.mm-card .dp-rest {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  min-width: 0;
-}
-/* Every tag fills the tag column, so the tags read as one column of labels. */
-.mm-card .dp-tag {
-  justify-self: stretch;
-  flex-shrink: 0;
-  padding: 2px 8px;
-  background: var(--term-mauve-f);
-  color: var(--term-mauve);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  line-height: 1.4;
-}
-/* A profile no rule uses is named, not classed: no mauve. */
-.mm-card .dp-tag.is-plain {
-  background: var(--term-alt);
-  color: var(--term-mid);
-}
-.mm-card .dp-arrow { color: var(--term-faint); }
-.mm-card .dp-target {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.mm-card .dp-model {
-  min-width: 0;
-  color: var(--term-fg);
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.mm-card .dp-when {
-  grid-column: 2;
-  margin: 4px 0 0;
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  color: var(--term-muted);
-  overflow-wrap: anywhere;
-}
-/* Under a Full access route: what still asks, in the same quiet ink (not a warning). */
-.mm-card .dp-note { display: flex; gap: 6px; }
-.mm-card .dp-note > svg { flex: none; margin-top: 2px; color: var(--term-mid); }
-.mm-card .dp-guidance {
-  margin: 12px 0 0;
+/* ── A rule's seat ── */
+.dp-card .seat__lead > .mm-avatar { width: 32px; height: 32px; font-size: var(--fs-xl); }
+/* The model gives way first: what a rule may do is always read whole. */
+.dp-target { display: flex; min-width: 0; white-space: pre; }
+.dp-target__model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dp-target__access { flex: none; }
+.dp-rule__chev { transform-box: fill-box; transform-origin: center; transition: transform var(--t-enter) ease-out; }
+.dp-rule[aria-expanded='true'] .dp-rule__chev { transform: rotate(90deg); }
+.dp-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.dp-facts dt { color: var(--term-muted); }
+.dp-facts dd { min-width: 0; margin: 0; color: var(--term-mid); overflow-wrap: anywhere; }
+.dp-facts__icon { display: inline-block; margin-right: 6px; vertical-align: -2px; }
+
+/* ── What holds for all of them ── */
+.dp-guidance {
+  margin: 12px 4px 0;
   padding: 0 0 0 10px;
   border-left: 2px solid var(--term-line-s);
   color: var(--term-mid);
@@ -125,44 +40,40 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.mm-card .dp-changes {
+.dp-changes { display: grid; gap: 4px; margin: 0 4px; padding: 0; list-style: none; }
+/* Every change starts at the same place, whichever word leads it: "Removed" is the widest, about 4.4em. */
+.dp-changes li {
   display: grid;
-  gap: 6px;
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.mm-card .dp-changes li {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  font-size: var(--fs-md);
-  line-height: 1.5;
+  grid-template-columns: 4.6em minmax(0, 1fr);
+  column-gap: 12px;
   color: var(--term-fg);
+  font-size: var(--fs-md);
+  line-height: 19px;
   overflow-wrap: anywhere;
 }
-/* Every change starts at the same place, whichever of the three words its badge holds:
-   the widest, "Removed", is about 4.4em, and the badge adds 14px of padding and border. */
-.mm-card .dp-changes .gbadge {
-  min-width: calc(4.6em + 14px);
-  text-align: center;
-}
-.mm-card .dp-was { color: var(--term-muted); }
+.dp-changes .gbadge { color: var(--term-muted); }
+.dp-was { color: var(--term-muted); }
+.dp-defaults { display: flex; flex-wrap: wrap; margin: 12px 4px 0; color: var(--term-muted); font-size: var(--fs-md); line-height: 19px; }
+.dp-defaults > span:not(:last-child)::after { content: '·'; margin-inline: 6px; }
+.dp-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.dp-acts > .ui-btn--ghost { margin-left: auto; }
+.dp-alert { margin: 8px 4px 0; color: var(--term-danger-text); font-size: var(--fs-md); line-height: 19px; }
 
-/* the defaults, at the foot's left: dashed while they are what you get anyway */
-.mm-card .dp-defaults {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.mm-card .mm-pill.is-default {
-  border-style: dashed;
-  color: var(--term-muted);
+@media (prefers-reduced-motion: reduce) {
+  .dp-rule__chev { transition: none; }
 }
 
-/* a saved, discarded or replaced policy: one row */
-.mm-card.is-compact .title .dp-tag { margin-left: 2px; }
-.mm-card.is-compact .dp-ended-model { color: var(--term-mid); font-weight: 400; }
+/* ── Saved, discarded or replaced: one row ── */
+.mm-card .dp-muted { display: inline-flex; flex-shrink: 0; color: var(--term-muted); }
+.mm-card .dp-tag {
+  flex-shrink: 0;
+  margin-left: 2px;
+  padding: 2px 8px;
+  background: var(--term-mauve-f);
+  color: var(--term-mauve);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.4;
+}
+.mm-card .dp-arrow { color: var(--term-faint); }
+.mm-card .dp-ended-model { color: var(--term-mid); font-weight: 400; }

@@ -132,7 +132,7 @@ describe('MessageBlock — Work fold and the reader', () => {
     const live = { ...message, streaming: true };
     const view = renderTurn(live, { reading });
     const block = view.getByText(text);
-    reading.position.current = { width: 600, columnWidth: 560, first: 'a1', atEnd: false, block, frame: block.closest<HTMLElement>('[data-msg-id]'), offset: 0, share: 0 };
+    reading.position.current = { width: 600, columnWidth: 560, first: 'a1', atEnd: false, line: null, lead: null, selected: false, block, frame: block.closest<HTMLElement>('[data-msg-id]'), offset: 0, share: 0 };
     view.rerender(turn(message, { reading }));
     expect(shown(view)).toBe(open);
   });

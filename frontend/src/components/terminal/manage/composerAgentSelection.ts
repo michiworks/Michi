@@ -1,6 +1,6 @@
 /**
  * Durable agent picks for composers that create a conversation on submit
- * (Home and digest follow-ups). The pick has no thread to live on yet, so it
+ * (Home). The pick has no thread to live on yet, so it
  * is small scoped UI state in localStorage; once a thread exists its own
  * binding (nodes.current_mode_id / agent_definition_id) is authoritative.
  *

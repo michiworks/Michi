@@ -27,7 +27,6 @@ const baseStoreShape: any = {
   createContext: vi.fn(),
   activateTree: vi.fn(),
   revealNode: vi.fn(),
-  refreshDigest: vi.fn().mockResolvedValue(undefined),
   agentStatus: null,
   refreshAgentStatus: vi.fn(),
   treeSelection: new Set<string>(),
@@ -66,12 +65,6 @@ vi.mock('../../../state/chatStore', async () => {
     useStructuralSelector: (selector: (nodes: any) => unknown) => selector(mockNodes),
     useOptionalStructuralSelector: (selector: (nodes: any) => unknown) => selector(mockNodes),
   };
-});
-
-const prefsState = vi.hoisted(() => ({ digestEnabled: true }));
-vi.mock('../../../state/prefs', async () => {
-  const actual: any = await vi.importActual('../../../state/prefs');
-  return { ...actual, useDigestEnabled: () => prefsState.digestEnabled };
 });
 
 vi.mock('../../../services/api/threadLines', async (importOriginal) => ({
@@ -129,15 +122,6 @@ describe('WorkspaceManage', () => {
     baseStoreShape.activeProjectId = null;
     baseStoreShape.treeSelection = new Set<string>();
     mockNodes = {};
-    prefsState.digestEnabled = true;
-  });
-
-  it('offers no Digests tab while Settings › Digest is off', () => {
-    seedWorkspace();
-    prefsState.digestEnabled = false;
-    render(<WorkspaceManage workspaceId="ws1" onNav={() => {}} />);
-    expect(screen.getByRole('tab', { name: /Artifacts/i })).not.toBeNull();
-    expect(screen.queryByRole('tab', { name: /Digests/i })).toBeNull();
   });
 
   it('says a workspace is gone, with the way to the list', () => {
@@ -156,7 +140,7 @@ describe('WorkspaceManage', () => {
       render(<WorkspaceManage workspaceId="ws1" onNav={() => {}} />);
       expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('web-platform');
       expect(screen.getByText('This computer · ~/projects/web')).toBeTruthy();
-      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Threads1', 'Pages1', 'Digests0']);
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Threads1', 'Pages1']);
     } finally { unifiedPages.supported = false; }
   });
 
@@ -266,56 +250,6 @@ describe('WorkspaceManage', () => {
     expect(screen.getByText('Old chat')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
     expect(baseStoreShape.selectTrees).toHaveBeenCalledWith(['t1']);
-  });
-
-  it('opens, rebuilds, and exports a digest with visible destinations', () => {
-    seedWorkspace();
-    mockNodes.digest = {
-      nodeId: 'digest',
-      projectId: 'ws1',
-      kind: 'digest',
-      title: 'Weekly digest',
-      status: 'idle',
-      messages: [],
-      followUps: [],
-      createdAt: 1,
-      digest: {
-        sources: ['a'],
-        sourceCount: 1,
-        content: '# Weekly digest\nSummary',
-        generatedAt: 2,
-        viewedAt: 0,
-        status: 'idle',
-        sourceFingerprints: {},
-      },
-    };
-    baseStoreShape.projects[0].chatIds.push('digest');
-    const onNav = vi.fn();
-    const exportSpy = vi.fn();
-    window.addEventListener('michi:toggle-export-panel', exportSpy as EventListener);
-    try {
-      render(<WorkspaceManage workspaceId="ws1" onNav={onNav} />);
-      fireEvent.click(screen.getByRole('tab', { name: /Digests/i }));
-
-      fireEvent.click(screen.getByRole('button', { name: 'Weekly digest' }));
-      // revealNode opens a digest in its source's thread (navigateToNode.test).
-      expect(baseStoreShape.revealNode).toHaveBeenCalledWith('digest', { workspaceId: 'ws1' });
-      expect(onNav).toHaveBeenCalledWith('dashboard');
-
-      const digestAction = (name: string) => {
-        fireEvent.click(screen.getByRole('button', { name: 'Actions for Weekly digest' }));
-        fireEvent.click(screen.getByRole('menuitem', { name }));
-      };
-      digestAction('Rebuild');
-      expect(baseStoreShape.refreshDigest).toHaveBeenCalledWith('digest');
-
-      digestAction('Export…');
-      expect(exportSpy).toHaveBeenCalledOnce();
-      const event = exportSpy.mock.calls[0][0] as CustomEvent;
-      expect(event.detail).toEqual({ projectId: 'ws1', digestNodeId: 'digest' });
-    } finally {
-      window.removeEventListener('michi:toggle-export-panel', exportSpy as EventListener);
-    }
   });
 });
 

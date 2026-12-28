@@ -158,8 +158,7 @@ function publish<T>(current: Entry<T>, snapshot: ResourceSnapshot<T>): void {
   for (const listener of current.listeners) listener();
 }
 
-interface PollHolder { refresh: () => void; deferred: boolean }
-const pollers = new Map<string, { holders: PollHolder[]; stop: () => void }>();
+const pollers = new Map<string, { holders: Array<() => void>; stop: () => void }>();
 
 /**
  * @testonly Forgets every read and poll, for a test file whose tests read the
@@ -176,24 +175,20 @@ export function resetResourcesForTests(): void {
 /**
  * One visible-tab poll and focus refresh per key, however many readers mount
  * it; callers can join mount and page-event reads through loadResource. The poll runs
- * the newest reader that doesn't defer to a remote's first paint.
+ * the newest reader.
  */
-export function pollResource(key: string, intervalMs: number, refresh: () => void, { deferred = false } = {}): () => void {
+export function pollResource(key: string, intervalMs: number, refresh: () => void): () => void {
   let poller = pollers.get(key);
   if (!poller) {
-    const holders: PollHolder[] = [];
+    const holders: Array<() => void> = [];
     const run = () => {
-      let chosen = holders[holders.length - 1];
-      for (let index = holders.length - 1; index >= 0; index -= 1) {
-        if (!holders[index].deferred) { chosen = holders[index]; break; }
-      }
-      chosen?.refresh();
+      holders[holders.length - 1]?.();
     };
     poller = { holders, stop: startVisiblePoll(run, { intervalMs }) };
     pollers.set(key, poller);
   }
   const owned = poller;
-  const holder = { refresh, deferred };
+  const holder = refresh;
   owned.holders.push(holder);
   return () => {
     const index = owned.holders.indexOf(holder);

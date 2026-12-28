@@ -3,7 +3,7 @@ import { InlineSearch } from '../pages/InlineSearch';
 import { tabStripKeyTarget } from '../tabKeys';
 import './manage.css';
 
-export type ManageTab = 'threads' | 'artifacts' | 'digests' | 'settings';
+export type ManageTab = 'threads' | 'artifacts' | 'settings';
 
 interface Props {
   /** In order; `count` is absent for a tab that lists nothing (Settings). */

@@ -15,7 +15,8 @@ import { WorkflowRunCard } from '../workflows/WorkflowRunCard';
 import '../workflows/WorkflowRunCard.css';
 import { CompareRunCard } from './CompareRunCard';
 import { isCompareScriptRun } from './compareRun';
-import { MultiModelLoadError, MultiModelRunCard, type DrawerFocus } from './MultiModelRunCard';
+import { MultiModelLoadError, MultiModelRunCard } from './MultiModelRunCard';
+import type { DrawerFocus } from './multiModelCardParts';
 
 /**
  * Under a reply: the card of each multi-model plan its tool calls proposed.

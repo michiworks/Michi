@@ -1,7 +1,6 @@
 import React from 'react';
 import { AnimatePresence } from 'motion/react';
 import type { BotRuntimeProfile } from 'michi-shared';
-import { LOCAL_BACKEND_CONNECTION_ID } from '../../../../config/backendConnections';
 import { useRuntimeCatalog } from '../../../../hooks/useRuntimeCatalog';
 import { modelDisplayLabel } from '../../../../lib/modelLabel';
 import type { ResolvedNodeBinding } from '../../../../state/nodeBindingResolution';
@@ -17,18 +16,20 @@ import { useBotRuntime } from '../useBotRuntime';
  * profile that names a model: a runtime or provider picked without a known
  * one waits here until its catalog says which.
  */
-export function BotModelRow({ runtime, onChange, error }: {
+export function BotModelRow({ connectionId, runtime, onChange, error }: {
+  /** The machine the Bot lives on: its models are on offer. */
+  connectionId: string;
   runtime: BotRuntimeProfile;
   onChange: (runtime: BotRuntimeProfile) => void;
   error?: string;
 }) {
   const id = React.useId();
-  const { status } = useBotRuntime();
+  const { status } = useBotRuntime(connectionId);
   const [menu, setMenu] = React.useState<PaneMenuAnchor | null>(null);
   const [waiting, setWaiting] = React.useState<BotRuntimeProfile | null>(null);
   const shown = waiting ?? runtime;
   const catalog = useRuntimeCatalog({
-    enabled: !!shown.runtimeId, pickerOpen: !!menu, connectionId: LOCAL_BACKEND_CONNECTION_ID,
+    enabled: !!shown.runtimeId, pickerOpen: !!menu, connectionId,
     runtime: shown.runtimeId, provider: shown.providerId,
   });
   const binding: ResolvedNodeBinding = {
@@ -56,7 +57,7 @@ export function BotModelRow({ runtime, onChange, error }: {
         onToggle={(anchor) => setMenu((open) => (open ? null : anchor))} />}>
       {error && <p id={`${id}-error`} className="bot-surface__error" role="alert">{error}</p>}
       <AnimatePresence>{menu && (
-        <ComposerModelPicker anchor={menu} agentStatus={status} resolvedBinding={binding} catalogCapabilities={catalog.capabilities}
+        <ComposerModelPicker anchor={menu} connectionId={connectionId} agentStatus={status} resolvedBinding={binding} catalogCapabilities={catalog.capabilities}
           providerModels={catalog.models} providers={catalog.providers} modelsLoading={catalog.loading} modelsWaiting={catalog.waiting} modelsError={catalog.error}
           onRetryModels={() => catalog.retry()} onClose={() => setMenu(null)}
           onSwitchRuntime={(runtimeId) => {

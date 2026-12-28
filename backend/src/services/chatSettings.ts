@@ -46,7 +46,6 @@ const PREFS = {
   notifications: { page: 'Notifications', name: 'Notify me', keywords: 'notification level alerts 通知 提醒', options: CHAT_NOTIFICATION_LEVELS, applies: 'Open windows and background desktop notifications immediately.' },
   notificationSounds: { page: 'Notifications', name: 'Notification sounds', keywords: '通知声音' },
   trashTTLDays: { page: 'Trash', name: 'Trash retention in days' },
-  digestEnabled: appearance('Digest'),
   enableKiroSidecarTitles: runtime('Generate Kiro titles in background', 'New title requests'),
   enableFollowUps: runtime('Generate follow-up questions', 'New turns'),
   followUpCount: { ...runtime('Follow-up questions shown', 'Open windows'), keywords: 'follow up suggestions count 追问 数量', options: [1, 2, 3] },

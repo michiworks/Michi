@@ -290,7 +290,7 @@ function isTrashed(node: NodeRow): boolean {
 
 /** Cheap pre-filter so `kind` narrows before the expensive per-row work below — avoids
  *  authorising/fetching rows the caller has already excluded. agent_run is known from the target
- *  itself; node-backed kinds (chat/digest/artifact) and surface kinds both require a lookup this
+ *  itself; node-backed kinds (chat/artifact) and surface kinds both require a lookup this
  *  function does not do (mirrors `mapNodeKindToPaneKind` in paneInspection.ts, not exported), so
  *  those are left in here and the real check happens once the descriptor/kind is available in
  *  `buildSummary`. */
@@ -306,7 +306,7 @@ function targetHasKind(target: PaneTarget, kind: PaneKind): boolean {
 //
 // Why this calls inspect() per row rather than a second, lighter activity-derivation path:
 // `PaneInspectionService.inspect` already assembles every Section<T>/activity/execution rule this
-// summary needs (§6.1's full state table, cancellation timeout, digest/artifact special cases,
+// summary needs (§6.1's full state table, cancellation timeout, artifact special cases,
 // surface kind mapping) — those rules are non-trivial (see paneInspectionProjection.chat.ts's
 // `deriveActivityAndExecution`) and P1-2/P1-3/P2-3 already encode them correctly and are already
 // unit-tested. Re-deriving "activity" from raw rows a second way here would be a second place
@@ -393,7 +393,7 @@ function buildSurfaceDescriptor(caller: PaneInspectionCaller, registrationId: st
 }
 
 function hasParentNodeId(descriptor: { lineage: { status: string; value?: { parentNodeId: string | null } } }, parentNodeId: string): boolean {
-  // lineage is 'unsupported' for agent-run/surface/digest/artifact kinds (design §5.1) — those
+  // lineage is 'unsupported' for agent-run/surface/artifact kinds (design §5.1) — those
   // simply never match a parentNodeId filter, which is correct: they have no parent-node concept
   // to match against, not an unknown one.
   return descriptor.lineage.status === 'ready' && descriptor.lineage.value?.parentNodeId === parentNodeId;

@@ -30,7 +30,7 @@ vi.mock('./NativeDatabase', () => ({ default: ({ onAskDraft }: { onAskDraft?: (t
 vi.mock('./components/CustomBlock', () => ({ CustomBlock: ({ block, onAskDraft }: { block: { componentId: string }; onAskDraft?(text: string): void }) => <div><div data-testid="custom-block">{block.componentId}</div><button type="button" onClick={() => onAskDraft?.('Summarize this component')}>Ask component</button></div> }));
 vi.mock('./components/ComponentLibrary', () => ({ ComponentLibrary: ({ workspaceId, connectionId, onInsert }: { workspaceId: string; connectionId: string; onInsert(component: { id: string; enabled: boolean }, version: number): void }) => <div aria-label="Mock component library" data-workspace={workspaceId} data-connection={connectionId}><button type="button" onClick={() => onInsert({ id: 'component-1', enabled: true }, 3)}>Insert enabled component v3</button></div> }));
 vi.mock('./MaintenanceStatus', () => ({ MaintenanceStatus: () => null }));
-vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null, PageProgressCards: () => null }));
+vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null }));
 
 import SpaceView from './SpaceView';
 import { SpaceTopbarActions } from './SpaceTopbarActions';

@@ -27,7 +27,6 @@ vi.mock('../services/api', async () => {
   // workspacePersistence dependencies — return empty so hydration finishes quickly.
   fetchAllWorkspacesMeta: vi.fn().mockResolvedValue([]),
   fetchTreeMessages: vi.fn().mockResolvedValue([]),
-  fetchWorkspaces: vi.fn().mockResolvedValue([]),
   deleteWorkspace: vi.fn().mockResolvedValue({ ok: true }),
   fetchPrefs: vi.fn().mockResolvedValue(null),
   savePrefs: vi.fn().mockResolvedValue(undefined),

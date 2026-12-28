@@ -9,7 +9,6 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock('../services/api', () => ({
   fetchPersistenceCapabilities: vi.fn().mockRejectedValue(new Error('backend still starting')),
-  fetchWorkspaces: vi.fn(),
   applyWorkspaceCommands: apiMocks.applyWorkspaceCommands,
 }));
 

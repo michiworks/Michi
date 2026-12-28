@@ -34,9 +34,18 @@ export async function startNewCompanionConversation(nodeId: string | undefined):
 /** 'setting': one row of Settings' search index; 'fallback': what the palette offers to do with words that matched nothing. */
 export type CommandGroup = 'this-chat' | 'recent' | 'nav' | 'action' | 'setting' | 'workspace' | 'chat' | 'page' | 'scheduled' | 'search-result' | 'fallback';
 
+/** Leading icon for a palette row. Names map to the SVG set in
+ *  components/terminal/icons.tsx (see commandIcons.tsx); this module stays
+ *  JSX-free. */
+export type CommandIcon =
+  | 'home' | 'branches' | 'map' | 'bots' | 'pages' | 'tasks' | 'workspace' | 'folder' | 'trash'
+  | 'archive' | 'settings' | 'profile' | 'plus' | 'shield' | 'weave' | 'export' | 'close'
+  | 'stop' | 'pause' | 'play' | 'chat' | 'clock' | 'skill' | 'ghost' | 'terminal';
+
 export interface Command {
   id: string;
   group: CommandGroup;
+  icon: CommandIcon;
   label: string;
   keys?: string;
   meta?: string;
@@ -102,7 +111,6 @@ export type PageId =
   | 'dashboard'
   | 'branches'
   | 'map'
-  | 'digest'
   | 'settings'
   | 'workspaces'
   | 'workspace-manage'
@@ -131,9 +139,6 @@ export interface CommandContext {
   fanoutFromSelection: () => void;
   /** Whether the selection may be merged (chats of one thread). Absent counts as yes. */
   canMergeSelection?: boolean;
-  digestFromSelection: () => void;
-  /** Settings › Digest. Off (or absent) drops the Digest nav and selection commands. */
-  digestEnabled?: boolean;
   exportSelection: () => void;
   clearSelection: () => void;
   openChat: (id: string) => void;
@@ -193,16 +198,16 @@ export interface CompanionCommands {
  */
 function companionCommands(companion: CompanionCommands): Command[] {
   const { name, checkIns } = companion;
-  if (checkIns?.paused) return [{ id: 'companion.pause', group: 'action', label: `Turn ${name} on`, run: checkIns.togglePause }];
+  if (checkIns?.paused) return [{ id: 'companion.pause', group: 'action', icon: 'play', label: `Turn ${name} on`, run: checkIns.togglePause }];
   return [
-    { id: 'companion.ask', group: 'action', label: `Ask ${name}`, run: companion.ask },
-    { id: 'companion.today', group: 'action', label: `${name}: Today`, run: companion.today },
+    { id: 'companion.ask', group: 'action', icon: 'chat', label: `Ask ${name}`, run: companion.ask },
+    { id: 'companion.today', group: 'action', icon: 'chat', label: `${name}: Today`, run: companion.today },
     ...(checkIns ? [
-      { id: 'companion.check', group: 'action', label: `${name}: Check now`, run: checkIns.checkNow },
-      { id: 'companion.pause', group: 'action', label: `Turn ${name} off`, run: checkIns.togglePause },
+      { id: 'companion.check', group: 'action', icon: 'clock', label: `${name}: Check now`, run: checkIns.checkNow },
+      { id: 'companion.pause', group: 'action', icon: 'pause', label: `Turn ${name} off`, run: checkIns.togglePause },
     ] satisfies Command[] : []),
-    { id: 'companion.new', group: 'action', label: `${name}: New conversation`, run: companion.newConversation },
-    { id: 'companion.settings', group: 'action', label: `${name}: Settings`, run: companion.settings },
+    { id: 'companion.new', group: 'action', icon: 'plus', label: `${name}: New conversation`, run: companion.newConversation },
+    { id: 'companion.settings', group: 'action', icon: 'settings', label: `${name}: Settings`, run: companion.settings },
   ];
 }
 
@@ -211,7 +216,7 @@ export function buildCommands(ctx: CommandContext, keymap: ResolvedKeymap = DEFA
   const { focusedChat, cancelStream } = ctx;
   if (focusedChat?.status === 'streaming' && cancelStream) {
     out.push({
-      id: 'chat.stop', group: 'this-chat', label: 'Stop reply',
+      id: 'chat.stop', group: 'this-chat', icon: 'stop', label: 'Stop reply',
       meta: focusedChat.title,
       run: () => cancelStream(focusedChat.nodeId),
     });
@@ -222,7 +227,8 @@ export function buildCommands(ctx: CommandContext, keymap: ResolvedKeymap = DEFA
       out.push({
         id: `recent.${t.projectId}.${t.treeId}`,
         group: 'recent',
-        // The shape a chat row has: the same thing, found two ways.
+        // The icon and shape a chat row has: the same thing, found two ways.
+        icon: 'chat',
         label: t.name,
         where: t.projectName,
         at: t.at,
@@ -233,62 +239,62 @@ export function buildCommands(ctx: CommandContext, keymap: ResolvedKeymap = DEFA
   }
   if (ctx.companion) out.push(...companionCommands(ctx.companion));
   if (ctx.hasActiveProject) {
-    out.push({ id: 'nav.home', group: 'nav', label: 'Home', run: () => ctx.setPage('home') });
+    out.push({ id: 'nav.home', group: 'nav', icon: 'home', label: 'Home', run: () => ctx.setPage('home') });
     out.push(
       // 'branches' is the retired Overview page; the shell opens Map › Doc for it.
-      { id: 'nav.branches',   group: 'nav', label: 'Map as doc',  run: () => ctx.setPage('branches') },
-      { id: 'nav.map',        group: 'nav', label: 'Map',              run: () => ctx.setPage('map') },
-      ...(ctx.digestEnabled ? [{ id: 'nav.digest', group: 'nav', label: 'Thread digest', run: () => ctx.setPage('digest') } satisfies Command] : []),
-      { id: 'nav.workspaces', group: 'nav', label: 'Workspaces',     run: () => ctx.setPage('workspaces') },
-      ...(ctx.botModeEnabled ? [{ id: 'nav.bots', group: 'nav', label: 'Bots', run: () => ctx.setPage('bots') } satisfies Command] : []),
-      { id: 'nav.spaces', group: 'nav', label: 'Pages', run: () => ctx.setPage('spaces') },
-      ...(ctx.openAllTasks ? [{ id: 'nav.all-tasks', group: 'nav', label: 'All tasks', run: ctx.openAllTasks } satisfies Command] : []),
-      { id: 'nav.scheduled',  group: 'nav', label: 'Scheduled jobs',   run: () => ctx.setPage('scheduled') },
-      { id: 'nav.trash',      group: 'nav', label: 'Trash',            run: () => ctx.setPage('trash') },
-      { id: 'nav.archived',   group: 'nav', label: 'Archived',          run: () => ctx.setPage('archived') },
-      { id: 'nav.settings',   group: 'nav', label: 'Settings',         run: () => ctx.setPage('settings') },
+      { id: 'nav.branches',   group: 'nav', icon: 'branches', label: 'Map as doc',  run: () => ctx.setPage('branches') },
+      { id: 'nav.map',        group: 'nav', icon: 'map', label: 'Map',              run: () => ctx.setPage('map') },
+      { id: 'nav.workspaces', group: 'nav', icon: 'workspace', label: 'Workspaces',     run: () => ctx.setPage('workspaces') },
+      ...(ctx.botModeEnabled ? [{ id: 'nav.bots', group: 'nav', icon: 'bots', label: 'Bots', run: () => ctx.setPage('bots') } satisfies Command] : []),
+      { id: 'nav.spaces', group: 'nav', icon: 'pages', label: 'Pages', run: () => ctx.setPage('spaces') },
+      ...(ctx.openAllTasks ? [{ id: 'nav.all-tasks', group: 'nav', icon: 'tasks', label: 'All tasks', run: ctx.openAllTasks } satisfies Command] : []),
+      { id: 'nav.scheduled',  group: 'nav', icon: 'clock', label: 'Scheduled jobs',   run: () => ctx.setPage('scheduled') },
+      { id: 'nav.trash',      group: 'nav', icon: 'trash', label: 'Trash',            run: () => ctx.setPage('trash') },
+      { id: 'nav.archived',   group: 'nav', icon: 'archive', label: 'Archived',          run: () => ctx.setPage('archived') },
+      { id: 'nav.settings',   group: 'nav', icon: 'settings', label: 'Settings',         run: () => ctx.setPage('settings') },
     );
     if (PROFILE_PAGE_ENABLED) {
       out.push(
-        { id: 'nav.profile', group: 'nav', label: 'Profile', run: () => ctx.setPage('profile') },
+        { id: 'nav.profile', group: 'nav', icon: 'profile', label: 'Profile', run: () => ctx.setPage('profile') },
       );
     }
-    out.push({ id: 'thread.new', group: 'action', label: 'New thread', run: ctx.createThread });
+    out.push({ id: 'thread.new', group: 'action', icon: 'plus', label: 'New thread', run: ctx.createThread });
     if (ctx.createTemporaryChat) {
-      out.push({ id: 'thread.new-temporary', group: 'action', label: 'New temporary chat', run: ctx.createTemporaryChat });
+      out.push({ id: 'thread.new-temporary', group: 'action', icon: 'ghost', label: 'New temporary chat', run: ctx.createTemporaryChat });
     }
     if (ctx.openTerminal) {
-      out.push({ id: 'action.terminal', group: 'action', label: 'Open terminal', run: ctx.openTerminal });
+      out.push({ id: 'action.terminal', group: 'action', icon: 'terminal', label: 'Open terminal', run: ctx.openTerminal });
     }
     // The New job form, now that the Scheduled page's head has no button for it (owner 2026-12-23).
     out.push({
-      id: 'scheduled.new', group: 'action', label: 'New scheduled job',
+      id: 'scheduled.new', group: 'action', icon: 'clock', label: 'New scheduled job',
       run: () => { ctx.setPage('scheduled'); requestNewScheduledJob(); },
     });
     out.push({
       id: 'action.permissions',
       group: 'action',
+      icon: 'shield',
       label: 'Permission settings',
       run: () => ctx.setPage('settings'),
     });
     if (ctx.activeTreeId) {
-      out.push({ id: 'thread.archive', group: 'action', label: 'Archive current thread', run: () => ctx.archiveTree(ctx.activeTreeId!) });
+      out.push({ id: 'thread.archive', group: 'action', icon: 'archive', label: 'Archive current thread', run: () => ctx.archiveTree(ctx.activeTreeId!) });
     }
   }
   // Last of the Actions: rows show in push order within their section.
-  out.push({ id: 'skills.open', group: 'action', label: 'Open Skills', run: () => ctx.setPage('skills') });
+  out.push({ id: 'skills.open', group: 'action', icon: 'skill', label: 'Open Skills', run: () => ctx.setPage('skills') });
   if (ctx.selection.size >= 2) {
     out.push(
-      ...(ctx.canMergeSelection === false ? [] : [{ id: 'action.weave', group: 'action', label: `Merge ${ctx.selection.size} chats`, run: ctx.fanoutFromSelection } satisfies Command]),
-      ...(ctx.digestEnabled ? [{ id: 'action.digest', group: 'action', label: `Digest from ${ctx.selection.size} chats`, run: ctx.digestFromSelection } satisfies Command] : []),
-      { id: 'action.export', group: 'action', label: `Export ${ctx.selection.size} selected`,                 run: ctx.exportSelection },
-      { id: 'action.clear',  group: 'action', label: 'Clear selection',                          keys: 'esc',  run: ctx.clearSelection },
+      ...(ctx.canMergeSelection === false ? [] : [{ id: 'action.weave', group: 'action', icon: 'weave', label: `Merge ${ctx.selection.size} chats`, run: ctx.fanoutFromSelection } satisfies Command]),
+      { id: 'action.export', group: 'action', icon: 'export', label: `Export ${ctx.selection.size} selected`,                 run: ctx.exportSelection },
+      { id: 'action.clear',  group: 'action', icon: 'close', label: 'Clear selection',                          keys: 'esc',  run: ctx.clearSelection },
     );
   }
   for (const w of ctx.workspaces) {
     out.push({
       id: `workspace.switch.${w.id}`,
       group: 'workspace',
+      icon: 'folder',
       // Its name alone: the Workspaces section and the row's end say what it is.
       label: w.name,
       ...(w.remoteNote ? { meta: w.remoteNote } : {}),
@@ -299,6 +305,7 @@ export function buildCommands(ctx: CommandContext, keymap: ResolvedKeymap = DEFA
     out.push({
       id: `chat.${c.id}`,
       group: 'chat',
+      icon: 'chat',
       label: c.title,
       where: c.projectName,
       at: c.lastActiveAt,

@@ -1,4 +1,4 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { BackgroundTaskInfo } from 'michi-shared';
 import { isBackgroundTaskRunning } from 'michi-shared';
 import { useBackgroundTasks } from '../../../state/workflowDomain';

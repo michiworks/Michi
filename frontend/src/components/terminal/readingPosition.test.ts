@@ -39,9 +39,9 @@ describe('reading position', () => {
     blocks[1].replaceWith(replacement);
     layout(replacement, 240);
     expect(readingBlockRedrawn(position)).toBe(true);
-    expect(readingPositionShift(el, position)).toBe(160);
+    expect(readingPositionShift(el, position, false)).toBe(160);
     frame.remove();
-    expect(readingPositionShift(el, position)).toBe(0);
+    expect(readingPositionShift(el, position, false)).toBe(0);
   });
 
   it('of passages that start alike, takes the one that was read', () => {
@@ -58,7 +58,7 @@ describe('reading position', () => {
     const [read, , other] = Array.from(again.querySelectorAll('p'));
     layout(read, 240);
     layout(other, 560);
-    expect(readingPositionShift(el, position)).toBe(160);
+    expect(readingPositionShift(el, position, false)).toBe(160);
   });
 
   it('keeps the line of a paragraph that was drawn again with more text below it', () => {
@@ -67,7 +67,7 @@ describe('reading position', () => {
     const replacement = blocks[1].cloneNode(true) as HTMLElement;
     blocks[1].replaceWith(replacement);
     layout(replacement, 80, 400);
-    expect(readingPositionShift(el, position)).toBe(0);
+    expect(readingPositionShift(el, position, false)).toBe(0);
   });
 
   it('tells older messages drawn above, and the line they moved', () => {
@@ -79,7 +79,7 @@ describe('reading position', () => {
     frame.parentElement!.prepend(older);
     layout(blocks[1], 480);
     expect(readingPagesAdded(el, position)).toBe(true);
-    expect(readingPositionShift(el, position)).toBe(400);
+    expect(readingPositionShift(el, position, false)).toBe(400);
   });
 
   it('takes the next passage between two', () => {
@@ -94,6 +94,6 @@ describe('reading position', () => {
     const position = readReadingPosition(el)!;
     expect(position.atEnd).toBe(true);
     Object.defineProperty(el, 'scrollHeight', { value: 2300 });
-    expect(readingPositionShift(el, position)).toBe(300);
+    expect(readingPositionShift(el, position, true)).toBe(300);
   });
 });

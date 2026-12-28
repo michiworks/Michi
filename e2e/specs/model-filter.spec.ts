@@ -94,26 +94,30 @@ test('New chats opens the composer model picker under its chip, inside the windo
   await expect(chip).toBeFocused();
 });
 
-test('a saved API key is a status the size of the buttons beside it', async ({ page }, testInfo) => {
+test('a saved API key is said in words on the line of the buttons beside it', async ({ page }, testInfo) => {
   const settings = await installPiCatalog(page);
 
   const status = settings.getByText('Key saved', { exact: true });
   await expect(status).toBeVisible();
   await expect(settings.getByLabel('OpenRouter API key')).toHaveCount(0);
-  const boxes = await Promise.all([
-    status.boundingBox(),
-    ...['Verify', 'Replace…', 'Clear'].map((name) => settings.getByRole('button', { name, exact: true }).boundingBox()),
-  ]);
-  const [statusBox, ...buttonBoxes] = boxes.map((box) => box!);
-  for (const box of buttonBoxes) {
-    expect(Math.abs(box.height - statusBox.height)).toBeLessThan(0.5);
-    expect(Math.abs((box.y + box.height / 2) - (statusBox.y + statusBox.height / 2))).toBeLessThan(0.5);
+  // Where the words themselves stand: the buttons have a box around theirs.
+  const words = (locator: typeof status) => locator.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element.lastChild!);
+    const { top, bottom } = range.getBoundingClientRect();
+    return (top + bottom) / 2;
+  });
+  const line = await words(status);
+  for (const name of ['Verify', 'Replace…', 'Clear']) {
+    expect(Math.abs(await words(settings.getByRole('button', { name, exact: true })) - line), name).toBeLessThan(1);
   }
   const font = (locator: typeof status) => locator.evaluate((element) => {
     const style = getComputedStyle(element);
-    return [style.fontSize, style.lineHeight, style.paddingTop, style.paddingLeft, style.borderTopWidth, style.borderTopLeftRadius];
+    return [style.fontFamily, style.fontSize];
   });
   expect(await font(status)).toEqual(await font(settings.getByRole('button', { name: 'Verify', exact: true })));
+  // Words, not a box that looks like a control (Settings since 2026-12-24).
+  await expect(status).toHaveCSS('border-top-width', '0px');
   await page.screenshot({ path: testInfo.outputPath('api-key-saved.png'), fullPage: true });
 
   await settings.getByRole('button', { name: 'Replace…', exact: true }).click();

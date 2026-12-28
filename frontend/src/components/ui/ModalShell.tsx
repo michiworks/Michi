@@ -14,8 +14,8 @@ import './OverlaySurface.css';
 import './ModalShell.css';
 
 /**
- * Shared centered modal shell. Every dialog (New Workspace, Move Thread, Create
- * Digest, Command Palette, Confirm) renders through this so they share one
+ * Shared centered modal shell. Every dialog (New Workspace, Move Thread,
+ * Command Palette, Confirm) renders through this so they share one
  * scrim, one z-index rung, the frosted `.term-glass` surface, the enter/exit
  * motion, portal-to-body (escapes the sidebar's clipping stacking context),
  * window-level Escape, focus trap + restore, and
@@ -45,7 +45,7 @@ export interface ModalShellProps {
   maxHeight?: string;
   /** Consume Escape in the capture phase so no other window listener sees it.
    *  For viewers opened over pages whose shell also binds Escape (clear
-   *  selection, leave Map/Digest). Leave off when the modal hosts nested
+   *  selection, leave Map). Leave off when the modal hosts nested
    *  overlays that handle Escape themselves. */
   captureEscape?: boolean;
   /** center (default), or 'top' for launchers (command/search palettes): the

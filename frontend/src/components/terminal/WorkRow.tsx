@@ -10,9 +10,9 @@ import './WorkRow.css';
  */
 export type WorkMark = 'done' | 'running' | 'waiting' | 'failed' | 'pending' | 'stopped';
 
-const SPOKEN: Record<WorkMark, string> = { done: 'Done', running: 'In progress', waiting: 'Waiting for you', failed: 'Failed', pending: 'To do', stopped: 'Stopped' };
+export const MARK_SPOKEN: Record<WorkMark, string> = { done: 'Done', running: 'In progress', waiting: 'Waiting for you', failed: 'Failed', pending: 'To do', stopped: 'Stopped' };
 
-function MarkIcon({ mark }: { mark: WorkMark }) {
+export function MarkIcon({ mark }: { mark: WorkMark }) {
   if (mark === 'done') return <CheckIcon size="lg" />;
   if (mark === 'failed') return <CloseIcon size="lg" />;
   return <StepMarkIcon size="lg" filled={mark !== 'pending'} />;
@@ -31,6 +31,9 @@ export interface WorkRowProps {
   /** The second line: what it does now (one line), what it waits for, or why it failed. */
   second?: React.ReactNode;
   secondTone?: 'muted' | 'waiting' | 'failed';
+  /** The mark stands at the end of the line, where a seat has its corner (Seat.tsx); the chevron, in the row's own
+      padding after it, shows under a pointer or the focus, and always on touch. */
+  markEnd?: boolean;
   /** Given when a click on the row does something: the row is then a button with the chevron. */
   button?: React.ButtonHTMLAttributes<HTMLButtonElement> | null;
   className?: string;
@@ -41,20 +44,24 @@ export interface WorkRowProps {
  * agents, commands, workflows): 16px mark, words, time, 12px chevron, and a
  * second line under the words. It stands on the raised ground (`.chat-ground`).
  */
-export function WorkRow({ mark, glyph, spoken, children, end, second, secondTone = 'muted', button, className, ...rest }: WorkRowProps & { [data: `data-${string}`]: string | undefined }) {
-  const said = spoken ?? (mark ? SPOKEN[mark] : undefined);
+export function WorkRow({ mark, glyph, spoken, children, end, second, secondTone = 'muted', markEnd, button, className, ...rest }: WorkRowProps & { [data: `data-${string}`]: string | undefined }) {
+  const said = spoken ?? (mark ? MARK_SPOKEN[mark] : undefined);
+  const status = (
+    <span className="work-row__glyph">
+      {mark ? <GlyphSwap glyph={mark} justify="center" style={{ height: 16 }}><MarkIcon mark={mark} /></GlyphSwap> : glyph}
+    </span>
+  );
   const content = (
     <>
-      <span className="work-row__glyph">
-        {mark ? <GlyphSwap glyph={mark} justify="center" style={{ height: 16 }}><MarkIcon mark={mark} /></GlyphSwap> : glyph}
-      </span>
+      {!markEnd && status}
       <span className="work-row__text">{said && <span className="sr-only">{said}: </span>}{children}</span>
       <span className="work-row__end">{end}</span>
-      {button ? <TurningChevronRightIcon size="sm" className="work-row__chev" groupClassName="work-row__chev-g" /> : <span />}
+      {markEnd && status}
+      {button ? <TurningChevronRightIcon size="sm" className="work-row__chev" groupClassName="work-row__chev-g" /> : !markEnd && <span />}
       {second !== undefined && second !== null && second !== '' ? <span className="work-row__second" data-tone={secondTone}>{second}</span> : null}
     </>
   );
-  const props = { ...rest, className: className ? `work-row ${className}` : 'work-row', 'data-mark': mark ?? undefined };
+  const props = { ...rest, className: className ? `work-row ${className}` : 'work-row', 'data-mark': mark ?? undefined, 'data-mark-end': markEnd ? '' : undefined };
   return button ? <button type="button" {...props} {...button}>{content}</button> : <div {...props}>{content}</div>;
 }
 

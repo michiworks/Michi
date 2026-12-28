@@ -130,10 +130,13 @@ export function saveWorkspace(ws: WorkspaceRow): void {
   // target's column — the row itself is the conflict, not excluded. Cheaper
   // and clearer to read-then-skip in app code.
   const existing = getDb()
-    .prepare('SELECT purged_at, settings, name, deleted_at, archived_at FROM workspaces WHERE id = ?')
+    .prepare('SELECT purged_at, settings, name, deleted_at, archived_at, pinned_at, cwd, folders FROM workspaces WHERE id = ?')
     .get(ws.id) as {
       purged_at: number | null;
       settings: string | null;
+      pinned_at: number | null;
+      cwd: string | null;
+      folders: string | null;
       name: string;
       deleted_at: number | null;
       archived_at: number | null;
@@ -157,7 +160,10 @@ export function saveWorkspace(ws: WorkspaceRow): void {
     // stored row: no snapshot or insert can set, change or drop them.
     settings: mergeServerOwnedSettings(existing?.settings, ws.settings),
   });
-  recordWorkspaceRowChange(existing ?? null, ws);
+  recordWorkspaceRowChange(existing ?? null, {
+    cwd: null, folders: null, pinned_at: null, deleted_at: null, archived_at: null, ...ws,
+    settings: mergeServerOwnedSettings(existing?.settings, ws.settings),
+  });
 }
 
 /**

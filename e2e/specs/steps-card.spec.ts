@@ -84,11 +84,22 @@ for (const phone of [false, true]) {
       const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
       return { y: Math.round(box.top - pane.top), onTop: row.contains(top) };
     });
+    // Its own work, seen in the see-through fade over that row.
+    const workAbove = () => step.evaluate((row) => {
+      const box = row.getBoundingClientRect();
+      const pane = row.closest('.terminal-pane__transcript')!.getBoundingClientRect();
+      const seen: number[] = [];
+      for (let y = pane.top + 1; y < box.top - 4; y += 2) {
+        if (document.elementFromPoint(box.left + box.width / 2, y)?.closest('.steps-card__work')) seen.push(Math.round(y - pane.top));
+      }
+      return seen;
+    });
     await scroller.evaluate((el) => {
       const row = el.querySelector('.steps-card__step[aria-expanded="true"]')!;
       el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top + 300;
     });
     await expect.poll(place).toEqual({ y: 30, onTop: true });
+    expect(await workAbove()).toEqual([]);
 
     // Shut from there, the row that was clicked does not move.
     await step.click();
@@ -134,6 +145,21 @@ test('the card fills in while the reply streams and folds over the answer', asyn
   await expect(card.getByRole('button', { name: /^Working/ })).toHaveAttribute('aria-expanded', 'true');
   await expect(card.locator('.steps-card__step')).toHaveText([/Ran 1 command/, /Add the discount.*Edit cart\.js/, /Update the README/, /Run the release check/]);
   await expect(card.getByRole('button', { name: /Update the README/ })).toHaveCount(0);
+  // Every mark stands in one column at the end of its step's first line; the step under way alone is filled.
+  const drawn = () => card.locator('.steps-card__step[data-status]').evaluateAll((rows) => rows.map((row) => {
+    const [mark, words] = ['.work-row__glyph', '.work-row__text'].map((part) => row.querySelector(part)!.getBoundingClientRect());
+    return { right: Math.round(row.getBoundingClientRect().right - mark.right), top: Math.round(mark.top - words.top), filled: getComputedStyle(row).backgroundColor !== 'rgba(0, 0, 0, 0)' };
+  }));
+  await expect.poll(drawn).toEqual([{ right: 12, top: 0, filled: true }, { right: 12, top: 0, filled: false }, { right: 12, top: 0, filled: false }]);
+  // The chevron shows under the pointer, in room it always had.
+  const step = card.getByRole('button', { name: /Add the discount/ });
+  const chevron = step.locator('.work-row__chev');
+  await page.mouse.move(0, 0);
+  await expect(chevron).toHaveCSS('opacity', '0');
+  const words = await step.locator('.work-row__text').boundingBox();
+  await step.hover();
+  await expect(chevron).toHaveCSS('opacity', '1');
+  expect(await step.locator('.work-row__text').boundingBox()).toEqual(words);
 
   await pushChatStream(page, [
     ...tool('e1', 'Edit', 'edit', JSON.stringify({ file_path: 'src/cart.js', old_string: 'a', new_string: 'b' })).slice(1),

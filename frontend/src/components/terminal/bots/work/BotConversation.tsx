@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useMemo } from 'react';
+import { useCallback, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { taskMap, topTask } from 'michi-shared';
 import { toast } from 'sonner';
+import { useBotMachineOf } from '../../../../state/bots/botMachines';
 import { useBot, useBotRoutines } from '../../../../state/bots/workHooks';
 import { workActions, type WorkResult } from '../../../../state/bots/workStore';
 import { useShownInBotMode } from '../../../../state/bots/botModeShown';
@@ -13,7 +14,7 @@ import type { PaneComposerParts } from '../../paneComposer';
 import TPane from '../../TPane';
 import { AskLine } from './AskLine';
 import { BotCardsContext } from './botCardsContext';
-import { BotComposer, BotComposerFrame } from './BotComposer';
+import { BotComposer, BotComposerFrame, OfflineComposer } from './BotComposer';
 import { botCards, type BotCard } from './botReply';
 import { BotRoutineCard, routineForCard } from './BotRoutineCard';
 import type { QuestionHere } from './questionsHere';
@@ -56,9 +57,7 @@ const useLabel = (botId: string) => `Message ${useBot(botId)?.name ?? 'Bot'}`;
 
 function Raw({ nodeId, botId }: BotConversationProps) {
   const label = useLabel(botId);
-  const composer = useCallback(({ shell, field, actions, onAttach }: PaneComposerParts) => (
-    <BotComposerFrame label={label} shell={shell} field={field(label)} actions={actions} onAttach={onAttach} />
-  ), [label]);
+  const composer = useCallback((parts: PaneComposerParts) => <Reachable nodeId={nodeId} parts={parts}><OwnComposer label={label} parts={parts} /></Reachable>, [nodeId, label]);
   return (
     <div className="chat-bubbles" style={{ display: 'contents' }}>
       <TPane key={nodeId} nodeId={nodeId} embedded capabilities={BOT_RAW_CAPABILITIES} contentMaxWidth={COLUMN} composer={composer} />
@@ -71,11 +70,11 @@ function Main({ nodeId, botId, onOpenTask, onOpenRoutines, onOpenConversation }:
   const label = useLabel(botId);
   const asks = useAsks(nodeId);
   // Stable, as the pane asks; what changes with a question comes by context.
-  const composer = useCallback((parts: PaneComposerParts) => <Composer label={label} parts={parts} />, [label]);
-  const cards = useCallback((tools: readonly ToolCallState[]): RevealRow[] => botCards(tools).map((card) => ({
+  const composer = useCallback((parts: PaneComposerParts) => <Reachable nodeId={nodeId} parts={parts}><Composer label={label} parts={parts} /></Reachable>, [nodeId, label]);
+  const cards = useCallback((tools: readonly ToolCallState[]): RevealRow[] => botCards(tools, nodeId).map((card) => ({
     key: card.id,
     node: <div role="listitem"><Card card={card} botId={botId} onOpenTask={onOpenTask} onOpenRoutines={onOpenRoutines} onOpenConversation={onOpenConversation} /></div>,
-  })), [botId, onOpenTask, onOpenRoutines, onOpenConversation]);
+  })), [nodeId, botId, onOpenTask, onOpenRoutines, onOpenConversation]);
   const news = useMemo(() => <News botId={botId} onOpenTask={onOpenTask} />, [botId, onOpenTask]);
   return (
     <div ref={asks.root} className="chat-bubbles bot-talk" data-asking={asks.here.length > 0 || undefined} style={{ display: 'contents' }}>
@@ -89,13 +88,23 @@ function Main({ nodeId, botId, onOpenTask, onOpenRoutines, onOpenConversation }:
   );
 }
 
+/** The composer, while the Bot's machine can be reached. */
+function Reachable({ nodeId, parts, children }: { nodeId: string; parts: PaneComposerParts; children: ReactNode }) {
+  const machine = useBotMachineOf(nodeId);
+  return machine.offline ? <OfflineComposer machine={machine} shell={parts.shell} /> : children;
+}
+
+/** The pane's own, laid out on one line. */
+function OwnComposer({ label, parts: { shell, field, actions, onAttach }, over }: { label: string; parts: PaneComposerParts; over?: ReactNode }) {
+  return <BotComposerFrame label={label} shell={shell} field={field(label)} actions={actions} onAttach={onAttach} over={over} />;
+}
+
 /** The Bot's own composer, or the open question's in its place. Each keeps what was typed in it. */
 function Composer({ label, parts }: { label: string; parts: PaneComposerParts }) {
   const { open } = useAsksHere();
-  const { shell, field, actions, onAttach } = parts;
   // An approval takes no words: it is answered in the conversation that asked.
   if (open && open.decision.source !== 'approval') return <QuestionComposer open={open} parts={parts} />;
-  return <BotComposerFrame label={label} shell={shell} field={field(label)} actions={actions} onAttach={onAttach} over={<AskLine />} />;
+  return <OwnComposer label={label} parts={parts} over={<AskLine />} />;
 }
 
 function QuestionComposer({ open: { topId }, parts: { shell, onStop, dropRef } }: { open: QuestionHere; parts: PaneComposerParts }) {

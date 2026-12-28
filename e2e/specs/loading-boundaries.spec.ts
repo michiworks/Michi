@@ -27,7 +27,7 @@ test('cold shell and Appearance do not request optional rendering engines', asyn
   try {
     await page.goto('/');
     await expect(page.locator('.terminal-topbar')).toBeVisible();
-    await page.keyboard.press('Control+,');
+    await page.keyboard.press('ControlOrMeta+,');
     await expect(page.getByRole('dialog', { name: 'Settings' }).getByText('Palette', { exact: true })).toBeVisible();
     expect(optional).toEqual([]);
     expect(errors).toEqual([]);

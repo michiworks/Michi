@@ -163,11 +163,42 @@ test('a lost send keeps its identity and offers inspection without resending', a
     };
   });
   await boot(page);
+  // Michi never got the message: it holds no replay and no saved turn.
+  await page.route('**/api/chats/*/stream?*', (route) => route.fulfill({ status: 410, json: { error: 'Turn is no longer active' } }));
+  await page.route('**/api/turns/*', (route) => route.fulfill({ status: 404, json: { error: 'Turn not found' } }));
   await page.locator(COMPOSER_EDITOR).first().fill('An uncertain request');
   await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
   await expect(page.getByText('Couldn’t reach Michi · the message may not have arrived', { exact: true })).toBeVisible();
   await page.getByTestId('error-tail-retry').click();
   expect(await page.evaluate(() => Reflect.get(window, '__lostSendCount'))).toBe(1);
+});
+
+test('a lost send whose turn began shows its reply on its own', async ({ page }) => {
+  const posts: Array<{ turnId: string; nodeId: string; text: string }> = [];
+  let reachable = false;
+  await boot(page);
+  await page.route('**/api/chats/*/message', async (route) => {
+    posts.push(route.request().postDataJSON());
+    await route.abort('connectionreset');
+  });
+  await page.route('**/api/chats/*/stream?*', async (route) => {
+    if (!reachable) return route.abort('connectionrefused');
+    const { turnId, nodeId, text } = posts[0];
+    await route.fulfill({ contentType: 'text/event-stream', body: sseBody([
+      { event: 'turn_start', data: { turnId, nodeId, assistantId: 'server-answer', userText: text, seq: 0 } },
+      { event: 'chunk', data: { turnId, seq: 1, text: 'The reply that was already running.' } },
+      { event: 'done', data: { turnId, seq: 2, persisted: true, stopReason: 'end_turn' } },
+    ]) });
+  });
+  await page.locator(COMPOSER_EDITOR).first().fill('An uncertain request');
+  await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect(page.getByText('Reconnecting', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('error-tail-retry')).toHaveCount(0);
+  reachable = true;
+  await expect(page.getByText('The reply that was already running.', { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('An uncertain request', { exact: true })).toHaveCount(1);
+  await expect(page.getByText('Reconnecting', { exact: true })).toHaveCount(0);
+  expect(posts).toHaveLength(1);
 });
 
 test('touch long press names Retry without activating it; the next tap still works', async ({ browser, baseURL }) => {

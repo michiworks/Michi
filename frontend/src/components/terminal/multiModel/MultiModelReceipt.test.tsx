@@ -199,12 +199,14 @@ describe('MultiModelReceipt', () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
-  it('opens the Background work drawer on a row\'s step', () => {
+  it('opens the Background work drawer on a branch\'s step from its opened seat', () => {
     const opened: OpenBackgroundWorkDetail[] = [];
     const stop = onOpenBackgroundWork((detail) => opened.push(detail));
     try {
       setup([tool()], { runs: [run()] });
       fireEvent.click(screen.getByTestId('mm-row'));
+      expect(opened).toEqual([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
       expect(opened).toEqual([{ nodeId: 'caller', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']), threadKey: 't1', step: 0 } }]);
     } finally {
       stop();

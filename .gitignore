@@ -187,8 +187,8 @@ feasibility-of-background-execution-during-sleep-*.md
 # Retired experiments may still have local generated results.
 /benchmarks/markdown-streaming/
 /prototypes/michi-touch/
-# Claude SDK probe raw captures hold local paths; the reports beside them stay tracked.
-/benchmarks/claude-sdk-probe/results/**/*.json
+# The Claude SDK probe's raw captures hold local paths.
+/benchmarks/claude-sdk-probe/
 
 # Stitch design snapshots and metadata
 /.stitch/

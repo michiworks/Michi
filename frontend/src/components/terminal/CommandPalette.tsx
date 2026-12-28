@@ -12,6 +12,8 @@ import { openBotConversation } from '../../state/bots/botDestination';
 import { ModalShell } from '../ui/ModalShell';
 import { MenuItem } from '../ui/Popover';
 import { Marked, usePaletteList } from '../ui/paletteList';
+import { CommandGlyph } from './commandIcons';
+import { RetryIcon } from './icons';
 import { kbd } from '../../lib/platform';
 import { TreePrefetchContext, TREE_PREFETCH_INTENT_MS } from '../../state/treePrefetch';
 import { isSystemWorkspace, systemWorkspaceIds, withoutSystemWorkspaces } from '../../state/assistant/systemWorkspace';
@@ -41,16 +43,16 @@ import { useRunningWorkNodeIds } from '../../state/runningWork';
 
 // The palette's sections, in the order they show: render, highlight, ↑/↓,
 // ⌘1–9 and Enter all follow it. An empty query shows Recent, Navigate and
-// Actions; typing shows the rest and hides Recent, with Chats and then the
-// Messages first (owner 2026-12-24). Words that match nothing get the last
-// section alone.
+// Actions; typing shows the rest and hides Recent, with Workspaces first
+// (owner 2026-12-26), then Chats and the Messages (owner 2026-12-24). Words
+// that match nothing get the last section alone.
 const SECTIONS: ReadonlyArray<readonly [CommandGroup, string]> = [
+  ['workspace', 'Workspaces'],
   ['chat', 'Chats'],
   ['this-chat', 'This chat'],
   ['recent', 'Recent'],
   ['nav', 'Navigate'],
   ['action', 'Actions'],
-  ['workspace', 'Workspaces'],
   ['setting', 'Settings'],
   ['page', 'Pages'],
   ['scheduled', 'Scheduled'],
@@ -155,6 +157,8 @@ const OPENING_ROWS = new Set(['companion.ask']);
 /** Settings rows the palette lists at most; the Settings window's search lists the rest. */
 const SETTING_ROWS = 5;
 const CHAT_ROWS = 5;
+/** Workspaces stand above the chats, so they are capped too; ⌘O lists them all. */
+const WORKSPACE_ROWS = 5;
 /** Pages and scheduled jobs are capped as chats are; the Pages and Scheduled areas list the rest. */
 const PAGE_ROWS = 5;
 const JOB_ROWS = 5;
@@ -329,6 +333,7 @@ export default function CommandPalette({
         return {
           id: `setting.${result.page}.${result.group ?? ''}.${result.label}`,
           group: 'setting',
+          icon: 'settings',
           label: result.label,
           ...(where && where !== result.label ? { where } : {}),
           run: () => requestSettings(result.page, result.label),
@@ -354,7 +359,7 @@ export default function CommandPalette({
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, PAGE_ROWS)
       .map((entry) => ({
-        id: `page.${entry.id}`, group: 'page' as const, label: entry.title || 'Untitled page', kind: 'Page',
+        id: `page.${entry.id}`, group: 'page' as const, icon: 'pages' as const, label: entry.title || 'Untitled page', kind: 'Page',
         run: () => { store.openPagePane({ pageId: entry.id, workspaceId: entry.workspaceId, backendConnectionId: pageConnectionId, title: entry.title }); },
       }));
   }, [typed, query, directory.entries, activeProject, pageConnectionId, store]);
@@ -364,7 +369,7 @@ export default function CommandPalette({
     if (!typed) return [];
     return jobs
       .map((job) => ({
-        id: `scheduled.${job.id}`, group: 'scheduled' as const, label: job.name,
+        id: `scheduled.${job.id}`, group: 'scheduled' as const, icon: 'clock' as const, label: job.name,
         // How often it runs, as its row on the Scheduled page says it.
         kind: describeSchedule(job.schedule),
         // The job opens on the Scheduled page, as its sidebar row opens it.
@@ -394,7 +399,11 @@ export default function CommandPalette({
     shown.push(...settingRows, ...pageRows, ...jobRows);
     return SECTIONS.flatMap(([group]) => {
       const rows = shown.filter((c) => c.group === group);
-      return group === 'chat' ? rows.slice(0, CHAT_ROWS) : rows;
+      if (group === 'chat') return rows.slice(0, CHAT_ROWS);
+      if (group !== 'workspace') return rows;
+      // The one named exactly as typed comes first, so the cap never drops it.
+      const named = (c: Command) => c.label.toLowerCase() === q.toLowerCase();
+      return [...rows.filter(named), ...rows.filter((c) => !named(c))].slice(0, WORKSPACE_ROWS);
     });
   }, [cmds, query, settingRows, pageRows, jobRows]);
   const showRecents = !query.trim();
@@ -416,11 +425,11 @@ export default function CommandPalette({
     if (!nothingFound || !words) return [];
     return [
       ...(hasActiveProject ? [{
-        id: 'fallback.thread', group: 'fallback', label: `Start “${words}”`,
+        id: 'fallback.thread', group: 'fallback', icon: 'plus', label: `Start “${words}”`,
         run: () => startWith(words),
       } satisfies Command] : []),
       ...(companion ? [{
-        id: 'fallback.ask', group: 'fallback', label: `Ask ${companion.name}: “${words}”`,
+        id: 'fallback.ask', group: 'fallback', icon: 'chat', label: `Ask ${companion.name}: “${words}”`,
         run: () => openCompanionPanel({ tab: 'chat', draft: words, focusComposer: true }),
       } satisfies Command] : []),
     ];
@@ -431,14 +440,14 @@ export default function CommandPalette({
   // the rows above instead.
   const startRow = !!words && hasActiveProject && fallbackRows.length === 0;
 
-  // The Messages rows stand right after the Chats rows, which lead the list.
+  // The Messages rows stand right after the Workspaces and Chats rows, which lead the list.
   const shownMessages = showRecents ? 0 : messageRows.length;
-  const chatCount = visible.findIndex((c) => c.group !== 'chat') === -1 ? visible.length : visible.findIndex((c) => c.group !== 'chat');
-  const commandRow = (i: number) => (i < chatCount ? i : i + shownMessages);
+  const leadCount = visible.filter((c) => c.group === 'workspace' || c.group === 'chat').length;
+  const commandRow = (i: number) => (i < leadCount ? i : i + shownMessages);
   /** The row at a list index: a command, or one of the Messages rows. */
   const rowAt = (idx: number): { command?: Command; message?: MessageRow } => {
-    if (idx < chatCount) return { command: visible[idx] };
-    if (idx < chatCount + shownMessages) return { message: messageRows[idx - chatCount] };
+    if (idx < leadCount) return { command: visible[idx] };
+    if (idx < leadCount + shownMessages) return { message: messageRows[idx - leadCount] };
     return { command: visible[idx - shownMessages] };
   };
   const totalRows = visible.length + shownMessages;
@@ -496,36 +505,34 @@ export default function CommandPalette({
 
   // Reset the active highlight whenever the query changes, onto the best
   // match, so the user can type a filter term and immediately press Enter to
-  // run it. A chat whose name holds the words comes first, then the first
-  // Messages row unless a command's name holds them (owner 2026-12-24). A
-  // workspace named as typed still wins, so Enter switches workspaces.
-  // Otherwise each section lists its rows best first, so the best is one of
-  // the sections' first rows, and a workspace wins a tie.
+  // run it. With a workspace listed that is the first one, the list's top row
+  // (owner 2026-12-26). With none, a chat whose name holds the words comes
+  // first, then the first Messages row unless a command's name holds them
+  // (owner 2026-12-24). Otherwise each section lists its rows best first, so
+  // the best is one of the sections' first rows.
   // Keyed on the index, not on `visible`: a reply streaming in any pane gives
   // `visible` a new identity many times a second, and resetting on each one
   // put the highlight (and the list's scroll) back on the first row.
   const bestIdx = useMemo(() => {
     if (showRecents) return -1;
-    const exact = query.trim().toLowerCase();
-    const named = visible.findIndex((c) => c.group === 'workspace' && c.label.toLowerCase() === exact);
-    if (named !== -1) return commandRow(named);
+    if (visible[0]?.group === 'workspace') return 0;
     const chat = visible.findIndex((c) => c.group === 'chat' && nameMatches(c, query));
     if (chat !== -1) return chat;
-    if (shownMessages > 0 && !visible.some((c) => c.group !== 'chat' && c.group !== 'fallback' && nameMatches(c, query))) return chatCount;
+    if (shownMessages > 0 && !visible.some((c) => c.group !== 'chat' && c.group !== 'fallback' && nameMatches(c, query))) return leadCount;
     let best = 0;
     let bestScore = -1;
     visible.forEach((c, i) => {
       if (i > 0 && visible[i - 1].group === c.group) return;
       const score = commandScore(c, query) ?? -1;
-      if (score > bestScore || (score === bestScore && c.group === 'workspace')) {
+      if (score > bestScore) {
         best = i;
         bestScore = score;
       }
     });
     return commandRow(best);
-    // commandRow reads chatCount and shownMessages, both listed.
+    // commandRow reads leadCount and shownMessages, both listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showRecents, visible, query, chatCount, shownMessages]);
+  }, [showRecents, visible, query, leadCount, shownMessages]);
   // The empty palette opens on the newest Recent thread; with none, on Ask
   // <name>, as it did when it came first in the list. Any other row starts
   // at the top.
@@ -562,9 +569,9 @@ export default function CommandPalette({
         onClose();
       } else if (message) navigateToNodeResult(message.result, message.snippet?.messageId);
     },
-    // rowAt reads visible, messageRows, chatCount and shownMessages.
+    // rowAt reads visible, messageRows, leadCount and shownMessages.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visible, messageRows, chatCount, shownMessages, totalRows, onClose, navigateToNodeResult],
+    [visible, messageRows, leadCount, shownMessages, totalRows, onClose, navigateToNodeResult],
   );
 
   const runStart = useCallback(() => { startWith(words); onClose(); }, [startWith, words, onClose]);
@@ -615,7 +622,7 @@ export default function CommandPalette({
         Messages · {nodeResults.length} chat{nodeResults.length !== 1 ? 's' : ''}
       </li>
       {messageRows.map(({ result: nr, snippet }, ni) => {
-        const rowIdx = chatCount + ni;
+        const rowIdx = leadCount + ni;
         const quick = quickKey(rowIdx);
         const more = nr.totalMatches - 1;
         const crumbs = nr.breadcrumb.length > 0 ? nr.breadcrumb : [nr.nodeTitle ?? 'Untitled'];
@@ -628,6 +635,7 @@ export default function CommandPalette({
             onMouseMove={(e) => pointerSetActive(rowIdx, e)}
             onClick={() => navigateToNodeResult(nr, snippet?.messageId)}
           >
+            <CommandGlyph name="chat" />
             {/* The parents give way before the name does (Menu.css). */}
             <span className="palette-hit__title">
               {crumbs.length > 1 ? <span className="palette-crumb">{crumbs.slice(0, -1).map((seg) => `${seg} / `).join('')}</span> : null}
@@ -672,8 +680,8 @@ export default function CommandPalette({
           />
         </div>
 
-        {/* Rows are the shared menu rows (MenuItem + .michi-menu-scope). A row
-            has no glyph before it: its words start on the heading's edge. */}
+        {/* Rows are the shared menu rows (MenuItem + .michi-menu-scope), each
+            with its icon on the heading's edge. */}
         <div
           ref={listRef}
           style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}
@@ -712,6 +720,7 @@ export default function CommandPalette({
                         onMouseMove={(e) => pointerSetActive(idx, e)}
                         onClick={() => { c.run(); onClose(); }}
                       >
+                        <CommandGlyph name={c.icon} />
                         <span className="michi-menu-label">
                           <Marked text={c.label} ranges={hits} />
                           {c.meta ? <span className="michi-menu-caption michi-menu-sublabel">{c.meta}</span> : null}
@@ -734,6 +743,7 @@ export default function CommandPalette({
             <div className="palette-empty" role="alert">Couldn’t search messages</div>
             <ul className="michi-menu-list" aria-label="Messages">
               <MenuItem active={retryRow === active} onMouseMove={(e) => pointerSetActive(retryRow, e)} onClick={retrySearch}>
+                <span className="michi-menu-glyph" aria-hidden="true"><RetryIcon size="lg" /></span>
                 <span className="michi-menu-label">Retry</span>
               </MenuItem>
             </ul>
@@ -743,6 +753,7 @@ export default function CommandPalette({
         {startRow && (
           <ul className="michi-menu-list michi-menu-scope palette-start" data-menu="palette-start" aria-label="Start">
             <MenuItem active={startIdx === active && !startWaits} onMouseMove={(e) => pointerSetActive(startIdx, e)} onClick={runStart}>
+              <CommandGlyph name="plus" />
               <span className="michi-menu-label">Start “{words}”</span>
             </MenuItem>
           </ul>

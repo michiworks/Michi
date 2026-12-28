@@ -164,7 +164,7 @@ describe('revealNode and a Bot’s conversation', () => {
     const result = await mount(true);
     // Bot mode on screen: it answers from the Bots it has read and the conversations this window holds.
     const close = openWork();
-    await waitFor(() => expect(getWorkStore().status).toBe('ready'));
+    await waitFor(() => expect(getWorkStore().machines.local).toBe('ready'));
     const remove = registerBotNodeParents((nodeId) => result.current.readNode(nodeId)?.parentNodeId);
     try {
       const { openPanes: panesBefore, focusedPane: focusBefore } = result.current.panes;

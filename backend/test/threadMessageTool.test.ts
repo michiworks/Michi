@@ -277,7 +277,7 @@ describe('send_to_thread', () => {
       ['missing node', caller(), { nodeId: 'n-missing', text: 'hi' }, /^NOT_FOUND/],
       ['current thread', caller(), { nodeId: 'n-a', text: 'hi' }, /^INVALID_TARGET/],
       ['never started', caller(), { nodeId: 'n-unbound', text: 'hi' }, /^NOT_STARTED/],
-      ['digest node', caller(), { nodeId: 'n-digest', text: 'hi' }, /^INVALID_TARGET/],
+      ['digest node', caller(), { nodeId: 'n-digest', text: 'hi' }, /^NOT_FOUND/],
       ['archived node', caller(), { nodeId: 'n-archived', text: 'hi' }, /^READ_ONLY/],
       ['archived tree', caller(), { nodeId: 'n-in-archived-tree', text: 'hi' }, /^READ_ONLY/],
       ['branch archived from the Map', caller(), { nodeId: 'n-archived-branch', text: 'hi' }, /^READ_ONLY/],

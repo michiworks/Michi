@@ -75,9 +75,9 @@ for (const palette of ['bone', 'monokai']) test(`global Settings opens as a wind
   await expect(drawer).toHaveCount(0);
   await expect(areaButton(page, 'settings')).toBeFocused();
   expect(await content!.evaluate(element => element.isConnected)).toBe(true);
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await expect(drawer).toBeVisible();
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await expect(drawer).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 844 });

@@ -59,7 +59,7 @@ const ConnectedScriptRunCard = React.memo(function ConnectedScriptRunCard({ iden
   else if (plan.phase !== 'started') card = <WorkflowPlanCard run={run} identity={identity} commands={commands} pending={pending} error={error} readOnly={readOnly} onRefresh={refresh} />;
   // A finished run is one line, which also says when a command on it (Apply) failed.
   else if (isWorkflowRunTerminal(run.status)) card = <FinishedRunLine run={run} identity={readOnly ? undefined : identity} pending={pending} error={error} onOpen={onOpen} />;
-  else card = <WorkflowRunCard run={run} error={error} onOpen={onOpen} />;
+  else card = <WorkflowRunCard run={run} identity={readOnly ? undefined : identity} error={error} onOpen={onOpen} />;
   return <div className="wf-receipt-card" data-run-id={run.id}>{card}</div>;
 });
 

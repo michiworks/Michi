@@ -19,7 +19,6 @@ function SecondLine({ card, query, host }: { card: WorkspaceCardData; query: str
     if (top) {
       return (
         <>
-          {top.kind === 'digest' && <i className="ws-row__digest" aria-hidden="true" />}
           <span className="ws-row__detail"><Highlight text={top.title} q={query} /></span>
           {matches.length > 1 && <span className="ws-row__hits">+{matches.length - 1}</span>}
         </>

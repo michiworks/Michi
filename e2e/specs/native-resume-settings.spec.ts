@@ -74,7 +74,8 @@ test('Model settings retain Native Resume and Native Fork independently for each
   await expect(codexFork).toHaveAttribute('aria-checked', 'false');
   await page.screenshot({ path: testInfo.outputPath('native-resume-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await codex.scrollIntoViewIfNeeded();
+  // The narrow layout mounts the rows anew, so one found before that is gone.
+  await expect(() => codex.scrollIntoViewIfNeeded({ timeout: 1_000 })).toPass();
   await expect(codex).toBeVisible();
   await expect(codexFork).toBeVisible();
   const chipBounds = await chip.boundingBox();

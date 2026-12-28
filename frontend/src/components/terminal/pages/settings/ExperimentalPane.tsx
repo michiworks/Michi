@@ -11,7 +11,7 @@ import { uiOnlyRefusalMessage } from './uiOnlyRefusal';
 type ExperimentalPref = 'enableAgentRuns' | 'enableScriptWorkflows' | 'workflowsNeedApproval' | 'claudeCodeMode' | 'enableBotMode' | 'enableSteps';
 
 export function ExperimentalPane() {
-  const { prefs, setPref, saveServerPref, saveUiOnlyServerPref } = usePrefs();
+  const { prefs, saveServerPref, saveUiOnlyServerPref } = usePrefs();
   const { agentStatus, refreshAgentStatus } = useChatStore();
   const [busy, setBusy] = useState<ExperimentalPref | null>(null);
   // refused: why the backend did not take a change only the Michi app may make, and what to do.
@@ -71,9 +71,6 @@ export function ExperimentalPane() {
           onChange={(on) => void toggle('enableSteps', on)} />}>
         {saveError('enableSteps')}
       </SettingsRow>
-      <SettingsRow label="Digest"
-        description="Summarize selected chats with sources." tip="Turning this off hides Digest and keeps existing digests."
-        control={<Switch on={prefs.digestEnabled} aria-label="Digest" onChange={(value) => setPref('digestEnabled', value)} />} />
     </SettingsSection>
   );
 }

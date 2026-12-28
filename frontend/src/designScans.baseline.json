@@ -49,7 +49,6 @@
       "components/terminal/companion/companion.css": 3,
       "components/terminal/content/page/michiPage.css": 3,
       "components/terminal/pages/settings/delegationSettings.css": 1,
-      "components/terminal/pages/settings/history.css": 1,
       "components/terminal/spaces/components/components.css": 5,
       "components/terminal/spaces/pageChanges.css": 6,
       "components/terminal/spaces/spaces.css": 1,
@@ -101,7 +100,6 @@
     },
     "TK-01 literal token fallback": {
       "components/terminal/ThreadRow.tsx": 2,
-      "components/terminal/pages/Digest.tsx": 15,
       "lib/mermaidDiagram.ts": 1
     },
     "TK-01 undefined custom property": {
@@ -117,7 +115,6 @@
       "components/MentionEditor.tsx": 1,
       "components/terminal/BranchAnchorRow.tsx": 1,
       "components/terminal/DiffReceipt.tsx": 2,
-      "components/terminal/DigestGenerationStatus.tsx": 1,
       "components/terminal/MessageBlock.tsx": 1,
       "components/terminal/PaneComposerPreBlocks.tsx": 1,
       "components/terminal/RollingCount.tsx": 1,
@@ -125,7 +122,6 @@
       "components/terminal/agentBlockMotion.tsx": 3,
       "components/terminal/content/db/views/BoardView.tsx": 1,
       "components/terminal/sendScroll.ts": 1,
-      "components/terminal/spaces/conversation/SpaceProgressCard.tsx": 2,
       "components/ui/BottomSheet.tsx": 1,
       "components/ui/ModalShell.tsx": 1,
       "components/ui/Popover.tsx": 1

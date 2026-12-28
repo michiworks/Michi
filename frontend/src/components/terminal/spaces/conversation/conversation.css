@@ -1,4 +1,4 @@
-/* Start a task from a Space: the sheet at the top of the page and the progress cards. */
+/* Start a task from a Space: the sheet at the top of the page. */
 
 .space-new-chat { display: block; }
 .space-new-chat__head {
@@ -42,84 +42,6 @@
 }
 .space-new-chat__hint { color: var(--term-muted); font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .space-new-chat__error { margin: 6px 0 0; color: var(--term-danger-text); font-size: var(--fs-md); }
-
-.space-live-cards { display: flex; flex-direction: column; gap: 8px; }
-.space-live-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--term-line);
-  border-left: 3px solid var(--term-run);
-  border-radius: 0 var(--ui-radius) var(--ui-radius) 0;
-  background: var(--term-surface);
-}
-.space-live-card[data-status='done'] { border-left-color: var(--term-digest); }
-.space-live-card[data-status='failed'] { border-left-color: var(--term-danger); }
-.space-live-card[data-status='cancelled'],
-.space-live-card[data-status='idle'] { border-left-color: var(--term-line-s); }
-.space-live-card[data-awaiting] { border-left-color: var(--term-select); }
-.space-live-card__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: var(--fs-lg);
-}
-.space-live-card__done { flex: none; color: var(--term-digest); }
-.space-live-card__failed { flex: none; color: var(--term-danger-text); }
-.space-live-card__stopped { flex: none; color: var(--term-muted); }
-.space-live-card__waiting { flex: none; color: var(--term-select); }
-.space-live-card__title {
-  min-width: 0;
-  overflow: hidden;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--term-fg);
-  font: inherit;
-  font-weight: 600;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.space-live-card__title:hover { text-decoration: underline; text-underline-offset: 2px; }
-.space-live-card__meta { flex: none; color: var(--term-muted); font-size: var(--fs-md); white-space: nowrap; }
-.space-live-card__open {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-  margin-left: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--term-mid);
-  font: inherit;
-  font-size: var(--fs-md);
-  text-decoration: underline;
-  text-decoration-color: var(--term-line-s);
-  text-underline-offset: 3px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.space-live-card__open:hover { color: var(--term-fg); text-decoration-color: currentColor; }
-.space-live-card__dismiss { flex: none; margin-left: auto; }
-.space-live-card__text {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  color: var(--term-mid);
-  font-size: var(--fs-lg);
-  line-height: 1.6;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-.space-live-card__row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.space-live-card__row > .space-live-card__text { flex: 1; min-width: 0; }
-.space-live-card__text + .space-live-card__row { margin-top: 2px; }
 
 /* A Pages page's actions in the top bar (Topbar SpaceTopbarActions): icon buttons 4px apart. */
 .space-topbar-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }

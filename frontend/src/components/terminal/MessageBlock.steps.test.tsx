@@ -85,6 +85,19 @@ describe('MessageBlock — steps', () => {
     within(card(container)).getByRole('button', { name: /^Read the cart|Read the cart$/ });
   });
 
+  it('has every step’s mark at the end of its line, after the time, and its status in words before it', () => {
+    const { container } = render(turn(message(NEXT, true)));
+    for (const step of steps(container)) {
+      const line = [...step.children].filter((el) => !el.matches('.work-row__second')).map((el) => el.getAttribute('class')!.split(' ')[0]);
+      expect(line).toEqual(['work-row__text', 'work-row__end', 'work-row__glyph', ...(step.tagName === 'BUTTON' ? ['work-row__chev'] : [])]);
+    }
+    expect(steps(container).map((el) => [el.dataset.mark, words(el.querySelector('.work-row__text'))])).toEqual([
+      ['done', 'Done: Add the discount'], ['running', 'In progress: Update the docs'], ['pending', 'To do: Release check'],
+    ]);
+    // What came before the steps is none of them: it keeps its glyph in front.
+    expect(card(container).querySelector('.steps-card__step--before')!.firstElementChild!.className).toBe('work-row__glyph');
+  });
+
   it('keeps an opened step open as the reply goes on', () => {
     const { container, rerender } = render(turn(message(START, true)));
     fireEvent.click(steps(container)[0]);
@@ -148,6 +161,10 @@ describe('MessageBlock — steps', () => {
     const { container } = render(turn(message([...START, { run: 'Push it', status: 'in_progress' }], true), { awaiting: 't4' }));
     expect(words(header(container))).toContain('Waiting for you');
     expect(steps(container)[0].dataset.mark).toBe('waiting');
+    const second = () => steps(container)[0].querySelector<HTMLElement>('.work-row__second')!;
+    expect([words(second()), second().dataset.tone]).toEqual(['Waiting for you: Push it', 'waiting']);
+    fireEvent.click(steps(container)[0]);
+    expect(words(second()), 'opened, it still says so').toBe('Waiting for you: Push it');
     const other = render(turn(message(START, true), { awaiting: 'another call' }));
     expect(words(header(other.container))).toMatch(/^Working/);
   });

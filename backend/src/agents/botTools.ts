@@ -5,6 +5,7 @@ import {
 } from 'michi-shared';
 import { BotError } from '../services/bots/contract';
 import { isBotNode } from '../services/bots/nodeRows';
+import { replyOf } from '../services/bots/work/asked';
 import { liveBots, liveWorkspaces, mainNodeOf, workCaller, type WorkCaller } from '../services/bots/work/caller';
 import { workDecisions } from '../services/bots/work/decisions';
 import { workEdits } from '../services/bots/work/edits';
@@ -198,7 +199,8 @@ async function sayToTask(caller: WorkCaller, args: Args): Promise<McpTextResult>
   const mine = task && (caller.role === 'main' ? task.botId === caller.botId || topTask(taskMap(workTasks.tree(owner, task.id)), task.id)?.botId === caller.botId
     : task.parentId === caller.taskId);
   if (!task || !mine) throw new BotError('not_found', `There is no task ${String(args.task)} of yours.`);
-  const { how } = await sayToWork(owner, task.id, { text: required(args, 'text'), by: 'bot' }, { nodeId: caller.nodeId, turnId: caller.turnId! });
+  const from = caller.role === 'main' ? replyOf(caller.nodeId, caller.turnId!) : null;
+  const { how } = await sayToWork(owner, task.id, { text: required(args, 'text'), by: 'bot', ...(from ? { from } : {}) }, { nodeId: caller.nodeId, turnId: caller.turnId! });
   return card(task, how === 'kept_stopped' ? { note: 'The user stopped this task. It takes this in and stays stopped until they say go on.' } : {});
 }
 

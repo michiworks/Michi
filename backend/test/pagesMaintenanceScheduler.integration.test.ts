@@ -23,6 +23,7 @@ import { ScheduledJobEventBus } from '../src/services/scheduledJobs/events';
 import type { ScheduledJobRecord, ScheduledJobRunRecord } from '../src/services/scheduledJobs/repository';
 import { ScheduledJobsRepository } from '../src/services/scheduledJobs/repository';
 import { ScheduledJobScheduler, type ScheduledJobExecutor, type ScheduledRunHandle, type ScheduledRunHooks } from '../src/services/scheduledJobs/scheduler';
+import { saveWorkspaceInstructions } from '../src/services/metaAgent/workspaceInstructions';
 import { turnBackgroundWorkOn } from './helpers/backgroundWork';
 
 const OWNER = 'local-user';
@@ -196,11 +197,13 @@ function describeTest(): void {
 
   test('queues an Agent Run wake for Pages, labels Michi input, and resumes its unfinished plan', async () => {
     const { scheduler, executor, jobId } = fixture();
+    saveWorkspaceInstructions({ workspaceId: 'ws', ownerUserId: OWNER, text: 'Keep summaries in English.', expectedRevision: 0, now });
     try {
       const prompt = 'Background Agent work reached its Watch condition.';
       completeSource('wake-merge', prompt, 'Reviewed the Run and merged its commit into dev.',
         { agentRunWake: { kind: 'end', runIds: ['run-1'] } });
       const run = await beginManagedRun(scheduler, executor, jobId);
+      assert.match(run.job.prompt, /Keep summaries in English\./);
       assert.deepEqual(run.hooks.maintenanceContext!.sources.map(s => s.sourceTurnId), ['wake-merge']);
       const read = checked<{ inputOrigin: string; parts: Array<{ content: string }> }>(
         tool(run, 'maintenance_read_source').execute({ sourceTurnId: 'wake-merge' }));

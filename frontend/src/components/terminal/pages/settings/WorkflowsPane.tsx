@@ -21,7 +21,8 @@ import { ArrowUpRightIcon, BranchIcon, CodeIcon, CopyIcon, EyeOffIcon, RepeatIco
 import { HistoryDetail } from './HistoryList';
 import { useOpenSettingsPage } from './settingsPhone';
 import { SettingsNavRow, SettingsSection } from './SettingsSection';
-import { limitsText, RunOutcome, shapeWrites, WorkflowShapeStrip, WorkflowStepsGraph } from './WorkflowShape';
+import { SummaryGround } from './SettingsSummary';
+import { LastRuns, limitsText, RunOutcome, shapeWrites, WorkflowShapeStrip, WorkflowStepsGraph } from './WorkflowShape';
 import './workflowsSettings.css';
 
 
@@ -29,8 +30,8 @@ import './workflowsSettings.css';
  * Settings › Workflows (Settings › Experimental › Workflows on): the
  * templates of this repo's .michi/workflows/, the user's ~/.michi/workflows/
  * and Michi's built-ins, a same-name one higher up hiding the rest. Each is
- * a card drawing its steps from meta (WorkflowShape.tsx) with how its last
- * ended run went; opening one shows its graph, that run on it, its limits
+ * a row with its steps on one line, drawn from meta (WorkflowShape.tsx), and how
+ * its last ended run went, which the picture at the top shows for them all; opening one shows its graph, that run on it, its limits
  * and script. Repo and personal ones say whether this version is trusted:
  * an untrusted or changed repo file waits for Start. Personal and built-in
  * templates start directly unless another approval rule applies. The
@@ -121,13 +122,14 @@ function WorkflowCard({ entry, onOpen, onReview }: { entry: WorkflowLibraryEntry
       <div className="wf-card-top">
         <button type="button" className="wf-card-open" onClick={onOpen}><span className="wf-lib-name">{entry.name}</span></button>
         <span className="wf-lib-tag">{SOURCE_LABEL[entry.source]}</span>
-        <span className="wf-card-spacer" />
         <Flags entry={entry} />
         <TrustTag entry={entry} />
       </div>
       {entry.shape ? <WorkflowShapeStrip shape={entry.shape} /> : entry.description && <p className="wf-lib-note">{entry.description}</p>}
-      {entry.lastRun && <div className="wf-card-run"><RunOutcome run={entry.lastRun} /></div>}
-      {needsReview && <div className="wf-card-actions"><Button size="sm" onClick={onReview}>{reviewLabel(entry)}</Button></div>}
+      {(entry.lastRun || needsReview) && <div className="wf-card-end">
+        {entry.lastRun && <RunOutcome run={entry.lastRun} />}
+        {needsReview && <Button size="sm" onClick={onReview}>{reviewLabel(entry)}</Button>}
+      </div>}
     </li>
   );
 }
@@ -261,6 +263,7 @@ function Library({ source, workspaceId, cacheKey, onNav }: { source: WorkflowLib
   }
 
   const failure = error !== null && <SettingsErrorRow message="Couldn’t load the workflows" detail={error} onRetry={load} />;
+  const runnable = entries?.filter((entry) => !entry.shadowed) ?? [];
   let body: React.ReactNode;
   if (!entries) body = failure || <SettingsSkeleton />;
   else if (entries.length === 0) body = <>{failure}<SettingsEmpty size="card">No workflows yet. Save one from a finished run’s card, or put a .js file in .michi/workflows/.</SettingsEmpty></>;
@@ -274,7 +277,11 @@ function Library({ source, workspaceId, cacheKey, onNav }: { source: WorkflowLib
       </ul>
     </>;
   }
-  return <div ref={root}><LibrarySection>{body}</LibrarySection>{dialog}</div>;
+  return <div ref={root}>
+    {runnable.length > 0 && <SummaryGround label="Last runs" count={runnable.length} unit={runnable.length === 1 ? 'workflow' : 'workflows'}>
+      <LastRuns entries={runnable.map((entry) => ({ key: keyOf(entry), name: entry.name, lastRun: entry.lastRun }))} />
+    </SummaryGround>}
+    <LibrarySection>{body}</LibrarySection>{dialog}</div>;
 }
 
 function LibrarySection({ children }: { children: React.ReactNode }) {

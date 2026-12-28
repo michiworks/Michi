@@ -907,7 +907,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     {
         name: "inspect_pane",
         description:
-            "Inspect one pane (a chat thread, digest, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one " +
+            "Inspect one pane (a chat thread, artifact, or Agent Run) by its paneId/nodeId/runId — exactly one " +
             "of those three locates it. Returns identity, current activity, message/turn counts, lineage, runtime " +
             "binding, and a short latest-output preview. Read-only; does not load full conversation history — use " +
             "read_pane_output for that. Optionally pass executionRef to inspect a specific historical turn/run " +
@@ -916,7 +916,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
         parameters: {
             object: {
                 paneId: f("string", { optional: true, description: "Opaque pane id from a prior inspect/list result." }),
-                nodeId: f("string", { optional: true, description: "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given." }),
+                nodeId: f("string", { optional: true, description: "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given." }),
                 runId: f("string", { optional: true, description: "An Agent Run id, or a branch chat's thread Run id (chat-branch:…), which names its chat (mutually exclusive with paneId/nodeId)." }),
                 executionRef: f({
                     object: {
@@ -961,7 +961,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     {
         name: "list_panes",
         description:
-            "List panes (chat threads, digests, artifacts, Agent Runs, and open UI surfaces) in the caller's own " +
+            "List panes (chat threads, artifacts, Agent Runs, and open UI surfaces) in the caller's own " +
             "workspace — never another workspace or backend. scope='open' (default) lists only panes a renderer " +
             "currently reports as open; scope='all' lists every permitted persistent object plus still-open " +
             "surfaces. Returns compact summaries (title, activity, latest execution outcome, how many views have " +
@@ -972,7 +972,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
                 treeId: f("string", { optional: true, description: "Only panes in this tree." }),
                 kind: f("string", {
                     optional: true,
-                    enum: ["chat", "agent-run", "digest", "artifact", "launcher", "files", "review", "file", "diff", "terminal", "browser"],
+                    enum: ["chat", "agent-run", "artifact", "launcher", "files", "review", "file", "diff", "terminal", "browser"],
                     description: "Only panes of this kind.",
                 }),
                 parentNodeId: f("string", { optional: true, description: "Only chat panes whose parent node is this id." }),
@@ -998,7 +998,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
         parameters: {
             object: {
                 paneId: f("string", { optional: true, description: "Opaque pane id from a prior inspect/list result." }),
-                nodeId: f("string", { optional: true, description: "A chat/digest/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given." }),
+                nodeId: f("string", { optional: true, description: "A chat/artifact node id (mutually exclusive with paneId/runId). Not needed when executionRef is given." }),
                 runId: f("string", { optional: true, description: "An Agent Run id, or a branch chat's thread Run id (chat-branch:…), which names its chat (mutually exclusive with paneId/nodeId)." }),
                 until: f("string", { enum: ["changed", "terminal"], description: "Which condition ends the wait." }),
                 cursor: f("string", { optional: true, description: "Required when until is 'changed'." }),

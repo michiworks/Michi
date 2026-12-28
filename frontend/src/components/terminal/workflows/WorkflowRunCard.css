@@ -38,39 +38,51 @@
   .workflow-run-card .ui-btn--sm { min-height: 36px; }
 }
 
-/* The whole card opens the run (a Compare's). */
-.workflow-run-card--opens {
-  cursor: pointer;
-}
-.workflow-run-card--opens:active {
-  background: color-mix(in srgb, var(--term-alt) 70%, var(--workflow-card-bg));
-}
-/* Touch screens keep :hover after a tap, so only pointers get the hover lift. */
-@media (hover: hover) {
-  .workflow-run-card--opens:hover {
-    border-color: var(--term-line-s);
-    box-shadow: var(--term-composer-shadow-muted);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .workflow-run-card { transition: none; }
 }
 
 /* ── A workflow in a conversation ────────────────────────────────────────────
-   Its plan, the run and the finished line are rows (WorkRow.css): the first
-   two on the raised ground, a finished run straight under the reply. A row
-   reaches 4px past its words' column, so its mark sits on the edge. */
-.wf-chat { container-type: inline-size; }
+   Its plan and the run are a column of seats per stage (Seat.css) on the
+   raised ground; a finished run is one row (WorkRow.css) straight under the
+   reply, reaching 4px past its words' column so its mark sits on the edge. */
 .wf-chat-rows { margin-inline: -4px; }
-.wf-chat > .wf-chat-rows { margin-top: -6px; }
-.wf-chat-run > .wf-chat-rows { margin-bottom: -6px; }
-.wf-chat-rows .wf-chat-title.wf-chat-title {
-  min-height: 0;
-  padding-block: 6px;
-  color: var(--term-fg);
+.wf-ended .work-row__end { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 10px; }
+.wf-head__name { min-width: 0; overflow-wrap: anywhere; }
+.wf-head__end { margin-left: auto; color: var(--term-muted); font-size: var(--fs-md); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.seat-ground__head > .ui-icon, .seat-ground__head > svg { flex-shrink: 0; }
+
+/* One stage under another, its name at the left of its seats; side by side from 600px. */
+.wf-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.wf-stage { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: start; column-gap: 8px; min-width: 0; }
+.wf-stage__head { display: flex; flex-direction: column; min-width: 0; padding: 10px 0 0 4px; font: 400 var(--fs-md)/18px var(--ui-font); color: var(--term-fg); }
+.wf-stage__name { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.wf-stage__end { color: var(--term-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wf-stage[data-idle] .wf-stage__head { color: var(--term-muted); }
+.wf-stage__seats { display: grid; gap: 6px; min-width: 0; }
+@container seats (width >= 600px) {
+  .wf-cols { grid-template-columns: repeat(var(--wf-cols), minmax(0, 1fr)); gap: 12px 10px; }
+  .wf-stage { grid-template-columns: minmax(0, 1fr); align-content: start; row-gap: 6px; }
+  .wf-stage__head { flex-direction: row; justify-content: space-between; gap: 8px; padding: 0 2px; }
+  .wf-stage__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
-.wf-chat-title [role='heading'] { font-weight: 600; }
-.wf-chat-run .wf-chat-title .work-row__glyph { color: var(--term-fg); }
+
+/* The open seat is outlined: its panel stands under all the columns, not under it. */
+.wf-seat.seat[aria-expanded='true'] { border-radius: var(--ui-radius); box-shadow: inset 0 0 0 1.5px var(--term-fg); }
+.wf-panels { position: relative; }
+.wf-panel { padding-top: 8px; }
+.wf-panel > .seat-panel { padding: 10px 14px; border-radius: var(--ui-radius); }
+
+/* Many agents: a tile of their faces, each in its state's colour, as Background work draws them. */
+.seat.wf-faces { display: flex; flex-wrap: wrap; justify-content: flex-start; align-content: flex-start; gap: 5px; padding: 9px; }
+.wf-face { display: grid; width: 22px; height: 22px; }
+.wf-face .bot-face { color: var(--term-run); }
+.wf-face[data-state='completed'] .bot-face { color: var(--term-faint); }
+.wf-face[data-state='failed'] .bot-face { color: var(--term-danger-text); }
+.wf-face[data-state='waiting'] .bot-face { color: var(--term-waiting); }
+.wf-face:is([data-state='queued'], [data-state='cancelled'], [data-state='skipped']) .bot-face { color: var(--term-faint); opacity: .5; }
+.wf-faces__more { align-self: center; color: var(--term-muted); font-variant-numeric: tabular-nums; }
+
 .wf-quiet { font-weight: 400; color: var(--term-muted); }
 .wf-failed { color: var(--term-danger-text); }
 .wf-waits { color: var(--term-waiting-text); }
@@ -78,7 +90,7 @@
 /* A line of its own under the title or the rows: a notice, an error. */
 .wf-line {
   margin: 0;
-  padding: 2px 4px 6px 28px;
+  padding: 2px 4px 6px;
   color: var(--term-muted);
   font-size: var(--fs-md);
   line-height: 18px;
@@ -86,9 +98,10 @@
 }
 .wf-line[data-tone='failed'] { color: var(--term-danger-text); }
 .wf-line[data-tone='waiting'] { color: var(--term-waiting-text); }
-.wf-chat > .wf-line { padding: 8px 0 0 24px; }
+.wf-cols ~ .wf-line, .wf-cols ~ .wf-seat { margin-top: 8px; padding-bottom: 0; }
+.wf-ended > .wf-line { padding-left: 28px; }
 
-/* What a row opens to: its times end where the rows' own do. */
+/* What a seat or a finished row opens to; a row's times end where its own does. */
 .wf-open {
   display: flex;
   flex-direction: column;
@@ -126,7 +139,11 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+.wf-open__text[data-tone='waiting'] { color: var(--term-waiting-text); }
 .wf-open__text[data-tone='failed'] { color: var(--term-danger-text); }
+.wf-open__own { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.wf-open__own .wf-open__time { margin-top: 2px; }
+.seat-panel > .wf-open { padding: 0; }
 .wf-ended__list .wf-chat-rows { margin-inline: 0; }
 
 /* A small text button: View script, Open in Background work. */

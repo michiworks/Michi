@@ -97,7 +97,7 @@ test('opening scrolls to the new pane as its content fades in; closing takes a p
       const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
       const slot = strip.querySelector<HTMLElement>(`:scope > [data-node-id="${id}"]`)!;
       (document.activeElement as HTMLElement)?.blur();
-      window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',ctrlKey:true,bubbles:true,cancelable:true}));
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',[/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true,bubbles:true,cancelable:true}));
       const frames = [];
       for (let i=0;i<12;i++) {
         await new Promise(requestAnimationFrame);
@@ -142,16 +142,16 @@ test('opening scrolls to the new pane as its content fades in; closing takes a p
 test('closing supports reopen, the last pane, reduced motion and narrow windows',async ({page}) => {
   await boot(page);
   await page.locator('[data-pane-caption-id="second"]').click();
-  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',ctrlKey:true,bubbles:true,cancelable:true})));
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',[/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true,bubbles:true,cancelable:true})));
   await page.getByRole('complementary').getByText('second conversation',{exact:true}).first().click();
   await settled(page,2);
   await page.waitForTimeout(400);
   await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(2);
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.setViewportSize({width:390,height:844});
-  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',ctrlKey:true,bubbles:true,cancelable:true})));
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',[/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true,bubbles:true,cancelable:true})));
   await settled(page,1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',ctrlKey:true,bubbles:true,cancelable:true})));
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',[/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true,bubbles:true,cancelable:true})));
   await expect(page.locator('.terminal-dashboard')).toHaveCount(0);
 });

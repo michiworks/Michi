@@ -3,13 +3,14 @@ import { isWorkflowRunTerminal, type WorkflowRunDtoV1 } from 'michi-shared';
 import type { AgentResourceIdentity } from '../../../state/agentIdentity';
 import { useWorkflowRun, type WorkflowPendingKind } from '../../../state/workflowDomain';
 import { compareRunModel } from './compareRun';
-import { MultiModelRunCard, type DrawerFocus } from './MultiModelRunCard';
+import { MultiModelRunCard } from './MultiModelRunCard';
+import type { DrawerFocus } from './multiModelCardParts';
 import { useCompareCommands } from './useCompareCommands';
 
 /**
  * The compare skin: a Compare that runs on the script workflow engine,
- * drawn as today's multi-model card (compareRunModel's view of the run),
- * with a Synthesis row of its own and the controls the workflow engine has
+ * drawn as the multi-model card (compareRunModel's view of the run), with a
+ * synthesis on a model of its own and the controls the workflow engine has
  * for it: before Start, Cancel, Start and the plan's edits (Remove, Add
  * model, a model swap, a branch's context); after it, Stop all, a branch's
  * Stop and Replace model, a failed row's Retry.
@@ -31,6 +32,7 @@ export function CompareRunCard({ run, identity, pending, error, readOnly, onOpen
     ? {
       commands,
       synthesis: model.synthesis,
+      synthesisText: model.synthesisText,
       retryable: model.retryable,
       stoppable: model.stoppable,
       replaceable: model.replaceable,

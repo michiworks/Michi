@@ -29,9 +29,9 @@ vi.mock('../../hooks/useNow', async (importOriginal) => {
   } };
 });
 const { rowRenders } = vi.hoisted(() => ({ rowRenders: { count: 0 } }));
-vi.mock('./WorkRow', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./WorkRow')>();
-  return { ...actual, WorkFold: (props: Parameters<typeof actual.WorkFold>[0]) => { rowRenders.count += 1; return actual.WorkFold(props); } };
+vi.mock('./Seat', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./Seat')>();
+  return { ...actual, SeatFold: (props: Parameters<typeof actual.SeatFold>[0]) => { rowRenders.count += 1; return actual.SeatFold(props); } };
 });
 vi.mock('./icons', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./icons')>();

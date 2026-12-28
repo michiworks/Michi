@@ -1,14 +1,13 @@
 /**
  * Message lazy-load: the invariant that keeps it safe is that a placeholder
  * node (messagesLoaded:false, empty messages) is NEVER treated as authoritative
- * — not for write-back, not for hydration, not for digest staleness.
+ * — not for write-back, not for hydration.
  */
 import { describe, expect, it } from 'vitest';
 
 import { buildMessagesByNode } from './chatHydration';
 import { reduceNodes } from './chatReducers';
 import { visibleMessageText } from './assistantBlocks';
-import { staleSources } from './digest';
 import type { ChatAction, ChatNodeState } from './chatTypes';
 import { installTreeMessagePage } from './treeMessageInstall';
 function placeholderNode(overrides: Partial<ChatNodeState> = {}): ChatNodeState {
@@ -91,18 +90,5 @@ describe('installing a tree read', () => {
     ] }, ['n1'], new Map(Object.entries(start)));
     expect(result.changed).toEqual(['n1']);
     expect(install.nodesRef.current.n1.messages[0].text).toBe('live');
-  });
-});
-
-describe('digest staleness respects lazy load', () => {
-  it('does not mark an unloaded source stale (would be a false positive)', () => {
-    const digest = {
-      sources: ['n1'], sourceFingerprints: { n1: 'realhash' },
-      content: 'x', generatedAt: 1, viewedAt: 0, status: 'idle' as const,
-    };
-    // Placeholder source: empty trail would hash to something != 'realhash',
-    // but the guard must skip it rather than report a false stale.
-    const nodes = { n1: placeholderNode() };
-    expect(staleSources(digest, nodes)).toEqual([]);
   });
 });

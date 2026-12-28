@@ -6,7 +6,7 @@ import { assertMaintenanceAuthority } from '../pages/maintenanceRepository';
 import { largestBlocks, pageBudgetStatus, pageTextSize } from '../pages/pageBudget';
 import { planAgentEdits, writeChanges } from '../pages/pageWrites';
 import { getDatabase, getPage, insertTopicPage, liveTaskDatabaseId, savePageContent } from '../pages/repository';
-import { applyWatchDatabaseSet } from '../pages/databaseWrites';
+import { applyMaintenanceDatabaseRowSet } from '../pages/databaseWrites';
 import { listTasks } from '../pages/taskList';
 import { TASK_COLUMN, type PageWriteResult } from 'michi-shared';
 import { withoutSources } from './firstRunSources';
@@ -200,7 +200,7 @@ export function writeEditTasks(context: HomeToolContext, args: Record<string, un
   return pagesTransaction(() => {
     assertMaintenanceAuthority(context);
     const current = getDatabase(databaseId, context.ownerUserId, { write: true });
-    return applyWatchDatabaseSet({ databaseId, workspaceId: context.workspaceId, ownerUserId: context.ownerUserId, jobId: context.jobId,
+    return applyMaintenanceDatabaseRowSet({ databaseId, workspaceId: context.workspaceId, ownerUserId: context.ownerUserId, jobId: context.jobId,
       expectedRevision: current.revision, ops: args.ops, execution: context.execution, authorize: () => assertMaintenanceAuthority(context), now });
   });
 }

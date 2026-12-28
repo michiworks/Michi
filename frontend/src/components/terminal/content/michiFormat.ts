@@ -33,16 +33,6 @@ export function formatMichiAgo(ts: number | null | undefined, now: number = Date
   return age === 'now' ? 'just now' : `${age} ago`;
 }
 
-/** A digest's age, `just now`, `40m ago`, `3h ago`, counted in days past a day; `—` before it has one. */
-export function formatDigestAge(ts: number, now: number = Date.now()): string {
-  if (!ts) return '—';
-  const elapsed = Math.max(0, now - ts);
-  if (elapsed < MINUTE) return 'just now';
-  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}m ago`;
-  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h ago`;
-  return `${Math.floor(elapsed / DAY)}d ago`;
-}
-
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad2 = (n: number) => String(n).padStart(2, '0');
 

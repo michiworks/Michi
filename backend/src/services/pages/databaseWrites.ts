@@ -450,19 +450,19 @@ export function applyMaintenanceDatabaseSet(input: ApplyMaintenanceDatabaseSetIn
   });
 }
 
-export interface ApplyWatchDatabaseSetInput {
+export interface ApplyMaintenanceDatabaseRowSetInput {
   databaseId: string; workspaceId: string; ownerUserId: string; jobId: string;
-  /** The revision the watch run read; a later change refuses the whole set. */
+  /** The revision the maintenance run read; a later change refuses the whole set. */
   expectedRevision: number;
   ops: unknown; execution: BlockSource & { runId: string }; authorize: () => void; now: number;
 }
 
-/** A watch run's row batch, applied whole or not at all; cells a person edited become proposals. */
-export function applyWatchDatabaseSet(input: ApplyWatchDatabaseSetInput): PageWriteResult {
+/** A maintenance run's row batch, applied whole or not at all; cells a person edited become proposals. */
+export function applyMaintenanceDatabaseRowSet(input: ApplyMaintenanceDatabaseRowSetInput): PageWriteResult {
   return pagesTransaction(() => {
     const now = pageTimestamp(input.now);
     const ops = parseOps(input.ops, 'agent');
-    if (!ops.length || ops.some((op) => !op.op.startsWith('row.'))) throw invalid('Watch database edits must contain row operations only');
+    if (!ops.length || ops.some((op) => !op.op.startsWith('row.'))) throw invalid('Maintenance database edits must contain row operations only');
     const current = getDatabase(input.databaseId, input.ownerUserId, { write: true });
     if (current.workspaceId !== input.workspaceId) throw new PageWriteError(404, 'not_found', 'Database not found');
     if (current.revision !== input.expectedRevision) throw new PageWriteError(409, 'stale_revision', 'Database changed since this check read it; read it again from its first page');

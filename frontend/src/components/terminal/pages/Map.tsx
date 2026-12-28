@@ -6,9 +6,6 @@ import { useStreamingNodeIds } from '../../../state/nodeActivity';
 import ContextMenu, { menuOpenKey } from '../../ContextMenu';
 import { isMapGraphEdge, mapGraphNodeIds, visibleMapNodeIds } from './mapVisibility';
 import { buildTreeContextMenu, mergeBlockReasons, selectionActionState, type SelectionActionState, type SelectionRules } from '../../../lib/treeContextMenu';
-import { requestDigest } from '../../../lib/digestPrompt';
-import { requestDigestFocus } from '../../../state/digestFocus';
-import { useDigestEnabled } from '../../../state/prefs';
 import { MapTimeline } from '../map/MapTimeline';
 import { MapCard } from '../map/MapCard';
 import { autoCamera, boundsOf, focusIds, FOCUS_BRANCHES, type Camera } from '../map/mapCamera';
@@ -46,7 +43,7 @@ const GLASS_SHADOW = '0 12px 36px -18px color-mix(in srgb, var(--term-fg) 35%, t
 
 const EMPTY_TREES: readonly Tree[] = [];
 // The bar, the context menu and the dimmed cards share these, so all refuse the same merges.
-const MAP_SELECTION_RULES: SelectionRules = { requireIdle: true, requireSingleThread: true };
+const MAP_SELECTION_RULES: SelectionRules = { requireIdle: true };
 
 function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
   if (a === b) return true;
@@ -103,13 +100,11 @@ export default function TerminalMap({
     extractNodeTree,
     archiveNode,
     createMergedChat,
-    createDigest,
     archiveTree,
     pinNode,
     unpinNode,
   } = useChatStore();
   const nodesSnapshot = useChatNodesSnapshot();
-  const digestEnabled = useDigestEnabled();
   const streamingIds = useStreamingNodeIds();
   // Top-level view (graph / timeline / doc). Session-only; opens on graph unless
   // the shell asks for another (the old Overview route opens Doc).
@@ -207,9 +202,8 @@ export default function TerminalMap({
     return out;
   }, [liveIds, expandedSet, headHeights, measuredHeights]);
 
-  // 'link' (cross-tree reference) and 'digest-source' (digest fan-in) edges
-  // are decorative: feeding them to a layout yanks roots sideways and pulls
-  // digests into the middle of the tree. 'merge' edges keep the synthesize
+  // 'link' (cross-tree reference) edges
+  // are decorative: feeding them to a layout yanks roots sideways. 'merge' edges keep the synthesize
   // node anchored near its sources.
   const graphEdges = useMemo(
     () => edges.filter((e) => isMapGraphEdge(e) && liveSet.has(e.source) && liveSet.has(e.target)),
@@ -482,7 +476,7 @@ export default function TerminalMap({
 
   // Selection is global store state, but the Map's action bar and context
   // menu must only operate on live nodes visible in this map. This prevents a
-  // stale selection from another thread, or a digest/archived surface, from
+  // stale selection from another thread, or an archived surface, from
   // silently joining a merge, export, archive or delete.
   const selectedMapIds = liveIds.filter((id) => selection.has(id));
   const selectionState = selectionActionState({
@@ -508,12 +502,6 @@ export default function TerminalMap({
     } catch {
       // createMergedChat already surfaces its validation error as a toast.
     }
-  };
-
-  const digestSelection = () => {
-    if (!selectionState.canDigest) return;
-    requestDigest(activeProject.id, selectedMapIds);
-    clearSelection();
   };
 
   const exportNodes = (nodeIds: string[]) => {
@@ -600,8 +588,8 @@ export default function TerminalMap({
               {edges.map((e, i) => {
                 const src = layout.positions.get(e.source);
                 const tgt = layout.positions.get(e.target);
-                // Digest endpoints are absent from `positions` (digests are
-                // hidden from the map), so digest-source edges drop out here.
+                // A legacy digest is absent from `positions` (never on the
+                // map), so digest-source edges drop out here.
                 if (!src || !tgt) return null;
                 // Card width is fixed (expansion only grows height, as an
                 // overlay), so edges anchor to the constant collapsed box.
@@ -744,12 +732,7 @@ export default function TerminalMap({
                     mergeBlockedReason={mergeBlocked.get(id)}
                     onOpenPane={() => {
                       openPane(id);
-                      if (n.kind === 'digest' && digestEnabled) {
-                        requestDigestFocus(id);
-                        onNav?.('digest');
-                      } else {
-                        onNav?.('dashboard');
-                      }
+                      onNav?.('dashboard');
                     }}
                   />
                 </div>
@@ -767,7 +750,6 @@ export default function TerminalMap({
             names={selectedMapIds.map((id) => nodesSnapshot[id]?.title || id)}
             state={selectionState}
             onMerge={mergeSelection}
-            onDigest={digestEnabled ? digestSelection : undefined}
             onExport={() => exportNodes(selectedMapIds)}
             onClear={clearSelection}
           />
@@ -785,7 +767,6 @@ export default function TerminalMap({
             targetId: menu.targetId,
             selection: new Set(selectedMapIds),
             rules: MAP_SELECTION_RULES,
-            digestEnabled,
             actions: {
               openPane,
               createBlankChild,
@@ -798,12 +779,11 @@ export default function TerminalMap({
               },
               archiveNode,
               createMergedChat,
-              createDigest,
               openExportPanel: exportNodes,
               archiveTree,
               focusOrOpen: (id) => {
                 openPane(id);
-                // After Weave / digest creation we want to land in the chat
+                // After Weave we want to land in the chat
                 // view, not stay on the map — the user just kicked off a new
                 // thread and the next action belongs in dashboard.
                 onNav?.('dashboard');
@@ -871,7 +851,6 @@ export function MapSelectionBar({
   names,
   state,
   onMerge,
-  onDigest,
   onExport,
   onClear,
 }: {
@@ -879,12 +858,10 @@ export function MapSelectionBar({
   names: string[];
   state: SelectionActionState;
   onMerge: () => void;
-  /** Absent while Settings › Digest is off; the Digest action is not shown. */
-  onDigest?: () => void;
   onExport: () => void;
   onClear: () => void;
 }) {
-  const { canWeave: canMerge, canDigest } = state;
+  const { canWeave: canMerge } = state;
 
   return (
     <div
@@ -930,20 +907,13 @@ export function MapSelectionBar({
       >
         {names.join(', ')}
       </span>
-      {/* Unavailable, they stay focusable and say why (ST-12); their
-          handlers ignore the click. Available, they show no tip. */}
+      {/* Unavailable, it stays focusable and says why (ST-12); its
+          handler ignores the click. Available, it shows no tip. */}
       <HoverTip label={state.weaveReason} disabled={canMerge}>
         <button type="button" aria-disabled={canMerge ? undefined : true} onClick={onMerge} className="map-selection__action">
           Merge
         </button>
       </HoverTip>
-      {onDigest && (
-        <HoverTip label={state.digestReason} disabled={canDigest}>
-          <button type="button" aria-disabled={canDigest ? undefined : true} onClick={onDigest} className="map-selection__action">
-            Digest
-          </button>
-        </HoverTip>
-      )}
       <button type="button" onClick={onExport} className="map-selection__action">
         Export
       </button>

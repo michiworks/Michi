@@ -28,7 +28,7 @@ vi.mock('../../state/chatStore', async () => {
       activeProject: palette.active,
       projects,
       selection: new Set<string>(),
-      clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createDigest: vi.fn(),
+      clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(),
       createMergedChat: vi.fn(), createThread: vi.fn(), activateTree: vi.fn(), archiveTree: vi.fn(),
       unarchiveTree: vi.fn(), selectProject: vi.fn(), setFocusedNodeId: vi.fn(),
     }),
@@ -49,7 +49,6 @@ vi.mock('../../state/useNodeSearch', () => ({
     status: query ? 'ready' : 'idle',
   }),
 }));
-vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 const api = vi.hoisted(() => ({ reset: vi.fn(), check: vi.fn(), patch: vi.fn() }));
 vi.mock('../../services/api/companion', async () => {
   const actual = await vi.importActual<typeof import('../../services/api/companion')>('../../services/api/companion');

@@ -88,9 +88,13 @@
 .bot-mode__actions > .t-icon-btn[aria-pressed='true'] { background: var(--term-alt2); color: var(--term-fg); }
 .bot-mode__made { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .bot-mode__name,
+.bot-mode__machine > span:last-child,
 .bot-mode__place > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-mode__under { min-width: 0; overflow: hidden; color: var(--term-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
 .bot-mode__name { margin: 0; font-size: inherit; font-weight: 600; }
+/* A remote Bot's machine; its cloud sits on the text's own baseline. */
+.bot-mode__machine { min-width: 0; display: inline-flex; align-items: baseline; gap: 5px; color: var(--term-muted); font-size: var(--fs-md); }
+.bot-mode__machine > .baseline-cloud { color: var(--term-faint); }
 .bot-mode__place {
   min-width: 0;
   display: inline-flex;

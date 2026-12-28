@@ -8,7 +8,7 @@ vi.mock('../../lib/platform', () => ({ IS_MAC: true }));
 // Literal defaults and destinations, independent of the registry's spellings.
 const defaults: Array<[KeymapCommandId, string, KeyboardEventInit]> = [
   ['palette.toggle', 'k', {}], ['nav.home', 'h', { shiftKey: true }],
-  ['nav.dashboard', '1', {}], ['nav.map', 'm', {}], ['nav.digest', 'd', {}],
+  ['nav.dashboard', '1', {}], ['nav.map', 'm', {}],
   ['nav.workspaces', 'o', {}], ['nav.profile', 'p', {}], ['nav.settings', ',', {}],
   ['nav.back', '[', {}], ['nav.forward', ']', {}], ['sidebar.toggle', 'b', {}],
   ['sidebar.lens', 'u', { altKey: true }], ['artifacts.toggle', 'a', { shiftKey: true }],
@@ -17,7 +17,6 @@ const defaults: Array<[KeymapCommandId, string, KeyboardEventInit]> = [
   ['pane.previous', 'Tab', { metaKey: false, ctrlKey: true, shiftKey: true }],
   ['pane.zoom', 'Enter', { shiftKey: true }], ['pane.find', 'f', {}],
   ['action.terminal', '`', { metaKey: false, ctrlKey: true }], ['thread.new', 'n', {}],
-  ['action.digest', 'd', { shiftKey: true }],
   ['companion.ask', 'j', {}], ['companion.today', 'j', { shiftKey: true }],
 ];
 const keymap = resolveKeymap({});

@@ -11,37 +11,9 @@ import type { PaneItem, PaneLauncherChoice } from './paneItems';
 export type { TrimSnapshot } from 'michi-shared';
 export type { AgentStatus, PermissionRequest } from '../services/api';
 
-export interface DigestState {
-  /** Chat node ids whose transcripts feed the digest. */
-  sources: string[];
-  /** Snapshot of each source's fingerprint at generation time. */
-  sourceFingerprints: Record<string, string>;
-  /** The generated markdown. Empty string until the first generation completes. */
-  content: string;
-  /** Epoch ms when content was last written. 0 = never. */
-  generatedAt: number;
-  /**
-   * Epoch ms when the user last opened the digest detail view. Used to drive
-   * the unread indicator: a digest is unread iff `generatedAt > viewedAt`.
-   * 0 = never viewed.
-   */
-  viewedAt: number;
-  /** Mirror of chat status: 'streaming' while a generation/refresh is in flight. */
-  status: 'idle' | 'streaming' | 'error';
-  /** Last error message, if status === 'error'. */
-  error?: string;
-  /** Optional user-supplied prompt appended to the digest preamble. */
-  customPrompt?: string;
-  /** Ephemeral generation activity, never persisted or included in the result. */
-  generation?: {
-    startedAt: number;
-    thought: string;
-    activity: string;
-  };
-}
-
 export type Theme = 'light' | 'dark';
 
+/** 'digest' is a summary node of the removed Digest feature: old databases and backups still hold them. */
 export type NodeKind = 'chat' | 'digest';
 
 export type ViewMode = 'single' | 'two' | 'three';
@@ -297,7 +269,7 @@ export interface ChatMessage {
   /**
    * Structured mention records for this user message. Each entry preserves
    * the kind (context, node or page), the refId (contextId, nodeId or pageId), and the
-   * display label. Used by highlightMentions to render clickable chips that
+   * display label. Used by createMentionHighlighter to render clickable chips that
    * can navigate to the referenced artifact or conversation node.
    * Optional — historical messages rely on text-based matching as fallback.
    */
@@ -448,7 +420,7 @@ export interface ChatNodeState {
   serviceTier?: string;
   /** Stable id used as the key in the nodes map. */
   nodeId: string;
-  /** 'chat' for normal agent-backed threads; 'digest' for generated markdown docs. */
+  /** 'chat' for agent-backed threads; a legacy 'digest' is kept but shown nowhere. */
   kind: NodeKind;
   /**
    * Compatibility binding marker. Null before ensure-session; once bound it
@@ -597,8 +569,8 @@ export interface ChatNodeState {
    * and re-created later (so a fresh link re-injects fresh context).
    */
   consumedLinks?: string[];
-  /** Populated iff kind === 'digest'. Holds the generated markdown, sources, and fingerprints. */
-  digest?: DigestState;
+  /** A legacy digest node's `digest` column, kept as it came so a save never changes it. */
+  digest?: string;
   /** True iff this node was created by an agent-initiated spawn_branches tool call. */
   spawnedByAgent?: boolean;
   /** Server-owned: the multi-model run that created this branch (nodes.multi_model_run_id). */
@@ -699,14 +671,14 @@ export interface ChatNodeState {
   queueStopped?: boolean;
   /**
    * Wall-clock ms of the last assistant `done`. Bumped only on the final
-   * response, not on streaming chunks. Mirrors `digest.generatedAt`.
+   * response, not on streaming chunks.
    * Used to compute unread state (see sidebarSelectors.isNodeUnread).
    * Persisted via workspacePersistence dirty-bit flush.
    */
   lastAssistantAt?: number;
   /**
    * Wall-clock ms when the user last opened (focused) this node.
-   * Set on focusedNodeId change in chatStore. Mirrors `digest.viewedAt`.
+   * Set on focusedNodeId change in chatStore.
    * Unread iff `lastAssistantAt > viewedAt` (with focusedNodeId excluded
    * by the selector) when the backend sends no completion facts. Persisted.
    */
@@ -1056,25 +1028,6 @@ export type ChatAction =
   | { type: 'retry-trim'; nodeId: string; fromIndex?: number }
   | { type: 'heartbeat'; nodeId: string; idleMs: number }
   | { type: 'consume-links'; nodeId: string; peerIds: string[] }
-  | { type: 'create-digest'; nodeId: string; projectId: string; sources: string[] }
-  | { type: 'digest-started'; nodeId: string }
-  | { type: 'digest-chunk'; nodeId: string; text: string }
-  | { type: 'digest-thought'; nodeId: string; text: string }
-  | { type: 'digest-status'; nodeId: string; text: string }
-  | {
-      type: 'digest-generated';
-      nodeId: string;
-      content: string;
-      sourceFingerprints: Record<string, string>;
-      generatedAt: number;
-      /** When set, replace the digest's source list. Used by rebuilds that
-       *  pick up chats added to the originating tree after the digest was
-       *  first created. */
-      sources?: string[];
-    }
-  | { type: 'digest-error'; nodeId: string; message: string }
-  | { type: 'digest-set-prompt'; nodeId: string; customPrompt: string }
-  | { type: 'digest-viewed'; nodeId: string; viewedAt: number }
   /** `seen`: a focused window had the node on screen, so its completions count as seen. */
   | { type: 'node-viewed'; nodeId: string; viewedAt: number; seen?: boolean }
   | { type: 'unread-on-open-shown'; nodeId: string }
@@ -1219,7 +1172,7 @@ export interface ChatContextValue {
     meta?: UserSendMeta,
   ) => void;
   /** Inspect the original turn when its outcome is unknown; otherwise trim and resend for a fresh reply. */
-  retryLastTurn: (nodeId: string, fromIndex?: number, binding?: SendBindingMeta) => void;
+  retryLastTurn: (nodeId: string, fromIndex?: number, binding?: SendBindingMeta) => Promise<void>;
   /** Explicitly execute again; an uncertain original attempt keeps its existing output and anchors. */
   rerunLastTurn: (nodeId: string, fromIndex?: number, binding?: SendBindingMeta) => void;
   /** Carry on a turn a restart or expired credentials cut short, or one its answer marks stopped or ended early, with a continuation prompt; the original request is not re-sent. */
@@ -1342,18 +1295,8 @@ export interface ChatContextValue {
    * another tree are skipped.
    */
   openPanesSideBySide: (callerNodeId: string, childNodeIds: readonly string[], opts?: { focusNodeId?: string }) => void;
-  /** Create a digest node whose sources are the given chat node ids. */
-  createDigest: (projectId: string, sources: string[], customPrompt?: string) => Promise<string>;
-  /** Re-run digest generation for an existing digest node, aborting any in-flight gen. */
-  refreshDigest: (nodeId: string) => Promise<void>;
-  /** Update the custom prompt for a digest node. */
-  setDigestPrompt: (nodeId: string, customPrompt: string) => void;
-  /** Mark a digest node as viewed (clears its unread state). */
-  markDigestViewed: (nodeId: string) => void;
   /** Save or clear the composer draft for a node. */
   setComposerDraft: (nodeId: string, draft: ComposerDraft | null) => void;
-  /** Delete a digest node (aborts in-flight generation, removes edges + state). */
-  deleteDigest: (nodeId: string) => void;
   /** Compatibility entry point for artifact shelf/link callers. Returns a file PaneItem id. */
   openArtifactPane: (filePath: string, options?: { parseSourceLocation?: boolean }) => Promise<string>;
   /** Open a blank multifunction pane whose content is selected in-place. */
@@ -1517,8 +1460,10 @@ export interface ChatContextValue {
   unreadFilterOn: boolean;
   setUnreadFilterOn: (on: boolean) => void;
   /** Mark every unread chat thread as read in one pass (clears the unread
-   *  filter list). Digest nodes keep their own read model and are untouched. */
+   *  filter list). */
   markAllRead: () => void;
+  /** Dismiss failures without opening their chats: counts as a look at each. */
+  markFailuresSeen: (nodeIds: readonly string[]) => void;
   renameNode: (nodeId: string, title: string) => void;
   /** Toggle the node-level sidebar pin (`pinnedAt`). Ordering only — the
    *  node stays where it is in the conversation graph. */
@@ -1640,7 +1585,6 @@ export type ChatActionsValue = Pick<
   | 'bulkArchiveTrees'
   | 'bulkDeleteTrees'
   | 'setFocusedNodeId'
-  | 'createDigest'
   | 'resolvePermission'
   | 'setChatPermissionMode'
   | 'setChatUltracode'
@@ -1673,6 +1617,7 @@ export type ChatActionsValue = Pick<
   | 'updatePaneItem'
   | 'setUnreadFilterOn'
   | 'markAllRead'
+  | 'markFailuresSeen'
   | 'renameNode'
   | 'pinNode'
   | 'unpinNode'

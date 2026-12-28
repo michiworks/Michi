@@ -75,7 +75,6 @@ import { SteeringReports } from './SteeringReports';
 import { streamingMarkdownBlocksEnabled } from './streamingMarkdownBlocksFlag';
 import { focusPaneComposer, openPaneModelPicker } from './paneFocus';
 import { BackoffBars, BackoffRail, autoContinueCaption, authNote, throttledFor, throttledOut, turnMachineName, waitingWords } from './failedTurnWait';
-import { requestRemoteAuthentication } from '../../state/remoteAuthentication';
 import { useBackendConnections } from '../../state/useBackendConnections';
 import { getKnownBackendConnections, isLocalConnectionId } from '../../config/backendConnections';
 import { remoteEntityIdentity } from '../../config/backendIdentity';
@@ -695,24 +694,6 @@ function CompanionSendSourceLine({ source }: { source?: ThreadMessageSource }) {
   );
 }
 
-/**
- * Wrap `@name` tokens inside `text` in `<span class="mention-chip">` tags
- * so they render as styled clickable chips. Matches known context names greedily
- * (longest first) so names with spaces resolve correctly.
- *
- * When `nodeMentions` are provided, also wraps `@title` tokens for node mentions
- * with an additional `data-node-id` attribute for click navigation; `pageMentions`
- * (unified pages) do the same with `data-page-id`. remarkLiteralHtml keeps these chips.
- */
-export function highlightMentions(
-  text: string,
-  contextNames: ReadonlySet<string>,
-  nodeMentions?: ReadonlyArray<{ label: string; nodeId: string }>,
-  pageMentions?: ReadonlyArray<{ label: string; pageId: string }>,
-): string {
-  return createMentionHighlighter(contextNames, nodeMentions, pageMentions)(text);
-}
-
 type MentionChip = { label: string; kind: 'page' | 'node' | 'context'; id?: string };
 
 function mentionChip(matched: string, { kind, id }: MentionChip): string {
@@ -722,7 +703,16 @@ function mentionChip(matched: string, { kind, id }: MentionChip): string {
   return `<span class="mention-chip" data-mention="${htmlEsc}" data-mention-kind="${kind}"${target}>@${htmlEsc}</span>`;
 }
 
-function createMentionHighlighter(
+/**
+ * Returns a function that wraps `@name` tokens in `<span class="mention-chip">` tags
+ * so they render as styled clickable chips. Matches known context names greedily
+ * (longest first) so names with spaces resolve correctly.
+ *
+ * When `nodeMentions` are provided, also wraps `@title` tokens for node mentions
+ * with an additional `data-node-id` attribute for click navigation; `pageMentions`
+ * (unified pages) do the same with `data-page-id`. remarkLiteralHtml keeps these chips.
+ */
+export function createMentionHighlighter(
   contextNames: ReadonlySet<string>,
   nodeMentions?: ReadonlyArray<{ label: string; nodeId: string }>,
   pageMentions?: ReadonlyArray<{ label: string; pageId: string }>,

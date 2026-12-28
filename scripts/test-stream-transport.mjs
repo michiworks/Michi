@@ -117,25 +117,24 @@ try {
     await Promise.all([
       michi.fetchStream('/api/workspaces/test/watch/stream'),
       michi.fetchStream('/api/agent-runs/subscribe?workspaceId=test'),
-      michi.fetchStream('/api/digests/stream', { method: 'POST', body: '{}' }),
     ]);
   });
-  await waitUntil(() => held.size === 29);
-  assert.equal(socketCount, 1, 'all 29 streams must use one WebSocket');
+  await waitUntil(() => held.size === 28);
+  assert.equal(socketCount, 1, 'all 28 streams must use one WebSocket');
   await startOrdinaryRequests();
   await page.waitForFunction(() => Object.keys(window.completed).length === 3, null, { timeout: 3_000 });
   const timings = await page.evaluate(() => window.completed);
   assert.ok(Object.values(timings).every((ms) => ms < 1_500));
-  assert.equal(held.size, 29, 'ordinary requests must complete while every stream remains active');
+  assert.equal(held.size, 28, 'ordinary requests must complete while every stream remains active');
   assert.deepEqual(await readFile(path.join(temp, 'upload.png')), Buffer.from([1, 2, 3]));
 
   await page.evaluate(() => window.cancels[0]());
-  await waitUntil(() => held.size === 28);
+  await waitUntil(() => held.size === 27);
 
   const bootSockets = socketCount;
   await page.evaluate(() => michi.fetchPersistenceCapabilities('local', { configureTransport: false }));
   assert.equal(socketCount, bootSockets, 'a workspace capability check must retain the authenticated socket');
-  assert.equal(held.size, 28, 'a workspace capability check must not detach existing feeds');
+  assert.equal(held.size, 27, 'a workspace capability check must not detach existing feeds');
 
   // A probe can fail while Electron hands the same origin to the service.
   // Failure is not evidence of an old gateway: native SSE fallback here
@@ -192,8 +191,8 @@ try {
   await page.waitForFunction(() => Object.keys(window.completed).length === 3, null, { timeout: 3_000 });
   const restartTimings = await page.evaluate(() => window.completed);
   const report = { status: 'PASS', legacyHttpStreams: 6, legacyQueuedRequests: 3,
-    multiplexedStreams: 29, webSockets: socketCount, concurrentRequestMs: timings,
-    cancellation: 'One channel detached; 28 remain active',
+    multiplexedStreams: 28, webSockets: socketCount, concurrentRequestMs: timings,
+    cancellation: 'One channel detached; 27 remain active',
     unavailableProbe: { rejectedFeeds: failedProbe.length, ordinaryRequestMs: outageTimings },
     recovery: { multiplexedStreams: 6, ordinaryRequestMs: recoveryTimings },
     sameOriginRestart: { multiplexedStreams: 6, ordinaryRequestMs: restartTimings },

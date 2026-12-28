@@ -1,6 +1,5 @@
 import type { ChatNodeState, Project } from '../../../state/chatTypes';
 import { isListedThread, isVisibleConversationNode } from '../../../state/conversationVisibility';
-import { liveDigestSources, visibleDigestMarkdown } from '../../../state/digest';
 import { sortTrees } from '../../../state/sidebarSelectors';
 import { cachedBranchChildrenOf } from '../../../state/branchChildrenCache';
 
@@ -9,16 +8,6 @@ export type TreeRow =
   | { kind: 'root'; treeId: string; nodeId: string; node: ChatNodeState; branchCount: number; pinned: boolean }
   | { kind: 'branch'; treeId: string; nodeId: string; node: ChatNodeState; isLast: boolean }
   | { kind: 'overflow'; treeId: string; rootNodeId: string; count: number };
-
-export interface DigestSummary {
-  nodeId: string;
-  title: string;
-  excerpt: string;
-  sourceCount: number;
-  updatedAt: number;
-}
-
-const EXCERPT_LEN = 200;
 
 /** A chat the user has, not a page helper or a Meta agent maintenance run. */
 function isLiveChatNode(node: ChatNodeState | undefined): node is ChatNodeState {
@@ -132,30 +121,6 @@ export function deriveArchivedTreeRows(
     });
   }
   return rows;
-}
-
-export function deriveDigests(
-  project: Project,
-  nodes: Record<string, ChatNodeState>,
-): DigestSummary[] {
-  const out: DigestSummary[] = [];
-  for (const id of project.chatIds) {
-    const node = nodes[id];
-    if (!node || node.deletedAt) continue;
-    if (node.kind !== 'digest') continue;
-    const digest = node.digest;
-    const content = visibleDigestMarkdown(digest?.content ?? '');
-    const excerpt = content.replace(/\s+/g, ' ').slice(0, EXCERPT_LEN);
-    out.push({
-      nodeId: id,
-      title: node.title?.trim() || 'Untitled digest',
-      excerpt,
-      sourceCount: digest ? liveDigestSources(digest, project, nodes).length : 0,
-      updatedAt: digest?.generatedAt ?? 0,
-    });
-  }
-  out.sort((a, b) => b.updatedAt - a.updatedAt);
-  return out;
 }
 
 /** One thread of the list: its row, its branches and how many lie deeper. */

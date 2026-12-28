@@ -30,7 +30,6 @@ import { paneRecedeOpacity } from '../../hooks/usePaneShellStyle';
 import BrowserLauncher from './BrowserLauncher';
 import { TOPBAR_BUTTON_W, TOPBAR_TIP_DELAY_MS, TopbarIconButton } from './TopbarIconButton';
 import { confirmDialog } from '../ui/ConfirmDialog';
-import { findTreeIdForNode } from '../../state/tree';
 import { usePaneLayout } from './usePaneLayout';
 import { usePaneDragWidth, withPaneDragWidth } from './paneDragWidth';
 import { useReviewSheetIds, withoutCoveredWidths } from './review/reviewSheets';
@@ -352,11 +351,11 @@ export default function TerminalTopbar({
     }
   };
 
-  // Map / Digest are thread-scoped views: the topbar labels them
+  // Map is a thread-scoped view: the topbar labels it
   // with the active thread (not just the workspace) and offers a ‹ back crumb
   // to the conversation, so the fullscreen page can't read as global.
-  const threadPage = page === 'map' || page === 'digest';
-  // One Page is opened from somewhere, as Map and Digest are; the Pages area is a root, so it keeps ≡.
+  const threadPage = page === 'map';
+  // One Page is opened from somewhere, as Map is; the Pages area is a root, so it keeps ≡.
   const pagesPage = page === 'space';
   // A workspace's page names itself, so a phone's bar has only the arrow back to the list.
   const phoneBackAction = phone && page !== 'dashboard'
@@ -390,7 +389,7 @@ export default function TerminalTopbar({
     : zoomedPane ?? pagePane;
   // With one conversation on screen (a phone, Tabs, a zoomed pane) the button
   // speaks for that one only, so another pane's short commands do not make it
-  // come and go. Map and Digest show none and speak for the open panes.
+  // come and go. Map shows none and speaks for the open panes.
   const workPanes = page === 'dashboard' && visibleWorkPane && !paneItems[visibleWorkPane]
     ? [visibleWorkPane] : tabPanes ?? activePanes;
   // Michi pages are global, not thread-scoped: All threads is a bare label, a
@@ -410,21 +409,6 @@ export default function TerminalTopbar({
     : activeTree
       ? activeTree.name?.trim() || threadRootTitle || 'Untitled thread'
       : activeProject?.name ?? '';
-  // The phone's view menu marks unread digests in the active thread.
-  const hasUnreadDigest = useStructuralSelector((nodesMap) => {
-    if (!activeProject?.activeTreeId) return false;
-    return activeProject.chatIds.some((id) => {
-      const n = nodesMap[id];
-      if (!n || n.kind !== 'digest' || n.deletedAt || !n.digest) return false;
-      const belongsToActiveThread = n.digest.sources.some(
-        (sourceId) => findTreeIdForNode(sourceId, activeProject) === activeProject.activeTreeId,
-      );
-      return belongsToActiveThread
-        && n.digest.generatedAt > 0
-        && n.digest.generatedAt > n.digest.viewedAt;
-    });
-  });
-
   const showWorkspaceTitle =
     page === 'workspaces' || page === 'scheduled' || page === 'bots' ||
     page === 'workspace-manage' ||
@@ -443,7 +427,6 @@ export default function TerminalTopbar({
   const pageNameOnly = phone && page === 'space';
   const pageLabel =
     page === 'map' ? 'Map'
-    : page === 'digest' ? 'Digest'
     : page === 'scheduled' ? 'Scheduled'
     : page === 'bots' ? 'Bots'
     : page === 'settings' ? 'Settings'
@@ -697,12 +680,11 @@ export default function TerminalTopbar({
       >
         {phone && workspaceReady && !showsHome && (page === 'dashboard' || threadPage) && (
           <MobilePaneSwitcher
-            title={threadPage ? `${page === 'map' ? 'Map' : 'Digest'} · ${threadTitle}` : paneTitles[phoneTitlePane] || 'Michi'}
+            title={threadPage ? `Map · ${threadTitle}` : paneTitles[phoneTitlePane] || 'Michi'}
             temporary={!threadPage && paneTemporary[phoneTitlePane]}
             agentRun={threadPage ? undefined : paneAgentRuns[phoneTitlePane]}
             drawerOpen={!sidebarCollapsed} titlePaneId={openPanes[phoneTitlePane]}
             page={page} onNav={_onNav} workspaceControls={!!activeProject && !inAssistant}
-            digestEnabled={prefs.digestEnabled} unreadDigest={hasUnreadDigest}
             artifactsAsPages={artifactsAsPages} toggleArtifacts={toggleArtifacts}
           />
         )}
@@ -988,7 +970,7 @@ export default function TerminalTopbar({
           )}
           {(page === 'space' || page === 'spaces') && <SpaceTopbarActions page={page} />}
           {/* Pane captions state each pane's work themselves; without them
-              (a phone, tabs, Map, Digest) this button does (workPanes). */}
+              (a phone, tabs, Map) this button does (workPanes). */}
           {!showPaneCells && showWorkspaceControls && workspaceReady && !!activeProject && !inAssistant && (
             <BackgroundWorkButton paneIds={workPanes} paneItems={paneItems}
               focusedId={visibleWorkPane || focusedPane || activePanes[0]} workspaceId={activeProject.id} />

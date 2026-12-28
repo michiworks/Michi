@@ -4,7 +4,6 @@ import { useOptionalAgentDomain } from '../../../state/agentDomain';
 import { agentResourceKey } from '../../../state/agentIdentity';
 import { agentRunNeedsYou } from '../../../state/agentRunParents';
 import { useOptionalChatActions } from '../../../state/chatStore';
-import { serverEntityId } from '../../../config/backendIdentity';
 import { respondAgentRunInteraction } from '../../../services/api';
 import { createAgentRunActionOperationId, openAgentRunAsChat } from '../../../services/api/agentRunActions';
 import { runIdentity, type LocatedAgentRun } from './agentRunSelectors';
@@ -47,8 +46,7 @@ export function useOpenRunAsChat(resource: LocatedAgentRun | undefined, onOpened
     setOpening(true); setError(null);
     openAgentRunAsChat(identity, resource.value.workspaceId, operation.current).then(async (result) => {
       operation.current = createAgentRunActionOperationId();
-      const ofServer = (id: string) => serverEntityId(id, identity.backendConnectionId);
-      if (!await chat?.revealBackendNode(resource.value.workspaceId, ofServer(result.nodeId), ofServer(result.treeId))) throw new Error('The chat was made, but this window couldn’t load it');
+      if (!await chat?.revealBackendNode(result.workspaceId, result.nodeId, result.treeId)) throw new Error('The chat was made, but this window couldn’t load it');
       onOpened?.();
     }).catch((reason: unknown) => setError({ headline: 'Couldn’t open it as a chat', detail: errorText(reason) })).finally(() => setOpening(false));
   };

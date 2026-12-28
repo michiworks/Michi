@@ -67,6 +67,8 @@ export interface BotsMockOptions {
   cards?: string[];
   /** Turns each of those conversations had since. */
   since?: number;
+  /** More workspaces than the Bots' own, used last first. */
+  projects?: string[];
 }
 
 /** The Bots API on the four Bots of workFixtures.ts and the built-in Michi, with their conversations; all owned by one test. */
@@ -173,14 +175,18 @@ export function createBotsMock(options: BotsMockOptions = {}) {
     .filter((name) => new RegExp(`^${BOT_WORK_ROUTES[name].replace(/:[A-Za-z]+/g, '([^/]+)')}$`).test(path))
     .sort((a, b) => (BOT_WORK_ROUTES[a].match(/:/g)?.length ?? 0) - (BOT_WORK_ROUTES[b].match(/:/g)?.length ?? 0))[0];
 
-  async function handle(route: Route): Promise<boolean> {
+  /** `base`: where this backend's routes start; a remote one's are behind its connection. */
+  async function handle(route: Route, base = '/api'): Promise<boolean> {
     const req = route.request(), url = new URL(req.url()), method = req.method();
-    const path = url.pathname.replace(/^\/api/, '');
+    if (!url.pathname.startsWith(`${base}/`)) return false;
+    const path = url.pathname.slice(base.length);
     let body: Record<string, unknown> = {};
     try { body = req.postDataJSON() ?? {}; } catch { /* GET has no JSON body. */ }
     requests.push({ method, path, body });
     if (method === 'GET' && (path === '/workspaces' || path === '/workspaces/all')) {
-      await json(route, { workspaces: [workspace()] }); return true;
+      await json(route, { workspaces: [workspace(), ...(options.projects ?? []).map((project, i) => ({
+        workspace: { id: `w-${project}`, name: project, active_tree_id: null, created_at: -i }, trees: [], nodes: [], messages: [], edges: [], contexts: [], artifacts: [],
+      }))] }); return true;
     }
     const treeRead = options.lazyBodies && method === 'GET' ? path.match(/^\/workspaces\/[^/]+\/trees\/([^/]+)\/messages$/) : null;
     if (treeRead) {
@@ -217,7 +223,7 @@ export function createBotsMock(options: BotsMockOptions = {}) {
     const name = routeOf(path);
     if (!name) {
       if (path.startsWith('/bots/')) { await json(route, { error: { code: 'unmocked', message: `${method} ${path}` } }, 404); return true; }
-      return pages.handle(route);
+      return base === '/api' && pages.handle(route);
     }
     const ids = path.split('/').slice(1).map(decodeURIComponent);
     /** A new task its Bot is at already. */
@@ -369,6 +375,42 @@ export function createBotsMock(options: BotsMockOptions = {}) {
 }
 
 export type BotsMock = ReturnType<typeof createBotsMock>;
+
+/** A machine this window is connected to, with Bots of its own behind the connection's proxy. */
+export function createRemoteBots(name: string, options: BotsMockOptions = {}) {
+  const mock = createBotsMock(options);
+  const connection = { id: 'dev', name, transport: 'ssh', sshHost: 'dev.example', hasToken: true, createdAt: 1, updatedAt: 1 };
+  const base = `/api/backend-connections/${connection.id}/proxy`;
+  const remote = {
+    mock, online: true,
+    /** What it was sent besides the Bots' routes. */
+    messages: [] as Array<{ path: string; body: Record<string, unknown> }>,
+    custom: async (route: Route): Promise<boolean> => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/api/backend-connections') { await route.fulfill({ json: { connections: [connection] } }); return true; }
+      if (!url.pathname.startsWith(`${base}/`)) return false;
+      const path = url.pathname.slice(base.length);
+      if (!remote.online) { await route.fulfill({ status: 503, json: { error: 'Remote offline' } }); return true; }
+      if (path === '/chats/background/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
+      if (path === '/health') { await route.fulfill({ json: { service: 'michi-backend', status: 'healthy' } }); return true; }
+      if (path === '/ready') { await route.fulfill({ json: { status: 'ready' } }); return true; }
+      if (path === '/agent/status') {
+        await route.fulfill({ json: { runtime: 'mock', label: 'Mock', hasRequiredKey: true, capabilities: {}, availableRuntimes: [{ id: 'mock', label: 'Mock', available: true }] } });
+        return true;
+      }
+      if (/^\/chats\/[^/]+\/message$/.test(path)) {
+        remote.messages.push({ path, body: route.request().postDataJSON() });
+        await route.fulfill({ contentType: 'text/event-stream', body: sseBody([{ event: 'done', data: { stopReason: 'end_turn' } }]) });
+        return true;
+      }
+      if (await mock.handle(route, base)) return true;
+      if (path.endsWith('/messages')) { await route.fulfill({ json: { messages: [] } }); return true; }
+      await route.fulfill({ json: { ok: true } });
+      return true;
+    },
+  };
+  return remote;
+}
 export { taskFixture };
 export { suggestion as suggestionFixture } from '../../frontend/src/components/terminal/bots/work/workFixtures';
 

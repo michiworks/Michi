@@ -238,11 +238,18 @@ interface WorkspaceStructureRow {
   deleted_at?: number | null;
   archived_at?: number | null;
   settings?: string | null;
+  pinned_at?: number | null;
+  cwd?: string | null;
+  folders?: string | null;
 }
 
 function instructionsOf(settings: string | null | undefined): string | null {
   const value = parseWorkspaceSettings(settings)?.instructions;
   return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function aiGlobalContextOf(settings: string | null | undefined): boolean {
+  return parseWorkspaceSettings(settings)?.aiGlobalContext !== false;
 }
 
 export function recordWorkspaceRowChange(before: Omit<WorkspaceStructureRow, 'id'> | null, after: WorkspaceStructureRow): void {
@@ -252,17 +259,22 @@ export function recordWorkspaceRowChange(before: Omit<WorkspaceStructureRow, 'id
     return;
   }
   if (before.name !== after.name) recordStructureChange({ entity: 'workspace', op: 'renamed', workspaceId });
-  if ((before.deleted_at ?? null) === null && (after.deleted_at ?? null) !== null) {
+  if (after.deleted_at !== undefined && (before.deleted_at ?? null) === null && (after.deleted_at ?? null) !== null) {
     recordStructureChange({ entity: 'workspace', op: 'deleted', workspaceId });
-  } else if ((before.deleted_at ?? null) !== null && (after.deleted_at ?? null) === null) {
+  } else if (after.deleted_at !== undefined && (before.deleted_at ?? null) !== null && (after.deleted_at ?? null) === null) {
     recordStructureChange({ entity: 'workspace', op: 'restored', workspaceId });
   }
-  if ((before.archived_at ?? null) === null && (after.archived_at ?? null) !== null) {
+  if (after.archived_at !== undefined && (before.archived_at ?? null) === null && (after.archived_at ?? null) !== null) {
     recordStructureChange({ entity: 'workspace', op: 'archived', workspaceId });
-  } else if ((before.archived_at ?? null) !== null && (after.archived_at ?? null) === null) {
+  } else if (after.archived_at !== undefined && (before.archived_at ?? null) !== null && (after.archived_at ?? null) === null) {
     recordStructureChange({ entity: 'workspace', op: 'unarchived', workspaceId });
   }
-  if (instructionsOf(before.settings) !== instructionsOf(after.settings)) {
+  const settingsChanged = after.settings !== undefined && (instructionsOf(before.settings) !== instructionsOf(after.settings)
+    || aiGlobalContextOf(before.settings) !== aiGlobalContextOf(after.settings));
+  if (settingsChanged
+    || (after.pinned_at !== undefined && (before.pinned_at ?? null) !== after.pinned_at)
+    || (after.cwd !== undefined && (before.cwd ?? null) !== after.cwd)
+    || (after.folders !== undefined && (before.folders ?? null) !== after.folders)) {
     recordStructureChange({ entity: 'workspace', op: 'updated', workspaceId });
   }
 }
@@ -272,6 +284,8 @@ interface TreeStructureRow {
   workspace_id: string;
   name?: string | null;
   archived_at?: number | null;
+  pinned_at?: number | null;
+  root_node_id?: string;
 }
 
 export function recordTreeRowChange(before: Omit<TreeStructureRow, 'id'> | null, after: TreeStructureRow): void {
@@ -283,11 +297,15 @@ export function recordTreeRowChange(before: Omit<TreeStructureRow, 'id'> | null,
   if (before.workspace_id !== after.workspace_id) {
     recordStructureChange({ ...base, op: 'moved', fromWorkspaceId: before.workspace_id });
   }
-  if ((before.name ?? null) !== (after.name ?? null)) recordStructureChange({ ...base, op: 'renamed' });
-  if ((before.archived_at ?? null) === null && (after.archived_at ?? null) !== null) {
+  if (after.name !== undefined && (before.name ?? null) !== (after.name ?? null)) recordStructureChange({ ...base, op: 'renamed' });
+  if (after.archived_at !== undefined && (before.archived_at ?? null) === null && (after.archived_at ?? null) !== null) {
     recordStructureChange({ ...base, op: 'archived' });
-  } else if ((before.archived_at ?? null) !== null && (after.archived_at ?? null) === null) {
+  } else if (after.archived_at !== undefined && (before.archived_at ?? null) !== null && (after.archived_at ?? null) === null) {
     recordStructureChange({ ...base, op: 'unarchived' });
+  }
+  if ((after.pinned_at !== undefined && (before.pinned_at ?? null) !== after.pinned_at)
+    || (after.root_node_id !== undefined && before.root_node_id !== after.root_node_id)) {
+    recordStructureChange({ ...base, op: 'updated' });
   }
 }
 

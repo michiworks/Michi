@@ -55,7 +55,7 @@ async function sample(page: Page, action: 'open' | 'close', count: number) {
       row!.click();
     } else {
       (document.activeElement as HTMLElement)?.blur();
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true }));
     }
     const frames = [];
     for (let i = 0; i < 36; i++) {
@@ -123,7 +123,7 @@ async function frames(page: Page, act: { close?: string; closeFocused?: boolean;
       document.querySelector<HTMLElement>(`[aria-label="Close ${act.close} conversation"]`)!.click();
     } else {
       (document.activeElement as HTMLElement)?.blur();
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true }));
     }
     // What would move, clip, resize or fade its element (reduced motion leaves 0.01ms colour transitions, which do not).
     // After the frame's own style and layout, so each sample is what that frame painted: a scroll timeline read
@@ -330,7 +330,7 @@ for (const native of [true, false]) test(`scrolled middle close reveals its pred
     await new Promise(requestAnimationFrame);
     const before = { left: strip.scrollLeft, top: scroller.scrollTop };
     (document.activeElement as HTMLElement)?.blur();
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true }));
     const frames = [];
     for (let i = 0; i < 24; i++) {
       await new Promise(requestAnimationFrame);

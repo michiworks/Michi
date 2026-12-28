@@ -6,6 +6,7 @@ import {
 import {
   approveForMeRuntimeIds, declaredFullAccess, displayedPermissionChoice, ORDERED_PERMISSION_CHOICES, supportsChatYolo,
 } from '../../../../lib/chatPermissionModes';
+import { entityConnectionId } from '../../../../config/backendIdentity';
 import { Button } from '../../../ui/controls';
 import { HoverTip } from '../../../ui/Popover';
 import { EditIcon, FolderIcon, FoldersIcon } from '../../icons';
@@ -24,7 +25,7 @@ import { charterProblem, nameProblem, reasonOf } from './botWords';
 
 export interface BotPageProps {
   bot: BotProfile;
-  /** Every Bot; this one may be among them. */
+  /** Every Bot of its machine; this one may be among them. */
   bots: readonly BotProfile[];
   places: readonly BotPlace[];
   routines: readonly BotRoutine[];
@@ -51,6 +52,7 @@ export function BotPage(props: BotPageProps) {
 
 function Page({ bot: stored, bots, places, routines, routinesFailed = false, made, remembers = [], onSave, onToggleRoutine, onRunRoutine, onOpenMade, onOpenMemory, onArchive, onClose }: BotPageProps) {
   const id = React.useId();
+  const connectionId = entityConnectionId(stored.id);
   const { bot, problems, change } = useBotChanges(stored, onSave);
   const others = React.useMemo(() => bots.filter((other) => other.id !== stored.id && other.archivedAt === null), [bots, stored.id]);
   const [facing, setFacing] = React.useState(false);
@@ -108,8 +110,8 @@ function Page({ bot: stored, bots, places, routines, routinesFailed = false, mad
       <section className="bot-surface__section" aria-labelledby={`${id}-settings`}>
         <h2 id={`${id}-settings`} className="t-small-heading">Settings</h2>
         <div className="bot-surface__rows">
-          <BotModelRow runtime={bot.runtime} onChange={(runtime) => change({ runtime })} error={problems.runtime} />
-          <PermissionsRow runtimeId={bot.runtime.runtimeId} tier={bot.permissionTier} onChange={(permissionTier) => change({ permissionTier })}>
+          <BotModelRow connectionId={connectionId} runtime={bot.runtime} onChange={(runtime) => change({ runtime })} error={problems.runtime} />
+          <PermissionsRow connectionId={connectionId} runtimeId={bot.runtime.runtimeId} tier={bot.permissionTier} onChange={(permissionTier) => change({ permissionTier })}>
             {problem('permissionTier')}
           </PermissionsRow>
           {remembers.length > 0 && onOpenMemory && (
@@ -225,14 +227,15 @@ const CHOICE_OF: Record<BotPermissionTier, ChatPermissionChoice> = { ask: 'ask',
 const TIER_OF: Record<ChatPermissionChoice, BotPermissionTier> = { ask: 'ask', approve: 'approve_for_me', trust: 'trust', yolo: 'yolo' };
 
 /** The modes chats have, as far as the Bot's runtime has them. */
-function PermissionsRow({ runtimeId, tier, onChange, children }: {
+function PermissionsRow({ connectionId, runtimeId, tier, onChange, children }: {
+  connectionId: string;
   runtimeId: string;
   tier: BotPermissionTier;
   onChange: (tier: BotPermissionTier) => void;
   children?: React.ReactNode;
 }) {
   const id = React.useId();
-  const { status } = useBotRuntime();
+  const { status } = useBotRuntime(connectionId);
   const yolo = supportsChatYolo(runtimeId, declaredFullAccess(status));
   const approve = approveForMeRuntimeIds(status).includes(runtimeId);
   return (

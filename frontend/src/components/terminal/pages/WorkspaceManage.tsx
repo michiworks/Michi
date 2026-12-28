@@ -10,13 +10,12 @@ import { openArtifact, showArtifactInDrawer } from '../artifacts/artifactOpen';
 import { importWorkspaceFileUpload, type UploadProgress } from '../../../services/api';
 import { sanitizeContextName } from '../../../lib/sanitizeContextName';
 import UploadProgressBar, { type UploadProgressViewState } from '../../UploadProgressBar';
-import { deriveDigests, deriveTreeRows } from '../manage/derive';
+import { deriveTreeRows } from '../manage/derive';
 import ManageHeader from '../manage/ManageHeader';
 import ManageComposer from '../manage/ManageComposer';
 import ManageTabs, { type ManageTab } from '../manage/ManageTabs';
 import ChatTreeList from '../manage/ChatTreeList';
 import ContextList from '../manage/ContextList';
-import DigestList from '../manage/DigestList';
 import ManageSidebar from '../manage/ManageSidebar';
 import { SelectionBar } from '../manage/SelectionBar';
 import { useLiveThreads } from '../manage/useLiveThreads';
@@ -28,7 +27,6 @@ import { FileDropOverlay } from '../PaneDragOverlays';
 import { isLocalProject } from '../../../config/backendConnections';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendIdentity';
 import { useUnifiedPages } from '../../../state/unifiedPages';
-import { useDigestEnabled } from '../../../state/prefs';
 import ContextMenu, { MenuPresence, menuOpenKey, type MenuSection } from '../../ContextMenu';
 import { buildWorkspaceRowContextMenu, threadsToTrash } from '../../../lib/workspaceRowContextMenu';
 import { Button } from '../../ui/controls';
@@ -80,13 +78,11 @@ export default function WorkspaceManage({ workspaceId, onNav }: Props) {
   const unifiedPages = useUnifiedPages(project ? project.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID : null);
   const [lightbox, setLightbox] = React.useState<{ src: string; name: string } | null>(null);
   const [selectedTab, setTab] = React.useState<ManageTab>('threads');
-  // Settings › Digest off hides the Digests tab; one left open falls back to Threads.
-  const digestEnabled = useDigestEnabled();
   const phone = usePhoneLayout();
   useNoticeCornerBelow(phone ? PHONE_HEAD_PX : 0);
   const [measurePage, roomForTwo] = useTwoColumns();
   const twoColumns = roomForTwo && !phone;
-  const tab: ManageTab = (selectedTab === 'digests' && !digestEnabled) || (selectedTab === 'settings' && twoColumns) ? 'threads' : selectedTab;
+  const tab: ManageTab = selectedTab === 'settings' && twoColumns ? 'threads' : selectedTab;
   const [filter, setFilter] = React.useState('');
   const searchRef = React.useRef<HTMLInputElement>(null);
   const clearFilter = React.useCallback(() => {
@@ -254,7 +250,6 @@ export default function WorkspaceManage({ workspaceId, onNav }: Props) {
     );
   }
 
-  const digests = deriveDigests(project, nodes);
   // Select all takes the threads the list shows, under its filter.
   const listedTreeIds = (query: string) => deriveTreeRows(project, nodes, query).flatMap((row) => (row.kind === 'root' ? [row.treeId] : []));
   const changeTab = (next: ManageTab) => {
@@ -265,7 +260,6 @@ export default function WorkspaceManage({ workspaceId, onNav }: Props) {
   const tabs = [
     { id: 'threads' as const, label: 'Threads', count: listedTreeIds('').length },
     { id: 'artifacts' as const, label: unifiedPages ? 'Pages' : 'Artifacts', count: project.artifacts?.length ?? 0 },
-    ...(digestEnabled ? [{ id: 'digests' as const, label: 'Digests', count: digests.length }] : []),
     ...(twoColumns ? [] : [{ id: 'settings' as const, label: 'Settings' }]),
   ];
 
@@ -404,16 +398,6 @@ export default function WorkspaceManage({ workspaceId, onNav }: Props) {
                   })}
                 />
               </>
-            )}
-            {tab === 'digests' && (
-              <DigestList
-                digests={digests}
-                filter={filter}
-                onClearFilter={clearFilter}
-                onOpen={handleOpenNode}
-                onRebuild={(id) => { void store.refreshDigest(id); }}
-                onExport={(id) => exportPanelEvent.dispatch({ projectId: project.id, digestNodeId: id })}
-              />
             )}
             {tab === 'settings' && <div className="wm__settings">{settings}</div>}
             {manageMode && tab === 'threads' && (

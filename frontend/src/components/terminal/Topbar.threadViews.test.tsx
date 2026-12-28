@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import TerminalTopbar from './Topbar';
 import { ChatProvider, useChatProjects } from '../../state/chatStore';
-import { PREFS_KEY, PrefsProvider } from '../../state/prefs';
+import { PrefsProvider } from '../../state/prefs';
 import type { ChatNodeState, Project, Tree } from '../../state/chatTypes';
 
 vi.mock('../../services/api', async (importOriginal) => {
@@ -19,7 +19,6 @@ vi.mock('../../services/api', async (importOriginal) => {
     listAgentModes: vi.fn().mockResolvedValue({ availableModes: [], defaultModeId: null }),
     fetchAllWorkspacesMeta: vi.fn().mockResolvedValue([]),
     fetchTreeMessages: vi.fn().mockResolvedValue([]),
-    fetchWorkspaces: vi.fn().mockResolvedValue([]),
     fetchPersistenceCapabilities: vi.fn().mockRejectedValue('not available'),
     warmCwd: vi.fn().mockResolvedValue(undefined),
   };
@@ -54,21 +53,6 @@ function makeChatNode(id: string): ChatNodeState {
     messages: [],
     followUps: [],
     status: 'idle',
-  };
-}
-
-function makeUnreadDigestNode(id: string, sources: string[] = ['n1']): ChatNodeState {
-  return {
-    ...makeChatNode(id),
-    kind: 'digest',
-    digest: {
-      sources,
-      sourceFingerprints: {},
-      content: 'digest body',
-      generatedAt: NOW,
-      viewedAt: BEFORE,
-      status: 'idle',
-    },
   };
 }
 
@@ -112,10 +96,9 @@ const baseProps = {
 
 describe('Topbar thread views', () => {
 
-  it.each([false, true])('omits Map, Digest and its unread dot (digestEnabled=%s)', async (digestEnabled) => {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ digestEnabled }));
+  it('omits Map', async () => {
     seed(
-      { n1: makeChatNode('n1'), d1: makeUnreadDigestNode('d1') },
+      { n1: makeChatNode('n1') },
       [{ id: 't1', rootNodeId: 'n1', createdAt: BEFORE, lastActiveAt: BEFORE }],
       't1',
     );
@@ -128,7 +111,6 @@ describe('Topbar thread views', () => {
     );
     await screen.findByTestId('hydrated-t1');
     expect(screen.queryByLabelText('Map')).toBeNull();
-    expect(screen.queryByLabelText('Digest')).toBeNull();
     expect(document.querySelector('.terminal-topbar-right .shell-badge-dot')).toBeNull();
     expect(screen.getByLabelText('Artifacts')).toBeTruthy();
   });
@@ -151,7 +133,7 @@ describe('Topbar thread views', () => {
     );
     // Before hydration there is no thread, so the controls are absent anyway.
     await screen.findByTestId('hydrated-t1');
-    for (const label of ['Map', 'Digest', 'Artifacts']) {
+    for (const label of ['Map', 'Artifacts']) {
       expect(screen.queryByLabelText(label)).toBeNull();
     }
   });
@@ -184,7 +166,7 @@ describe('Topbar thread views', () => {
     );
     render(
       <Wrap>
-        <TerminalTopbar {...baseProps} page="digest" onNav={vi.fn()} />
+        <TerminalTopbar {...baseProps} page="map" onNav={vi.fn()} />
       </Wrap>,
     );
     await act(async () => {});

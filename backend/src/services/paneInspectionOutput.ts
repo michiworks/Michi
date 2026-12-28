@@ -213,16 +213,16 @@ export function readOutput(caller: PaneInspectionCaller, input: ReadPaneOutputIn
     );
   }
 
-  // Node-backed panes are not all readable either. Design §5.1 gives Digest and Artifact
-  // `readOutput: unsupported` — a digest has no assistant answer stream, and artifact/file content
-  // stays with the existing file APIs. Without this guard a digest node would be read as if it were
-  // a chat and would silently return an empty answer, which §5 forbids: unsupported must not be
+  // Node-backed panes are not all readable either. Design §5.1 gives Artifact
+  // `readOutput: unsupported` — artifact/file content stays with the existing file APIs. Without
+  // this guard an artifact node would be read as if it were a chat and would silently return an
+  // empty answer, which §5 forbids: unsupported must not be
   // laundered into an empty success.
   //
-  // Match on the two recognised kinds rather than on `!== 'chat'`: P1-6's mapNodeKindToPaneKind
+  // Match on the recognised kind rather than on `!== 'chat'`: P1-6's mapNodeKindToPaneKind
   // deliberately treats every unrecognised/legacy `nodes.kind` value as a chat, so an
   // allow-list here would reject real conversations whose rows predate the current kind values.
-  if (authorized.kind === 'node' && (authorized.node.kind === 'digest' || authorized.node.kind === 'artifact')) {
+  if (authorized.kind === 'node' && authorized.node.kind === 'artifact') {
     throw new PaneInspectionError(
       'UNSUPPORTED',
       'locator',

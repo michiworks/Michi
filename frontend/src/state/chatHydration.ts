@@ -1,6 +1,6 @@
 import { isReasoningLevel, parsePendingChatModelChange, isChatPermissionMode, isServiceTierId, parseAgentRunWakeSource, parseAutoContinuePlan, parseAutoContinueSource, parseHandoffReceipt, parseCrWakeSource, parseStartedFromSource, parseTurnEndMark, parseWorkspaceSettings, selectWindowComposerDraft, upgradeStoredToolCall, workspaceSystemOf } from 'michi-shared';
 import { WINDOW_ID } from '../config/windowIdentity';
-import { backendEntityId, mapBackendPayload, serverEntityId } from '../config/backendIdentity';
+import { backendEntityId, entityConnectionId, mapBackendPayload, serverEntityId } from '../config/backendIdentity';
 import { finalizeAssistantBlocks, migrateAssistantToBlocks, parseAssistantBlocks } from './assistantBlocks';
 import type {
   ChatMessage,
@@ -16,7 +16,6 @@ import type {
   Tree,
   TrimSnapshot,
 } from './chatTypes';
-import type { DigestState } from './digest';
 import { firstLiveUserWorkspaceId, isLiveUserWorkspace } from './assistant/systemWorkspace';
 import { BACKEND_RESTARTED_KIND, BACKEND_RESTARTED_MESSAGE, classifiedErrorKind } from './turnInterruption';
 import { noteCompletionFactsBackend } from './completionFacts';
@@ -359,36 +358,6 @@ function parseTrimSnapshot(raw: unknown): TrimSnapshot | undefined {
     parentId: d.parentId as string | null,
     childrenIds: d.childrenIds as string[],
     wasTreeRoot,
-  };
-}
-
-function parseDigest(raw: unknown): DigestState | undefined {
-  let value = raw;
-  if (typeof value === 'string' && value.trim()) {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return undefined;
-    }
-  }
-  if (!value || typeof value !== 'object') return undefined;
-  const d = value as Record<string, unknown>;
-  const sources = Array.isArray(d.sources) ? d.sources.filter((x): x is string => typeof x === 'string') : [];
-  const rawFingerprints = d.sourceFingerprints;
-  const sourceFingerprints: Record<string, string> = {};
-  if (rawFingerprints && typeof rawFingerprints === 'object') {
-    for (const [k, v] of Object.entries(rawFingerprints)) {
-      if (typeof v === 'string') sourceFingerprints[k] = v;
-    }
-  }
-  return {
-    sources,
-    sourceFingerprints,
-    content: typeof d.content === 'string' ? d.content : '',
-    generatedAt: asNumber(d.generatedAt, 0),
-    viewedAt: asNumber(d.viewedAt, 0),
-    status: 'idle',
-    customPrompt: asString(d.customPrompt),
   };
 }
 
@@ -801,8 +770,10 @@ export type NodePlacement = Pick<ChatNodeState, 'nodeId' | 'pageId' | 'maintenan
 
 /** The placement fields of one `nodes` row, whole or outline (NODE_OUTLINE_COLUMNS). */
 function mapNodePlacement(row: Partial<Record<NodeOutlineColumn, unknown>>): NodePlacement {
+  const nodeId = asString(row.id)!;
+  const botId = asString(row.bot_id);
   return {
-    nodeId: asString(row.id)!,
+    nodeId,
     // Native page helper binding is authoritative backend metadata. It is
     // intentionally read-only in the renderer and omitted from sync writes.
     pageId: asString(row.page_id) ?? null,
@@ -812,7 +783,8 @@ function mapNodePlacement(row: Partial<Record<NodeOutlineColumn, unknown>>): Nod
     // older backend) is the person's conversation.
     origin: row.origin === 'scheduled' || row.origin === 'michi' ? row.origin : null,
     originJobId: asString(row.origin_job_id) ?? null,
-    botId: asString(row.bot_id) ?? null,
+    // A Bot is on its conversation's machine, and is named the same way (state/bots/botIdentity.ts).
+    botId: botId ? backendEntityId(entityConnectionId(nodeId), botId) : null,
     claimedAt: asOptionalNumber(row.claimed_at) ?? null,
     nextModelSelection: parsePendingChatModelChange(row.pending_model_change) ?? (asString(row.runtime_id) ? {
       runtimeId: asString(row.runtime_id)!, modelId: asString(row.model_id) ?? null,
@@ -913,12 +885,9 @@ export function hydrateBackendWorkspaces(
     });
 
     const mergeSourcesByTarget = new Map<string, string[]>();
-    const digestSourcesByTarget = new Map<string, string[]>();
     for (const e of edges) {
       if (e.kind === 'merge') {
         mergeSourcesByTarget.set(e.target, [...(mergeSourcesByTarget.get(e.target) ?? []), e.source]);
-      } else if (e.kind === 'digest-source') {
-        digestSourcesByTarget.set(e.target, [...(digestSourcesByTarget.get(e.target) ?? []), e.source]);
       }
     }
 
@@ -970,17 +939,6 @@ export function hydrateBackendWorkspaces(
       const deferredNodeFields = leanFields.length > 0 ? deferredFieldsOf(row, leanFields) : [];
       if (deferredNodeFields.length > 0) scalars.deferredNodeFields = deferredNodeFields;
       if (scalars.completionSeq !== undefined) noteCompletionFactsBackend(connectionId);
-      let digest = parseDigest(row.digest);
-      if (scalars.kind === 'digest' && !digest) {
-        digest = {
-          sources: digestSourcesByTarget.get(nodeId) ?? [],
-          sourceFingerprints: {},
-          content: '',
-          generatedAt: 0,
-          viewedAt: 0,
-          status: 'idle',
-        };
-      }
       // Lazy-load markers. The meta payload carries `message_count` on each row
       // and NO bodies; the full payload carries bodies and no count. A node is a
       // placeholder (messagesLoaded:false) only in meta mode — i.e. when the row
@@ -999,7 +957,7 @@ export function hydrateBackendWorkspaces(
         messages: assembled,
         messagesLoaded: !isMetaRow,
         messageCount: rawCount ?? assembled.length,
-        digest,
+        digest: asString(row.digest),
       } as ChatNodeState);
     }
 
@@ -1164,11 +1122,9 @@ export function hydrateSavedState(saved: unknown): HydratedState {
       position: validPos,
       viewedAt: typeof (raw as any).viewedAt === 'number' ? (raw as any).viewedAt : undefined,
       lastAssistantAt: typeof (raw as any).lastAssistantAt === 'number' ? (raw as any).lastAssistantAt : undefined,
-      // Persist digest state across reloads; force status idle so a stuck
-      // 'streaming' flag from a crashed generation doesn't look live.
-      digest: (raw as any).digest
-        ? { ...(raw as any).digest, status: 'idle', error: undefined, generation: undefined }
-        : undefined,
+      // Older snapshots held a legacy digest as an object; node state holds the column's text.
+      digest: typeof (raw as any).digest === 'string' ? (raw as any).digest
+        : (raw as any).digest ? JSON.stringify((raw as any).digest) : undefined,
       // Preserve chatId from saved state so session/load can restore the ACP
       // session without re-sending PREAMBLE. Falls back to null if missing.
       // on next send — drop consumedLinks too so the fresh session gets fresh

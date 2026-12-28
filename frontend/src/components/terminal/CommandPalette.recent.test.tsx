@@ -60,7 +60,7 @@ vi.mock('../../state/chatStore', () => ({
     activeProject: store.a,
     projects: [store.a, store.b, store.archivedWorkspace],
     selection: new Set<string>(),
-    clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createDigest: vi.fn(),
+    clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(),
     createMergedChat: vi.fn(), createThread: vi.fn(), activateTree: store.activateTree, archiveTree: vi.fn(),
     unarchiveTree: vi.fn(), selectProject: store.selectProject, setFocusedNodeId: vi.fn(),
   }),
@@ -74,7 +74,6 @@ vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: (
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
 vi.mock('../../state/navigateToNode', () => ({ navigateToNode: vi.fn() }));
-vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 vi.mock('../../state/useNodeSearch', () => ({ useNodeSearch: () => ({ nodes: [], totalNodes: 0, status: 'ready' }) }));
 
 beforeEach(() => {

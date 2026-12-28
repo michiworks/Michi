@@ -23,7 +23,7 @@
 
 `shared/src/prefs.ts` 的 `SERVER_PREF_SYNC` 给 `SERVER_PREF_KEYS` 每一项声明 `shared` 或 `local`，用 `satisfies` 保证新设置必须声明。
 
-- **shared**：外观（配色、字体、字号、圆角、代码块、侧栏样式等）、通知级别、追问、Kiro 后台标题、Digest、首页推荐、Your instructions。
+- **shared**：外观（配色、字体、字号、圆角、代码块、侧栏样式等）、通知级别、追问、Kiro 后台标题、首页推荐、Your instructions。
 - **local**：和屏幕有关的宽度，打开链接的方式，提示音，Trash 保留期，实验开关，只能从界面改的 Workflows，Claude 的 prompt cache 和子代理模型。
 
 已移除的 `messageFont` 不再列入共享设置；旧文件中的值被忽略，正文字体跟随 `uiFont`。

@@ -274,7 +274,8 @@ function authorizeTarget(caller: PaneInspectionCaller, target: PaneTarget): Auth
   // §2.1 existence + real ownership.
   if (target.kind === 'node') {
     const node = getNode(target.nodeId);
-    if (!node || hiddenTemporaryChat(caller.readerNodeId, node.id)) throw new PaneInspectionError('NOT_FOUND', 'inspect', 'target not found');
+    // A digest node is left over from a removed feature: no pane shows it, so none is inspectable.
+    if (!node || node.kind === 'digest' || hiddenTemporaryChat(caller.readerNodeId, node.id)) throw new PaneInspectionError('NOT_FOUND', 'inspect', 'target not found');
     const workspace = getWorkspace(node.workspace_id, caller.ownerUserId);
     if (!workspace || workspace.id !== caller.workspaceId) {
       throw new PaneInspectionError('NOT_FOUND', 'inspect', 'target not found');
@@ -322,9 +323,9 @@ export interface InspectPaneInput {
  * The caller-scoped `inspect` query. Resolves the locator, authorises, fetches every input the
  * pure adapters need, and returns a PaneDescriptorV1.
  *
- * `chat` and `agent-run` targets route to the respective pure adapter. `digest` and `artifact`
- * are node-backed kinds (design §5.1) that this service also serves directly, per the brief's
- * "kind coverage" section — see `nodeKind`/`digestOrArtifactDescriptor` below. The seven
+ * `chat` and `agent-run` targets route to the respective pure adapter. `artifact` is a node-backed
+ * kind (design §5.1) that this service also serves directly, per the brief's "kind coverage"
+ * section — see `artifactDescriptor` below. The seven
  * non-persistent surface kinds (launcher/files/review/file/diff/terminal/browser) have no
  * database row to resolve from a bare nodeId/runId locator and are only ever reached via a
  * `surface:` paneId; `authorizeCaller` resolves that against the presence registry and this
@@ -367,7 +368,7 @@ export function inspect(caller: PaneInspectionCaller, input: InspectPaneInput): 
 }
 
 // ---------------------------------------------------------------------------
-// Chat / digest / artifact (all node-backed)
+// Chat / artifact (both node-backed)
 // ---------------------------------------------------------------------------
 
 function inspectNode(
@@ -379,11 +380,10 @@ function inspectNode(
   if (executionRef) validateExecutionRefForNode(node, executionRef);
 
   const nodeKind = mapNodeKindToPaneKind(node.kind);
-  if (nodeKind === 'digest') return digestDescriptor(caller, node, observedAt);
   if (nodeKind === 'artifact') return artifactDescriptor(caller, node, observedAt);
 
   // 'chat' (and any other persisted node.kind we don't otherwise special-case — treated as chat,
-  // matching design §5.1's "所有现有 pane 类型都有基础描述" and this task's chat/digest/artifact
+  // matching design §5.1's "所有现有 pane 类型都有基础描述" and this task's chat/artifact
   // coverage; a future node kind would need its own adapter, not a silent chat coercion, but no
   // such kind exists on this branch today).
   return chatDescriptor(caller, node, executionRef, observedAt);
@@ -522,41 +522,8 @@ function mintChatCursor(descriptor: PaneDescriptorV1, paneId: string, scope: Aut
   return { ...descriptor, observation: { ...descriptor.observation, cursor } };
 }
 
-/** design §5.1 footnote 1: digest execution is 'unknown' — its generation model (one-shot
- *  streaming, no durable turn, no retry) is deliberately deferred, not mapped onto the chat
- *  adapter. conversation/lineage/runtime beyond identity are 'unsupported' — a digest node is
- *  not a chat and does not have chat statistics. */
-function digestDescriptor(caller: PaneInspectionCaller, node: NodeRow, observedAt: number): PaneDescriptorV1 {
-  const presence = panePresenceRegistry.getPresence({ kind: 'node', nodeId: node.id });
-  const paneId = encodePaneId({ kind: 'node', nodeId: node.id });
-  const descriptor: PaneDescriptorV1 = {
-    version: 1,
-    ref: { backendConnectionId: caller.backendConnectionId, paneId },
-    target: { kind: 'node', nodeId: node.id },
-    kind: 'digest',
-    title: node.title ?? '',
-    workspaceId: node.workspace_id,
-    treeId: node.tree_id ?? null,
-    archived: isArchivedPaneNode(node),
-    truncatedFields: [],
-    // Placeholder — `mintChatCursor` below overwrites this with a ring-minted token before the
-    // descriptor is returned. Never the literal `node:${node.id}` pattern (P3-3b's whole point).
-    observation: { observedAt, freshness: 'persisted', cursor: '' },
-    capabilities: { readOutput: false, waitForTerminal: false },
-    activity: 'unknown',
-    execution: { status: 'unknown', reason: 'Digest generation status is not modeled in the first release (design §5.1 footnote 1).' },
-    timeline: { resourceCreatedAt: node.created_at, firstExecutionStartedAt: null },
-    presence,
-    conversation: { status: 'unsupported', reason: 'Digest is not a chat and has no message/turn model.' },
-    lineage: { status: 'unsupported', reason: 'Digest lineage is not modeled in the first release.' },
-    runtime: { status: 'unsupported', reason: 'Digest has no runtime binding.' },
-    latestOutput: { status: 'unsupported', reason: 'Digest output is not modeled in the first release.' },
-  };
-  return descriptor;
-}
-
 /** design §5.1: artifact execution is 'not_applicable' (never started/completed at all — it is a
- *  static object, not something that runs), distinct from digest's 'unknown'. */
+ *  static object, not something that runs). */
 function artifactDescriptor(caller: PaneInspectionCaller, node: NodeRow, observedAt: number): PaneDescriptorV1 {
   const presence = panePresenceRegistry.getPresence({ kind: 'node', nodeId: node.id });
   const paneId = encodePaneId({ kind: 'node', nodeId: node.id });
@@ -586,12 +553,11 @@ function artifactDescriptor(caller: PaneInspectionCaller, node: NodeRow, observe
   return descriptor;
 }
 
-/** Maps a persisted `nodes.kind` value onto the shared `PaneKind` union. Only 'digest' and
- *  'artifact' get their own adapter here; every other persisted kind (including 'chat' and any
+/** Maps a persisted `nodes.kind` value onto the shared `PaneKind` union. Only 'artifact'
+ *  gets its own adapter here; every other persisted kind (including 'chat' and any
  *  value this service does not specifically recognise) is treated as a chat node — see the
  *  comment in `inspectNode`. */
-function mapNodeKindToPaneKind(nodeKind: string): 'chat' | 'digest' | 'artifact' {
-  if (nodeKind === 'digest') return 'digest';
+function mapNodeKindToPaneKind(nodeKind: string): 'chat' | 'artifact' {
   if (nodeKind === 'artifact') return 'artifact';
   return 'chat';
 }
@@ -685,7 +651,7 @@ function buildRunLineage(run: import('michi-shared').AgentRunDtoV1, caller: Pane
 
 function validateExecutionRefForNode(node: NodeRow, ref: ExecutionRef): void {
   if (ref.kind !== 'chat_turn') {
-    throw new PaneInspectionError('INVALID_ARGUMENT', 'executionRef', 'executionRef.kind must be "chat_turn" for a chat/digest/artifact target');
+    throw new PaneInspectionError('INVALID_ARGUMENT', 'executionRef', 'executionRef.kind must be "chat_turn" for a chat/artifact target');
   }
   if (ref.nodeId !== node.id) {
     throw new PaneInspectionError('INVALID_ARGUMENT', 'executionRef', "executionRef does not belong to the target object");

@@ -30,9 +30,10 @@ export function AskBar({ hint, label, onSend, className }: AskBarProps) {
   const [value, setValue] = React.useState('');
   const [focused, setFocused] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const barRef = React.useRef<HTMLDivElement>(null);
   const phone = usePhoneLayout();
   // A phone's keyboard covers the bottom of the page instead of resizing it: the bar rises onto it, as the composer does.
-  const { keyboard } = useKeyboardLift(phone && focused);
+  const { keyboard } = useKeyboardLift(phone && focused, barRef);
   const lift = keyboard?.bottom ?? 0;
   const text = value.trim();
 
@@ -45,6 +46,7 @@ export function AskBar({ hint, label, onSend, className }: AskBarProps) {
 
   return (
     <div
+      ref={barRef}
       className={['ask-bar', className ?? ''].filter(Boolean).join(' ')}
       style={lift > 0 ? { '--ask-bar-lift': `${lift}px` } as React.CSSProperties : undefined}
     >

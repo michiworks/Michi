@@ -3,7 +3,7 @@ import type { BotsSnapshot, WorkTaskDto } from 'michi-shared';
 import { bot, decision, fixtureSnapshot, suggestion, task } from '../../components/terminal/bots/work/workFixtures';
 import { receiveBotsChangedFrame, receiveBotsFeedOpened } from './botsChangedFeed';
 import {
-  dismissWorkFailure, getWorkStore, openWork, reloadWork, resetWorkStoreForTests, subscribeWorkStore, watchRoutines, watchTree, workActions,
+  dismissWorkFailure, getWorkStore, openWork, reloadWork, resetWorkStoreForTests, setWorkMachines, subscribeWorkStore, watchRoutines, watchTree, workActions,
 } from './workStore';
 
 /** A backend that answers each request when the test says so. */
@@ -63,10 +63,10 @@ describe('reading the snapshot', () => {
 
     const release = openWork();
     const other = openWork();
-    expect(getWorkStore().status).toBe('loading');
+    expect(getWorkStore().machines.local).toBe('loading');
     await last(SNAPSHOT).answer(first);
     expect(sent(SNAPSHOT)).toHaveLength(1);
-    expect(getWorkStore()).toMatchObject({ status: 'ready', snapshot: { bots: first.bots } });
+    expect(getWorkStore()).toMatchObject({ machines: { local: 'ready' }, snapshot: { bots: first.bots } });
 
     release();
     release();
@@ -116,13 +116,13 @@ describe('reading the snapshot', () => {
   it('keeps what it has when a read fails, says so, and reads again on demand', async () => {
     openWork();
     await last(SNAPSHOT).fail();
-    expect(getWorkStore().status).toBe('error');
+    expect(getWorkStore().machines.local).toBe('error');
     void reloadWork();
-    expect(getWorkStore().status).toBe('loading');
+    expect(getWorkStore().machines.local).toBe('loading');
     await last(SNAPSHOT).answer(first);
     void reloadWork();
     await last(SNAPSHOT).fail();
-    expect(getWorkStore().status).toBe('error');
+    expect(getWorkStore().machines.local).toBe('error');
     expect(getWorkStore().snapshot.tasks).toHaveLength(first.tasks.length);
   });
 
@@ -418,5 +418,98 @@ describe('older tasks', () => {
     watchTree('lost');
     await last('GET /bots/work/lost').fail();
     expect(getWorkStore().trees.lost.status).toBe('error');
+  });
+});
+
+describe('more than one machine', () => {
+  const DEV = 'GET /backend-connections/dev/proxy/bots/snapshot';
+  const dev = (id: string) => `remote:dev:${id}`;
+  const machines = () => getWorkStore().machines;
+  const botIds = () => getWorkStore().snapshot.bots.map((row) => row.id);
+  /** The same Bots on both: ids are only unique on their own machine. */
+  async function openBoth() {
+    setWorkMachines(['dev']);
+    openWork();
+    await last(SNAPSHOT).answer(copy(first));
+    await last(DEV).answer(copy(first));
+  }
+
+  it('lays both together, this one first, and a row of one is never the other’s', async () => {
+    await openBoth();
+    expect(machines()).toEqual({ local: 'ready', dev: 'ready' });
+    expect(botIds()).toEqual([...first.bots.map((row) => row.id), ...first.bots.map((row) => dev(row.id))]);
+    void workActions.halt(dev('ring'));
+    expect(taskOf(dev('ring')).state).toBe('stopped');
+    expect(taskOf('ring').state).not.toBe('stopped');
+    expect(last('POST /backend-connections/dev/proxy/bots/work/ring/halt')).toBeTruthy();
+  });
+
+  it('reads each on its own: one that is slow, fails or changes leaves the other as it is', async () => {
+    setWorkMachines(['dev']);
+    openWork();
+    await last(DEV).fail();
+    expect(machines()).toEqual({ local: 'loading', dev: 'error' });
+    await last(SNAPSHOT).answer(copy(first));
+    expect(machines()).toEqual({ local: 'ready', dev: 'error' });
+    const here = getWorkStore().snapshot.bots[0];
+    receiveBotsChangedFrame('dev', JSON.stringify({ botId: '', workspaceId: '', at: 1, change: 'work' }));
+    await soon();
+    expect(sent(SNAPSHOT)).toHaveLength(1);
+    await last(DEV).answer(copy(first));
+    expect(machines()).toEqual({ local: 'ready', dev: 'ready' });
+    expect(getWorkStore().snapshot.bots[0]).toBe(here);
+    // It drops: what was read of it stays.
+    receiveBotsFeedOpened('dev');
+    await last(DEV).fail();
+    expect(machines().dev).toBe('error');
+    expect(botIds()).toContain(dev('travel'));
+  });
+
+  it('keeps an action over its own machine’s read, whatever the other one reads meanwhile', async () => {
+    await openBoth();
+    void reloadWork('dev');
+    void workActions.halt(dev('ring'));
+    void reloadWork('local');
+    await last(SNAPSHOT).answer(copy(first));
+    await last('POST /backend-connections/dev/proxy/bots/work/ring/halt').answer({ task: { ...first.tasks.find((row) => row.id === 'ring')!, haltedAt: 5, state: 'stopped' } });
+    // Out since before the action: it does not have it.
+    await last(DEV).answer(copy(first));
+    expect(taskOf(dev('ring')).state).toBe('stopped');
+  });
+
+  it('takes what a task is at from its own machine’s feed', async () => {
+    await openBoth();
+    receiveBotsChangedFrame('dev', JSON.stringify({ botId: 'front', workspaceId: '', at: 1, change: 'now', now: { taskId: 'ring', now: { text: 'Reading', n: 9, at: 1 } } }));
+    expect(getWorkStore().snapshot.now[dev('ring')]).toEqual({ text: 'Reading', n: 9, at: 1 });
+    expect(getWorkStore().snapshot.now.ring).toEqual(first.now.ring);
+  });
+
+  it('tells a Michi from before Bots from one that failed', async () => {
+    setWorkMachines(['dev']);
+    openWork();
+    await last(DEV).answer({ error: 'Not found' }, 404);
+    expect(machines().dev).toBe('absent');
+  });
+
+  it('reads one that joins, and drops one that leaves with its Bots and its late answer', async () => {
+    await open();
+    setWorkMachines(['dev']);
+    const late = last(DEV);
+    setWorkMachines([]);
+    expect(late.aborted()).toBe(true);
+    await late.answer(copy(first));
+    expect(machines()).toEqual({ local: 'ready' });
+    expect(botIds()).toEqual(first.bots.map((row) => row.id));
+    expect(sent(SNAPSHOT)).toHaveLength(1);
+  });
+
+  it('makes a Bot where it was asked to, and marks news seen on the machine it is of', async () => {
+    await openBoth();
+    void workActions.create({ name: 'Notes' }, 'dev');
+    await last('POST /backend-connections/dev/proxy/bots/profiles').answer({ bot: bot('notes', 'Notes', 2) });
+    expect(botIds()).toContain(dev('notes'));
+    void workActions.seen({ taskIds: [dev('ring')], decisionIds: [] });
+    expect(last('POST /backend-connections/dev/proxy/bots/seen').body).toEqual({ taskIds: ['ring'], decisionIds: [] });
+    expect(sent('POST /bots/seen')).toHaveLength(0);
   });
 });

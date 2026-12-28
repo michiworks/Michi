@@ -193,7 +193,6 @@ export function backgroundWorkState(now = Date.now(), many = false): BackgroundW
 export interface BackgroundWorkCalls {
   opened: string[];
   answered: Array<{ runId: string; body: unknown }>;
-  settled: string[];
   cancelled: string[];
 }
 
@@ -203,7 +202,7 @@ export async function openBackgroundWork(page: Page, state: BackgroundWorkState,
   state.runs.forEach((item) => parseAgentRunDtoV1(item));
   Object.values(state.events).flat().forEach((item) => parseAgentRunEventV1(item));
   Object.values(state.interactions).flat().forEach((item) => parseAgentRunInteractionDtoV1(item));
-  const calls: BackgroundWorkCalls = { opened: [], answered: [], settled: [], cancelled: [] };
+  const calls: BackgroundWorkCalls = { opened: [], answered: [], cancelled: [] };
   const now = Date.now();
   const patchRun = (runId: string, patch: Partial<AgentRunDtoV1>) => {
     state.runs = state.runs.map((item) => item.id === runId ? { ...item, ...patch, latestEventSeq: item.latestEventSeq + 1 } : item);
@@ -250,11 +249,6 @@ export async function openBackgroundWork(page: Page, state: BackgroundWorkState,
     if (method === 'GET' && rest === '') return json({ run: item, attempts: [], events: state.events[item.id] ?? [], interactions: state.interactions[item.id] ?? [], delegation: null });
     if (method === 'GET' && rest === '/events') return json({ events: state.events[item.id] ?? [] });
     if (method === 'GET' && rest === '/changes') return json({ version: 1, runId: item.id, status: 'discarded', files: [], conflicts: [], ...state.changes[item.id] });
-    if (method === 'POST' && (rest === '/apply' || rest === '/discard')) {
-      calls.settled.push(`${item.id}${rest}`);
-      state.changes[item.id] = { ...state.changes[item.id], status: rest === '/apply' ? 'applied' : 'discarded' };
-      return json({ version: 1, runId: item.id, conflicts: [], ...state.changes[item.id] });
-    }
     if (method === 'POST' && rest === '/open-as-chat') {
       calls.opened.push(item.id);
       // The chat is new: this window has not seen it when the reply lands.

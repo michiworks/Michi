@@ -21,6 +21,7 @@
 
 import {
   appendBranchOverviewEntry,
+  BACKEND_RESTARTED_ERROR,
   clearSpawnPromptFromComposerDraft,
   checkpointTurnContent,
   endBackgroundSubagents,
@@ -48,7 +49,7 @@ import {
   TURN_SQL,
 } from './turnPersistence.recipes';
 import { appendTurnStreamEvents, type TurnWriteSnapshot } from './turnStreamEvents';
-import { isAgentRunChatTurn } from './agentRunChatIdentity';
+import { AGENT_RUN_CHAT_RESTARTED, isAgentRunChatTurn } from './agentRunChatIdentity';
 
 // ── DbPrimitives — the kitchen interface ───────────────────────────────────
 
@@ -319,6 +320,8 @@ function beginTurnRows(
   );
 
   writeTurnNodeProjection(db, snapshot, false);
+  db.run(`UPDATE trees SET last_active_at = MAX(last_active_at, ?)
+    WHERE id = (SELECT tree_id FROM nodes WHERE id = ?)`, snapshot.startedAt, snapshot.nodeId);
   return getTurnRow(db, snapshot.turnId)!;
 }
 
@@ -400,6 +403,11 @@ function finalizeTurnRows(
 
   const now = Date.now();
   const completedAt = snapshot.completedAt ?? now;
+  // Startup recovery writes receipts directly; shutdown may finalize here with the same marker.
+  if (snapshot.error !== BACKEND_RESTARTED_ERROR && snapshot.error !== AGENT_RUN_CHAT_RESTARTED) {
+    db.run(`UPDATE trees SET last_active_at = MAX(last_active_at, ?)
+      WHERE id = (SELECT tree_id FROM nodes WHERE id = ?)`, completedAt, snapshot.nodeId);
+  }
   const input = turnInputOrigin(db, row.user_message_id, snapshot);
   // The node's completion facts (unread, attention) commit with the receipt,
   // so a completion no window saw still counts after a reload. A silent

@@ -12,7 +12,7 @@ Goal: compare alternatives, preserve evidence and keep the final choice with you
    > Create three research branches comparing A, B and C. Each should report sources, tradeoffs and unresolved questions. Do not make a purchase or change any accounts.
 
 3. Keep branches in separate panes; to read one at full width, zoom its pane (double-click its caption or its row in the sidebar, or ⇧⌘Enter) while the others keep running. Use the branch overview (**Map › Doc**) to catch up and read original passages when a claim matters. `spawn_agent {surface: "thread"}` opens up to five branch chats per call. `spawn_branches` is the deprecated name.
-4. Select relevant chats of one thread and use Merge for a comparison conversation, or Digest for a source-connected synthesis (Digest is off by default: turn it on in **Settings › Experimental › Digest**). These do not imply the source transcripts were all copied verbatim.
+4. Select relevant chats of one thread and use Merge for a comparison conversation. This does not imply the source transcripts were all copied verbatim.
 5. Ask the synthesis to cite evidence, identify disagreements and recommend a choice under your constraints. Correct assumptions before accepting the decision.
 6. Save the reviewed result as an Artifact, including sources, decision criteria and open questions.
 

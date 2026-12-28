@@ -344,7 +344,7 @@ test('graph write paths: the scenarios write what they describe', () => {
   assert.equal(create.rows.nodes.get('create-child')!.memory_mode, null, 'a learning parent\'s child learns');
   assert.deepEqual(
     worker.get('a new node in a renamed, archived and pinned tree')!.changes.filter((change) => change.startsWith('tree ')),
-    ['tree archived tree-update-tree', 'tree created tree-update-tree', 'tree renamed tree-update-tree'],
+    ['tree created tree-update-tree'],
   );
   const bind = worker.get('resume bindings')!;
   assert.deepEqual(bind.outcomes, ['ok', 'ok', 'ok', 'ok', 'ok', 'rejected Cannot persist resume binding: node bind-missing does not exist', 'ok', 'ok', 'ok']);

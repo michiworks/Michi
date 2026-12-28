@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { TREE_PATCH_FIELDS, WORKSPACE_PATCH_FIELDS, WORKSPACE_SETTINGS_PATCH_FIELDS } from 'michi-shared';
 import type { ChatNodeState, Project, Tree } from './chatTypes';
-import { rebaseOnAdoption } from './structureAdoption';
+import { rebaseOnAdoption, TREE_ADOPTED_FIELDS, WORKSPACE_ADOPTED_FIELDS } from './structureAdoption';
 
 const tree = (id: string, extra: Partial<Tree> = {}): Tree => ({ id, rootNodeId: `${id}-root`, createdAt: 1, lastActiveAt: 1, ...extra });
 const node = (nodeId: string, extra: Partial<ChatNodeState> = {}): ChatNodeState => ({
@@ -9,6 +10,21 @@ const node = (nodeId: string, extra: Partial<ChatNodeState> = {}): ChatNodeState
 const project = (extra: Partial<Project> = {}): Project => ({
   id: 'ws', name: 'Before', chatIds: ['a', 'b'], edges: [{ source: 'a', target: 'b' }], createdAt: 1,
   trees: [tree('t1'), tree('t2')], activeTreeId: 't1', ...extra,
+});
+
+describe('what a window writes, other windows take over', () => {
+  /** Written but never taken over, and why. */
+  const NOT_ADOPTED: Record<string, string> = {
+    active_tree_id: 'each window keeps its own open tree',
+  };
+
+  it('every field of a workspace and tree patch is adopted, or named here with its reason', () => {
+    const written = [...WORKSPACE_PATCH_FIELDS.filter((field) => field !== 'settings'), ...WORKSPACE_SETTINGS_PATCH_FIELDS];
+    const adopted = new Set<string>(WORKSPACE_ADOPTED_FIELDS.map(([, field]) => field));
+    expect(written.filter((field) => !adopted.has(field))).toEqual(Object.keys(NOT_ADOPTED));
+    const adoptedOfTree = new Set<string>(TREE_ADOPTED_FIELDS.map(([, field]) => field));
+    expect(TREE_PATCH_FIELDS.filter((field) => !adoptedOfTree.has(field))).toEqual([]);
+  });
 });
 
 describe('rebaseOnAdoption', () => {

@@ -331,7 +331,7 @@ when the connection comes up, a second after you change one, and every two
 minutes while connected, and the newer change of each setting wins. Syncing
 uses an open tunnel or a Direct URL and never opens SSH by itself. Shared
 settings include appearance, phone text size, notifications, follow-ups,
-Digest, **Dictation language** and **Your instructions**. Settings tied to
+**Dictation language** and **Your instructions**. Settings tied to
 one machine stay there, such as pane widths, notification sounds, **Open links
 in**, Trash retention, Agent Runs, Workflows and Claude Code
 Mode switches, and the Claude subagent and cache settings. The default
@@ -486,7 +486,7 @@ proxy, which adds the token server-side.
 
 - Local workspaces use the bundled backend as before.
 - Remote workspaces use the selected remote backend for persistence, sessions,
-  messages, SSE replay, files, uploads, digests, search, and agent settings.
+  messages, SSE replay, files, uploads, search, and agent settings.
 - The app keeps one background event subscription per connected backend, so
   local and remote self-initiated turns can run together.
 - Closing or reloading the app detaches its SSE subscribers and stops any local
@@ -530,7 +530,7 @@ connection is edited or removed, and every copy is cleared on sign-out.
 
 Remote trees initially fetch the newest 15 messages per node. **Load older
 messages** reads the preceding page and keeps the reader's position. Sending,
-retrying, editing, digest generation and export fetch any required missing
+retrying, editing and export fetch any required missing
 history before using it as full context. Older servers that do not support
 pagination continue to return complete history. Deploy the updated remote
 backend as well as the desktop client to get the smaller initial payload.

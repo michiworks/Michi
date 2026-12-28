@@ -118,6 +118,9 @@ const config: KnipConfig = {
     // parseAgentRunEventV1 checks every type through Object.values(AgentRunEventType),
     // which knip does not count as a use of each member.
     'shared/src/agentRuns.ts': ['enumMembers'],
+    // Their only callers are optional integrations this repository does not carry.
+    'backend/src/agents/runtimeSwitches.ts': ['exports'],
+    'backend/src/services/companion/itemVersion.ts': ['exports'],
   },
   ignoreExportsUsedInFile: true,
   includeEntryExports: false,

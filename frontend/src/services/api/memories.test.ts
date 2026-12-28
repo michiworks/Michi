@@ -56,6 +56,16 @@ describe('memory REST client', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ scope: 'workspace', workspaceId: 'ws-1', status: 'active,pending', q: 'spaces', cursor: 'c1', limit: '50' });
   });
 
+  it('changes a remote memory on its own machine, by that machine’s id, and names it here as it was', async () => {
+    const id = 'remote:dev:mem-1';
+    answer(200, { memory: RECORD });
+    expect((await updateMemory(id, { body: 'use tabs', expectedVersion: 3 })).id).toBe(id);
+    expect(lastCall().url.pathname).toMatch(/\/backend-connections\/dev\/proxy\/memories\/mem-1$/);
+    answer(204);
+    await deleteMemory(id, 3);
+    expect(lastCall().url.pathname).toMatch(/\/backend-connections\/dev\/proxy\/memories\/mem-1$/);
+  });
+
   it('reads an answer of another shape, or a bare 404, as a backend without Memory', async () => {
     answer(200, { __unmocked: '/memories' });
     const shape = await listMemories().catch((error: unknown) => error);

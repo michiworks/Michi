@@ -31,6 +31,7 @@ import { deferredComponent } from '../../deferredComponent';
 import { SettingsEmpty, SettingsSkeleton } from '../pages/settings/SettingsStatus';
 import { HistoryCount } from '../pages/settings/HistoryCount';
 import { usePageTrash } from '../pages/settings/HistoryList';
+import { useMemoryLearningStopped } from '../pages/settings/useMemoryLearningRead';
 import { frameDeadline } from '../../../lib/frameDeadline';
 import '../pages/Settings.css';
 import './rail.css';
@@ -135,7 +136,7 @@ function findSetting(root: HTMLElement, label: string): HTMLElement | null {
 export type SettingsLevel = 'menu' | 'section';
 
 /** The desktop window's navigation: search, then every page in its group. */
-function WindowNav({ page, pages, name, query, onQuery, onOpen, onSubmit, history, metaAgentAlert, searchRef }: {
+function WindowNav({ page, pages, name, query, onQuery, onOpen, onSubmit, history, metaAgentAlert, memoryStopped, searchRef }: {
   page: SettingsPage;
   pages: readonly SettingsPage[];
   /** The agent's name: Settings › <name>'s label. */
@@ -147,14 +148,17 @@ function WindowNav({ page, pages, name, query, onQuery, onOpen, onSubmit, histor
   history: { trash: number; archived: number };
   /** Pages upkeep needs attention: Settings › <name> shows the red dot. */
   metaAgentAlert: boolean;
+  /** Learning from conversations stopped: Memory shows the waiting-colour dot. */
+  memoryStopped: boolean;
   searchRef: React.RefObject<HTMLInputElement | null>;
 }) {
   const signedIn = !!useAuthSession()?.user;
   const machineIssue = useBackendConnections().some((connection) => connection.id !== LOCAL_BACKEND_CONNECTION_ID && connection.tunnelStatus === 'error');
   const baseId = useId();
-  const alert: Partial<Record<SettingsPage, string>> = {
-    ...(metaAgentAlert ? { companion: 'needs attention' } : {}),
-    ...(machineIssue ? { machines: 'connection issue' } : {}),
+  const alert: Partial<Record<SettingsPage, { says: string; tone?: 'waiting' }>> = {
+    ...(metaAgentAlert ? { companion: { says: 'needs attention' } } : {}),
+    ...(memoryStopped ? { memory: { says: 'learning stopped', tone: 'waiting' } } : {}),
+    ...(machineIssue ? { machines: { says: 'connection issue' } } : {}),
   };
   return (
     <nav className="settings-window__nav term-scrollbar" aria-label="Settings sections">
@@ -185,12 +189,12 @@ function WindowNav({ page, pages, name, query, onQuery, onOpen, onSubmit, histor
             const countId = `${headingId}-${item}`;
             return <button key={item} type="button" className="settings-window__item"
               aria-current={item === page && !query ? 'page' : undefined}
-              aria-label={status ? `${label}, ${status}` : undefined}
+              aria-label={status ? `${label}, ${status.says}` : undefined}
               aria-describedby={count ? countId : undefined}
               onClick={() => onOpen(item)}>
               <Icon aria-hidden="true" /><span>{label}</span>
               {count > 0 && <em id={countId} aria-label={String(count)} aria-hidden="true"><HistoryCount value={count} transferredFrom={history.archived} /></em>}
-              {status && <i className="settings-window__alert" aria-hidden="true" />}
+              {status && <i className="settings-window__alert" data-tone={status.tone} aria-hidden="true" />}
             </button>;
           })}
         </div>;
@@ -259,6 +263,7 @@ export default function SettingsMain({ page: requestedPage, onPageChange, worksp
   const scriptWorkflows = useWorkflowsSettingsShown();
   const history = useHistoryCounts();
   const metaAgentAlert = useMetaAgentSettingsAlert();
+  const memoryStopped = useMemoryLearningStopped();
   const name = useCompanionName();
   const label = settingsPageLabel(page, name);
   const contentId = useId();
@@ -415,7 +420,7 @@ export default function SettingsMain({ page: requestedPage, onPageChange, worksp
       key={`${page}:${target?.seq ?? 0}`} data-entrance={stacked && view === 'section' && tappedPage.current === page && !target || undefined}>
       {/* The heading keeps its place as an action comes and goes, so focus on it stays. */}
       {!titled && <div className="settings-titlebar" data-action={action || closeButton ? '' : undefined}>{heading}
-        {action && <Button variant="primary" onClick={action.onClick}>{action.icon && <action.icon aria-hidden="true" />}{action.label}</Button>}
+        {action && <Button onClick={action.onClick}>{action.icon && <action.icon aria-hidden="true" />}{action.label}</Button>}
         {closeButton}
       </div>}
       <SettingsTargetContext.Provider value={target?.label ?? null}>
@@ -439,7 +444,7 @@ export default function SettingsMain({ page: requestedPage, onPageChange, worksp
       <div className="terminal-settings terminal-settings--drawer" onClickCapture={captureClick} onKeyDownCapture={captureKey} data-page={page} data-cards="" data-stacked="" data-view={view}>
         <div className="terminal-settings-layout">
           <aside className="terminal-settings-sidebar term-scrollbar">
-            <PhoneSettingsMenu name={name} onOpen={(next, tapped) => openPage(next, undefined, tapped)} metaAgentAlert={metaAgentAlert} rowRef={setRowRef}
+            <PhoneSettingsMenu name={name} onOpen={(next, tapped) => openPage(next, undefined, tapped)} metaAgentAlert={metaAgentAlert} memoryStopped={memoryStopped} rowRef={setRowRef}
               history={workspaceReady ? history : { trash: 0, archived: 0 }} />
           </aside>
           {content}
@@ -455,7 +460,7 @@ export default function SettingsMain({ page: requestedPage, onPageChange, worksp
           {(searching || titled) && closeButton}
           <WindowNav page={page} pages={windowPages} name={name} query={query} onQuery={setQuery} onOpen={(next) => openPage(next)}
             onSubmit={() => { if (results[0]) pick(results[0]); }}
-            history={workspaceReady ? history : { trash: 0, archived: 0 }} metaAgentAlert={metaAgentAlert} searchRef={searchRef} />
+            history={workspaceReady ? history : { trash: 0, archived: 0 }} metaAgentAlert={metaAgentAlert} memoryStopped={memoryStopped} searchRef={searchRef} />
           {searching ? <SearchResults onClear={() => { setQuery(''); searchRef.current?.focus(); }} query={query} results={results} onPick={pick} /> : content}
         </div>
         {/* Beside the window, outside its edge; drawn only while something is in it. Inside the

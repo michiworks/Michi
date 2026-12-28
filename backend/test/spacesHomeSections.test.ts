@@ -20,7 +20,7 @@ import { oweWake, settleWake } from '../src/services/wakes/wakeStore';
 import { seedConversation, type SeedTurn } from './helpers/homeConversations';
 import { applyWorkspaceCommands } from '../src/services/domainCommands';
 import { oneValueChange, spaceActivity } from '../src/services/pages/homeActivity';
-import { createProgressCard, dismissProgressCard, listHomeProgressCards } from '../src/services/pages/progressCards';
+import { recordStartedConversation } from '../src/services/pages/startedConversations';
 
 const OWNER = LOCAL_AGENT_OWNER_ID;
 let dir: string;
@@ -128,34 +128,26 @@ test('an early-ended last turn is Just done, never waiting or stalled; the row s
   assert.equal(read(undefined, NOW - DAY).done.total, 2, 'one that ended before the last look is in no section');
 });
 
-test('how the latest turn ended reads the same on Home rows, thread cards and progress cards', () => {
-  const page = createPage({ workspaceId: 'ws', ownerUserId: OWNER, title: 'Release', now: 1 });
-  // [turn, Home section and row, thread card state and summary, progress card status and error]
-  const cases: Array<[Pick<SeedTurn, 'status' | 'stopReason' | 'error'>, [string | null, string], [string, string], [string, string | null]]> = [
-    [{ status: 'completed', stopReason: 'end_turn' }, ['done', 'All set.'], ['done', 'All set.'], ['done', null]],
-    [{ status: 'completed', stopReason: 'max_tokens' }, ['done', 'Stopped early: it reached its output limit'],
-      ['done', 'Stopped early: it reached its output limit'], ['failed', 'The reply reached its length limit before it finished.']],
-    [{ status: 'completed', stopReason: 'max_turn_requests' }, ['done', 'Stopped early: it reached its step limit'],
-      ['done', 'Stopped early: it reached its step limit'], ['failed', 'The chat reached its step limit before it finished.']],
-    [{ status: 'completed', stopReason: 'refusal' }, ['done', 'Stopped: the agent declined to continue'],
-      ['done', 'Stopped: the agent declined to continue'], ['failed', 'The model declined to continue.']],
-    [{ status: 'cancelled', stopReason: 'cancelled' }, [null, ''], ['done', 'Stopped before it finished'], ['cancelled', null]],
-    [{ status: 'error', error: 'backend_restarted' }, ['waiting', 'Interrupted: Michi stopped while it was running'],
-      ['waiting', 'Interrupted: Michi stopped while it was running'], ['failed', 'Michi stopped while it was running.']],
-    [{ status: 'error', error: '\nboom\n  at stack' }, ['waiting', 'Failed: boom'], ['waiting', 'Failed: boom'], ['failed', 'boom']],
+test('how the latest turn ended reads the same on Home rows and thread cards', () => {
+  // [turn, Home section and row, thread card state and summary]
+  const cases: Array<[Pick<SeedTurn, 'status' | 'stopReason' | 'error'>, [string | null, string], [string, string]]> = [
+    [{ status: 'completed', stopReason: 'end_turn' }, ['done', 'All set.'], ['done', 'All set.']],
+    [{ status: 'completed', stopReason: 'max_tokens' }, ['done', 'Stopped early: it reached its output limit'], ['done', 'Stopped early: it reached its output limit']],
+    [{ status: 'completed', stopReason: 'max_turn_requests' }, ['done', 'Stopped early: it reached its step limit'], ['done', 'Stopped early: it reached its step limit']],
+    [{ status: 'completed', stopReason: 'refusal' }, ['done', 'Stopped: the agent declined to continue'], ['done', 'Stopped: the agent declined to continue']],
+    [{ status: 'cancelled', stopReason: 'cancelled' }, [null, ''], ['done', 'Stopped before it finished']],
+    [{ status: 'error', error: 'backend_restarted' }, ['waiting', 'Interrupted: Michi stopped while it was running'], ['waiting', 'Interrupted: Michi stopped while it was running']],
+    [{ status: 'error', error: '\nboom\n  at stack' }, ['waiting', 'Failed: boom'], ['waiting', 'Failed: boom']],
   ];
-  for (const [turn, home, thread, card] of cases) {
+  for (const [turn, home, thread] of cases) {
     const nodeId = chat({ ...turn, reply: 'All set.', startedAt: NOW - 5_000 });
-    createProgressCard({ ownerUserId: OWNER, threadNodeId: nodeId, startedFromPageId: page.id, now: NOW - 6_000 });
     const sections = read();
     const section = (['waiting', 'stalled', 'done'] as const).find((key) => ids(sections[key]).includes(nodeId)) ?? null;
     const row = section ? sections[section].items.find((item) => item.id === `conversation:${nodeId}`)!.summary : '';
     const [threadCard] = threadCards({ ownerUserId: OWNER, workspaceId: 'ws', nodeIds: [nodeId], now: NOW });
-    const progress = listHomeProgressCards(OWNER, NOW).find((item) => item.threadNodeId === nodeId)!;
     const label = JSON.stringify(turn);
     assert.deepEqual([section, row], home, `Home: ${label}`);
     assert.deepEqual([threadCard!.state, threadCard!.summary], thread, `thread card: ${label}`);
-    assert.deepEqual([progress.status, progress.error], card, `progress card: ${label}`);
   }
 });
 
@@ -424,7 +416,7 @@ test('chatHubLiveWait reads the pending permission or question of an active turn
   assert.deepEqual(chatHubLiveWait(hub(observation(true), { title: 'Run tests' }, null), 'n'), { kind: 'approval', text: 'Run tests' });
   assert.deepEqual(chatHubLiveWait(hub(observation(true), null, { questions: [{ question: 'Which?' }] }), 'n'), { kind: 'question', text: 'Which?' });
   assert.deepEqual(chatHubLiveWait(hub(observation(true), null, { questions: [{ question: '', header: 'Branch?' }] }), 'n'), { kind: 'question', text: 'Branch?' },
-    'a question without text is named by its header, as progress cards and send_to_thread name it');
+    'a question without text is named by its header, as send_to_thread names it');
   assert.equal(chatHubLiveWait(hub(observation(false), null, null), 'n'), null);
   assert.equal(chatHubLiveWait(hub(observation(true, 'ended'), { title: 'x' }, null), 'n'), null);
   assert.equal(chatHubLiveWait(hub(null, null, null), 'n'), null);
@@ -463,7 +455,7 @@ test('a workspace hidden from Spaces leaves Waiting, its counts and Space activi
   const page = createPage({ workspaceId: 'ws-2', ownerUserId: OWNER, title: 'Notes', now: 1 });
   const changeId = propose(page.id, 'ws-2', OWNER, 'Agent idea', 2_000);
   getDb().prepare("INSERT INTO nodes(id,workspace_id,kind,title,status) VALUES ('started','ws-2','chat','Follow-up','idle')").run();
-  createProgressCard({ ownerUserId: OWNER, threadNodeId: 'started', startedFromPageId: page.id, now: 2_100 });
+  recordStartedConversation({ ownerUserId: OWNER, threadNodeId: 'started', startedFromPageId: page.id, now: 2_100 });
   const shown = () => {
     const { waiting, byWorkspace } = homeSections({ ownerUserId: OWNER, now: 3_000, since: LONG_AGO });
     return { waiting: ids(waiting).includes(`change:${changeId}`), counted: 'ws-2' in (byWorkspace ?? {}),
@@ -479,7 +471,7 @@ test('a workspace hidden from Spaces leaves Waiting, its counts and Space activi
 test('a conversation started from a page leaves Space activity with its archived workspace, as the page changes do', () => {
   const page = createPage({ workspaceId: 'ws-2', ownerUserId: OWNER, title: 'Notes', now: 1 });
   getDb().prepare("INSERT INTO nodes(id,workspace_id,kind,title,status) VALUES ('started','ws-2','chat','Follow-up','idle')").run();
-  createProgressCard({ ownerUserId: OWNER, threadNodeId: 'started', startedFromPageId: page.id, now: 150 });
+  recordStartedConversation({ ownerUserId: OWNER, threadNodeId: 'started', startedFromPageId: page.id, now: 150 });
   assert.deepEqual(spaceActivity(OWNER).map((item) => item.kind), ['conversation']);
   getDb().prepare("UPDATE workspaces SET archived_at=5 WHERE id='ws-2'").run();
   assert.deepEqual(spaceActivity(OWNER), []);
@@ -536,8 +528,8 @@ test('Space activity groups page changes by write, adds conversations started fr
     { op: 'insert', after: null, block: { type: 'callout', title: 'Note', text: 'Agent added this' } },
   ] });
   getDb().prepare("INSERT INTO nodes(id,workspace_id,kind,title,status) VALUES ('started','ws-2','chat','Rollback run','idle')").run();
-  createProgressCard({ ownerUserId: OWNER, threadNodeId: 'started', startedFromPageId: page.id, now: 150 });
-  dismissProgressCard(OWNER, 'started', 160);
+  recordStartedConversation({ ownerUserId: OWNER, threadNodeId: 'started', startedFromPageId: page.id, now: 150 });
+  getDb().prepare('UPDATE page_progress_cards SET dismissed_at=160 WHERE thread_node_id=?').run('started');
   const foreign = createPage({ workspaceId: 'ws-x', ownerUserId: 'someone-else', title: 'Hidden' });
   applyUserPageEdits({ pageId: foreign.id, ownerUserId: 'someone-else', revision: foreign.revision, now: 300, ops: [
     { op: 'update', id: foreign.blocks[0]!.id, expectRev: foreign.blocks[0]!.rev, block: { type: 'markdown', text: 'x' } },

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IDEMPOTENCY_KEY_HEADER } from 'michi-shared';
-import { AgentRunActionApiError, openAgentRunAsChat, settleAgentRunChanges } from './agentRunActions';
+import { AgentRunActionApiError, getAgentRunChanges, openAgentRunAsChat } from './agentRunActions';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -27,6 +27,17 @@ describe('Agent Run action API', () => {
     expect(request.headers.get(IDEMPOTENCY_KEY_HEADER)).toBe('op-1');
   });
 
+  it('names a remote Run\'s chat as this window does, and sends the backend its own workspace id', async () => {
+    // useOpenRunAsChat shows the chat by these ids as they are (backendFetch maps both ways).
+    const fetch = answer(201, { version: 1, runId: 'run-1', workspaceId: 'ws', nodeId: 'node-9', treeId: 'tree-1', parentNodeId: 'node-1', created: true });
+    await expect(openAgentRunAsChat({ backendConnectionId: 'devbox', id: 'run-1' }, 'remote:devbox:ws', 'op-1')).resolves.toEqual({
+      version: 1, runId: 'run-1', workspaceId: 'remote:devbox:ws', nodeId: 'remote:devbox:node-9', treeId: 'remote:devbox:tree-1',
+      parentNodeId: 'remote:devbox:node-1', created: true,
+    });
+    expect(String(fetch.mock.calls[0][0])).toContain('/backend-connections/devbox/proxy/agent-runs/run-1/open-as-chat');
+    expect(sent(fetch).body).toEqual({ version: 1, workspaceId: 'ws' });
+  });
+
   it('refuses a reply that names no chat', async () => {
     answer(200, { version: 1, runId: 'run-1' });
     await expect(openAgentRunAsChat(identity, 'ws', 'op-1')).rejects.toThrow('malformed response');
@@ -49,12 +60,9 @@ describe('Agent Run action API', () => {
     await expect(openAgentRunAsChat(identity, 'ws', 'op-1')).rejects.toMatchObject({ code: 'request_failed', message: 'openAgentRunAsChat failed: 502' });
   });
 
-  it('applies and discards a Run’s changes, and reads what became of them', async () => {
+  it('reads a Run’s changes and what became of them', async () => {
     const fetch = answer(200, { version: 1, runId: 'run-1', status: 'conflict', files: [{ path: 'a.ts', added: 2, removed: 1 }], conflicts: ['a.ts'] });
-    await expect(settleAgentRunChanges(identity, 'ws', 'apply')).resolves.toMatchObject({ status: 'conflict', conflicts: ['a.ts'] });
-    expect(sent(fetch)).toMatchObject({ path: '/agent-runs/run-1/apply', method: 'POST', body: { version: 1, workspaceId: 'ws' } });
-    const discard = answer(200, { version: 1, runId: 'run-1', status: 'discarded', files: [], conflicts: [] });
-    await expect(settleAgentRunChanges(identity, 'ws', 'discard')).resolves.toMatchObject({ status: 'discarded' });
-    expect(sent(discard).path).toBe('/agent-runs/run-1/discard');
+    await expect(getAgentRunChanges(identity, 'ws')).resolves.toMatchObject({ status: 'conflict', files: [{ path: 'a.ts', added: 2, removed: 1 }], conflicts: ['a.ts'] });
+    expect(String(fetch.mock.calls[0][0])).toMatch(/\/agent-runs\/run-1\/changes\?workspaceId=ws$/);
   });
 });

@@ -1,6 +1,6 @@
 /**
  * Writes to the store's nodes map that bypass dispatch (hydration, installs,
- * the structure feed, trash and restore, purges, moves, extraction, digests)
+ * the structure feed, trash and restore, purges, moves, extraction)
  * must move the structure version whenever they change what structural
  * readers read: a node appearing or going, or a STRUCTURAL_FIELDS value.
  * useStructuralSnapshot holds its map, and useStructuralSelector its value,
@@ -72,9 +72,6 @@ vi.mock('../services/api', () => ({
   cancelChat: () => Promise.resolve(),
 }));
 
-// A digest's generation never finishes here: the test only creates and deletes it.
-vi.mock('../services/digestApi', () => ({ streamDigest: () => new Promise(() => {}) }));
-
 import { ChatNodeStoreContext, ChatProvider, useChatActions, useChatStore } from './chatStore';
 import type { ChatNodeState } from './chatTypes';
 import { PrefsProvider } from './prefs';
@@ -104,12 +101,10 @@ const KNOWN_WRITES: Record<string, { count: number; covered: string }> = {
   'chatStore.tsx': { count: 2, covered: 'dispatch (chatReducers.structural.test.ts) and commitBackendInstall: install' },
   'workspacePersistence.ts': { count: 1, covered: 'hydration' },
   'useStructureSync.ts': { count: 1, covered: 'structure feed' },
-  'trashActions.ts': { count: 6, covered: 'trash, trim, archive, restore, lane move, purge' },
+  'trashActions.ts': { count: 2, covered: 'trash, trim, archive, restore, lane move, purge' },
   'extractNodeTree.ts': { count: 1, covered: 'extract' },
   'projectTreeActions.ts': { count: 2, covered: 'purge workspace, move thread' },
-  'digestOrchestration.ts': { count: 1, covered: 'delete digest' },
-  // Their own refs of a nodes map they are handed, not the store's.
-  'spaceConversations/watcher.ts': { count: 1, covered: 'not the store' },
+  // Its own ref of a nodes map it is handed, not the store's.
   'personWaitingBeacon.ts': { count: 1, covered: 'not the store' },
 };
 
@@ -230,10 +225,6 @@ describe('direct writes to the nodes map', () => {
 
     await write('extract', () => store().extractNodeTree('n4'), (nodes) => !nodes.n4.parentNodeId);
     await write('move thread', () => store().moveTreeToWorkspace('t2', 'ws-2'), (nodes) => nodes.n3.projectId === 'ws-2');
-
-    let digest = '';
-    await write('create digest', async () => { digest = await store().createDigest('ws-1', ['n1']); }, (nodes) => !!nodes[digest]);
-    await write('delete digest', () => store().deleteDigest(digest), (nodes) => !nodes[digest]);
 
     await write('purge workspace', () => store().purgeProject('ws-3'), (nodes) => !nodes.n30);
   });

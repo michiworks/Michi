@@ -8,4 +8,4 @@
 .mobile-access__url { display: block; overflow-wrap: anywhere; color: var(--term-accent-text); font-size: var(--fs-md); }
 .mobile-access__install code { font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .mobile-access .settings-row__select { max-width: 200px; text-overflow: ellipsis; }
-.mobile-access__install pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--term-alt); padding: 8px; }
+.mobile-access__install pre { white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--ui-radius); background: var(--settings-control); padding: 8px 12px; }

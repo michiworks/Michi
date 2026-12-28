@@ -31,7 +31,6 @@ vi.mock('../../state/chatStore', async () => {
     clearSelection: vi.fn(),
     openPane: vi.fn(),
     openPaneInTree: vi.fn(),
-    createDigest: vi.fn(),
     createMergedChat: vi.fn(),
     createThread: vi.fn(),
     activateTree: vi.fn(),
@@ -61,7 +60,6 @@ vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null,
   usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }),
 }));
-vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 
 const scrollIntoView = vi.fn();
 beforeEach(() => {

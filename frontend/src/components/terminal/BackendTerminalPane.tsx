@@ -70,7 +70,10 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
   const [focused, setFocused] = useState(false);
   // Mobile Safari does not resize the layout for its keyboard and pans only to
   // xterm's hidden textarea at the cursor: lift the key row above the keyboard.
-  const keyboardInset = useKeyboardInset(phone && focused);
+  // The room is the pane's own padding, so it is measured from the pane's bottom.
+  const paneRef = useRef<HTMLDivElement>(null);
+  const paneBottom = useCallback(() => paneRef.current?.getBoundingClientRect().bottom ?? window.innerHeight, []);
+  const keyboardInset = useKeyboardInset(phone && focused, paneBottom);
 
   const armCtrl = useCallback((armed: boolean) => { ctrlRef.current = armed; setCtrlArmed(armed); }, []);
 
@@ -227,7 +230,7 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
   const dot = status === 'ready' ? 'var(--term-digest)' : status === 'exited' ? 'var(--term-danger)' : status === 'reconnecting' ? 'var(--term-mauve)' : 'var(--term-muted)';
 
   return (
-    <div data-pane-id={item.id} data-pane-kind="terminal" data-terminal-status={status} className="terminal-pane" onMouseDown={() => focusPane(item.id)} style={keyboardInset ? { ...shellStyle, paddingBottom: keyboardInset } : shellStyle}>
+    <div ref={paneRef} data-pane-id={item.id} data-pane-kind="terminal" data-terminal-status={status} className="terminal-pane" onMouseDown={() => focusPane(item.id)} style={keyboardInset ? { ...shellStyle, paddingBottom: keyboardInset } : shellStyle}>
       <TerminalStatusHeader cwd={item.cwd ?? '~'} status={status} dot={dot} text={statusText ?? status} shared={live ? shared : null} />
       <div className="backend-terminal__body" data-dim={status === 'reconnecting' || undefined}>
         <div ref={hostRef} className="backend-terminal__host" aria-hidden={!live || undefined} />

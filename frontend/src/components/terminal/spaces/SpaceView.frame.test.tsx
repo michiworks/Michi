@@ -43,7 +43,7 @@ vi.mock('../../../services/api/pages', async (importOriginal) => ({
 vi.mock('../../../services/api/spacesHome', () => ({ fetchLayoutRules: vi.fn().mockResolvedValue([]), deleteLayoutRule: vi.fn() }));
 vi.mock('./NativeDatabase', () => ({ default: (props: Record<string, unknown>) => { state.databaseProps.push(props); return <div data-testid="database" />; } }));
 vi.mock('./MaintenanceStatus', () => ({ MaintenanceStatus: () => null }));
-vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null, PageProgressCards: () => null }));
+vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null }));
 
 import SpaceView, { spaceMetaLine } from './SpaceView';
 import { SpaceTopbarActions } from './SpaceTopbarActions';

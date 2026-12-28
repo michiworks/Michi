@@ -775,7 +775,7 @@ export function sameBackgroundWorkIndicator(a: BackgroundWorkIndicator | null, b
 
 /**
  * Chat nodes of a thread in tree order (root first, depth-first), skipping
- * deleted nodes and non-chat nodes (digests, artifacts).
+ * deleted nodes and non-chat nodes (legacy digests).
  */
 export function threadConversationIds(
   rootNodeId: string | null | undefined,

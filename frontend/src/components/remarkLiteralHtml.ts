@@ -4,7 +4,7 @@
  * `<<michi-input step="draft" …>>` as tags, and the sanitizer drops the ones
  * it does not know, so the words vanished ("Fix the <Button> component" read
  * "Fix the  component"). The only HTML a user message carries on purpose is
- * the mention chips highlightMentions writes; those stay. Code spans, code
+ * the mention chips createMentionHighlighter writes; those stay. Code spans, code
  * blocks and `<https://…>` autolinks are not HTML to the parser, so nothing
  * here touches them.
  */
@@ -15,7 +15,7 @@ interface MdastNode {
   children?: MdastNode[];
 }
 
-// highlightMentions' chip, its attribute values escaped.
+// createMentionHighlighter's chip, its attribute values escaped.
 const MENTION_CHIP_OPEN = /^<span class="mention-chip" data-mention="[^"<>]*" data-mention-kind="(?:node|context|page)"(?: data-(?:node|page)-id="[^"<>]*")?>$/;
 const SPAN_CLOSE = '</span>';
 // Where an HTML block sits: its text becomes a paragraph there.

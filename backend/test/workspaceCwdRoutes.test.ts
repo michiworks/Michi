@@ -6,7 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { setupDigestRoutes } from '../src/routes/digests';
 import { setupMichiRoutes } from '../src/routes/michi';
 import { ChatManager } from '../src/services/chatManager';
 import type { AgentSession, LoadAgentSessionOptions, NewAgentSessionOptions } from '../src/agents/types';
@@ -26,7 +25,6 @@ let warmed: string[];
 let discovered: string[];
 let loaded: LoadAgentSessionOptions[];
 let created: NewAgentSessionOptions[];
-let digestCwds: Array<string | undefined>;
 const catalog = { availableModes: [{ id: 'default', name: 'Default' }], defaultModeId: 'default' };
 
 beforeEach(async () => {
@@ -34,7 +32,7 @@ beforeEach(async () => {
   process.env.MICHI_DATA_DIR = directory;
   delete process.env.MICHI_CLOUD;
   closeDb(); initDb(); clearAllSessions();
-  warmed = []; discovered = []; loaded = []; created = []; digestCwds = [];
+  warmed = []; discovered = []; loaded = []; created = [];
   const runtime = { id: 'kiro', capabilities: { modes: true, warmSessions: true, nativeResume: false },
     warm: async (cwd: string) => { warmed.push(cwd); },
     async releaseSession() {},
@@ -54,14 +52,11 @@ beforeEach(async () => {
   const manager = { getRuntime: () => runtime, getModeCatalog: async (cwd: string) => {
     discovered.push(cwd); return catalog;
   }, resolvePrimaryAgentBinding: async () => null,
-  newChat: async (_parent: unknown, cwd?: string) => { digestCwds.push(cwd); return 'digest-chat'; },
-  async *sendMessage() { yield { kind: 'chunk', text: '# Digest' }; yield { kind: 'turn_end' }; },
   } as unknown as ChatManager;
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { Object.assign(req, { user: { id: req.header('x-user') ?? 'alice' } }); next(); });
   app.use('/api', setupMichiRoutes(manager));
-  app.use('/api', setupDigestRoutes(manager));
   server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
@@ -134,7 +129,6 @@ test('every route that takes a desktop folder refuses an unusable one with the s
     ['/workspaces/link-file', (cwd) => ({ cwd, sourcePath: file })],
     ['/chats', (cwd) => ({ cwd, workspaceId: 'ws', nodeId: 'node-a' })],
     ['/chats/node-a/load', (cwd) => ({ cwd, nodeId: 'node-a' })],
-    ['/digests/stream', (cwd) => ({ cwd, workspace: { name: 'W', createdAt: 1 }, rootTitle: 'T', nodes: [{ nodeId: 'node-a', depth: 0, messages: [] }] })],
   ];
   try {
     for (const [route, body] of routes) {
@@ -149,7 +143,7 @@ test('every route that takes a desktop folder refuses an unusable one with the s
   } finally {
     if (unusable.length > 3) fs.chmodSync(unusable[3][1], 0o700);
   }
-  assert.deepEqual([warmed, loaded, digestCwds], [[], [], []]);
+  assert.deepEqual([warmed, loaded], [[], []]);
   assert.equal(fs.existsSync(path.join(directory, '.contexts')), false);
 });
 
@@ -216,18 +210,6 @@ test('cloud requests retain owner isolation and derive cwd from the owned Worksp
   const expected = path.join(directory, 'user-cwds', 'alice', 'ws-ws');
   assert.deepEqual(warmed, [expected]);
   assert.deepEqual(discovered, [expected]);
-});
-
-test('a cloud digest runs in the sandbox of the owned Workspace, not a folder the request names', async () => {
-  enableCloud();
-  saveWorkspace('/ignored/client/path');
-  const body = { workspaceId: 'ws', cwd: directory, workspace: { name: 'W', cwd: directory, createdAt: 1 }, rootTitle: 'T',
-    nodes: [{ nodeId: 'node-a', depth: 0, messages: [] }] };
-  assert.equal((await post('/digests/stream', body, 'bob')).status, 404);
-  const response = await post('/digests/stream', body);
-  assert.equal(response.status, 200);
-  assert.match(await response.text(), /event: done/);
-  assert.deepEqual(digestCwds, [path.join(directory, 'user-cwds', 'alice', 'ws-ws')]);
 });
 
 test('cloud session reload derives cwd and Workspace from the owned node, not the request body', async () => {

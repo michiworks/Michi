@@ -32,8 +32,8 @@ import { createDatabase, createPage, getDatabase, getPage, listPages, listSpaces
 import { applyUserDatabaseEdits } from '../src/services/pages/databaseWrites';
 import { openTaskDatabase } from '../src/services/pages/taskDatabase';
 import { applyUserPageEdits } from '../src/services/pages/pageWrites';
-import { listPageProgressCards } from '../src/services/pages/progressCards';
 import { ensureSpacesHomePageId } from '../src/services/pages/homePages';
+import { startedConversations } from '../src/services/pages/startedConversations';
 
 const OWNER = LOCAL_AGENT_OWNER_ID;
 
@@ -478,7 +478,7 @@ describe('Meta agent chat window tools', () => {
     assert.equal(h.started[0].text, 'Run the transaction rollback tests\nand report failures.');
     assert.equal(h.started[0].displayText, h.started[0].text, 'the first message is a visible user message');
     assert.equal(h.started[0].userMetadata, undefined, 'an ordinary input, so conversation updates count it');
-    assert.deepEqual(listPageProgressCards(page.id, OWNER).map((card) => card.threadNodeId), [conversation.nodeId]);
+    assert.deepEqual(startedConversations(OWNER, 10).map(({ node: started }) => started.id), [conversation.nodeId], 'Space activity lists it under its page');
     // The agent follows what its own conversation started (DESIGN-v2 §4): worker reports and follow-ups.
     const delegation = getDelegation(conversation.nodeId)!;
     assert.deepEqual([delegation.workspaceId, delegation.title, delegation.state, delegation.origin, delegation.autoSend],

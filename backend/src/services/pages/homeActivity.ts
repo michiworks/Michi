@@ -5,7 +5,7 @@ import {
 import { getDb } from '../db';
 import { homeHiddenJoin, pageShownOnHome } from './homeVisibility';
 import { FIRST_LOOK_WINDOW_MS, blockLine, getSpacesHomeLook, parseJson, snapshotLine } from './homeSections';
-import { startedConversations } from './progressCards';
+import { startedConversations } from './startedConversations';
 import { checkinSourceResolver, companionActorOf, type CheckinSourceResolver } from './checkinSources';
 import { sourceNodeId } from './core';
 

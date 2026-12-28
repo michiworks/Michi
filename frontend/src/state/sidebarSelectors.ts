@@ -354,7 +354,7 @@ export function sortLiveProjects(
  * assistant `done` against the user's last view (see completionFacts.ts).
  * Focused node is treated as read (the focused-pane highlight already
  * tells the user "you are looking at this"; flashing unread on it is noise).
- * Digest nodes have their own unread model (see digest.ts) and are excluded.
+ * A legacy digest node is never unread.
  */
 export function isNodeUnread(
   node: ChatNodeState,
@@ -450,12 +450,12 @@ function projectUnreadCount(
 
 /**
  * A node every unread check above can find unread for some focus: a
- * visible conversation, not a digest, with an unseen completion. Trashed
+ * visible conversation with an unseen completion. Trashed
  * ones too (a thread's own root counts in treeHasUnread). The node status
  * index keeps these, so a workspace holding none of them skips the walk.
  */
 export function isUnreadCandidate(node: ChatNodeState): boolean {
-  return node.kind !== 'digest' && isVisibleConversationNode(node) && hasUnseenCompletion(node);
+  return isVisibleConversationNode(node) && hasUnseenCompletion(node);
 }
 
 /**

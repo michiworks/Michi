@@ -19,7 +19,6 @@ vi.mock('../../../state/pages/usePage', () => ({ usePage: () => ({
   page: { id: 'page-1', workspaceId: 'workspace-1', parentId: null, position: 0, title: 'Michi 0.9 发布', color: null, updatedAt: 1, updatedBy: 'user', pendingProposals: 0, helperNodeId: null, revision: 1, viewVersion: 1, blocks: [] },
   changes: [], status: 'ready', error: null, stale: false, refresh: vi.fn(), edit: vi.fn(), accept: vi.fn(), dismiss: vi.fn(), reopen: vi.fn(), revert: vi.fn(), redo: vi.fn(), revertBatch: vi.fn(),
 }) }));
-vi.mock('../../../state/pages/useSpacesHome', () => ({ useProgressCards: () => ({ data: [], status: 'ready', error: null, stale: false, refresh: vi.fn() }) }));
 vi.mock('../../../state/pages/useSpaces', () => ({ useSpaces: () => ({ spaces: [], status: 'ready', error: null, refresh: vi.fn() }) }));
 vi.mock('../../../state/pages/revealSource', () => ({ revealPageSource: vi.fn() }));
 vi.mock('../../../state/pages/pageEvents', () => ({ notifyPageChanged: vi.fn(), subscribePageChanges: vi.fn(() => () => {}) }));

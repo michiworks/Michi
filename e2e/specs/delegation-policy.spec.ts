@@ -127,10 +127,11 @@ test('a proposed delegation policy is confirmed from its card and shows in Setti
   const card = page.locator('[data-msg-id="d-answer"]').getByTestId('delegation-policy-card');
   await expect(card).toHaveAttribute('data-state', 'pending');
   await expect(card.getByTestId('delegation-rule')).toHaveCount(2);
-  await expect(card.locator('.dp-tag')).toHaveText(['Simple research', 'Simple exec']);
-  await expect(card.locator('.dp-model')).toHaveText(['GPT-6.1 Sol', 'GPT-6.1 Sol']);
-  await expect(card.locator('.dp-line').first().locator('.mm-pill')).toHaveText(['Extra high', 'Ultrafast', 'Read-only']);
-  await expect(card.locator('.dp-line').last().locator('.mm-pill')).toHaveText(['Extra high', 'Ultrafast', 'Git worktree']);
+  const rules = card.getByTestId('delegation-rule');
+  await expect(rules.locator('.seat__title')).toHaveText(['Simple research', 'Simple exec']);
+  await expect(rules.locator('.seat__second')).toHaveText(['GPT-6.1 Sol · Extra high · Ultrafast · Read-only', 'GPT-6.1 Sol · Extra high · Ultrafast · Git worktree']);
+  await rules.first().click();
+  await expect(card.getByText('One clear question, nothing to change')).toBeVisible();
   await expect(card.locator('.gmeta')).toHaveCount(0);
   await card.getByRole('button', { name: 'Save rules' }).click();
   await expect(card).toHaveAttribute('data-state', 'confirmed');
@@ -168,12 +169,14 @@ test('a proposed delegation policy is confirmed from its card and shows in Setti
   expect(errors).toEqual([]);
 });
 
-test('a proposal that changes the saved policy lists each change after a badge of one width', async ({ page }) => {
-  // The policy in force: one route changes, one is added, one is removed.
+test('a proposal that changes the saved policy says so on each rule, and lists the rest after a word of one width', async ({ page }) => {
+  // The policy in force: one route changes, one is added, one is removed; so do a profile no rule names and the limits.
   const current = {
     version: 1, scope: 'workspace', scopeId: 'd-ws', revision: 2, updatedAt: 2, ...POLICY,
     rules: [{ taskClass: 'simple_research', profile: 'codex-quick', access: 'worktree' }, { taskClass: 'review', profile: 'codex-quick', access: 'read_only' }],
+    limits: {},
   };
+  const proposed = { ...POLICY, profiles: { ...POLICY.profiles, big: { runtimeId: 'claude', reasoning: 'high' } } };
   const custom = async (route: Route): Promise<boolean> => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace(/^.*\/api/, '');
@@ -185,7 +188,7 @@ test('a proposal that changes the saved policy lists each change after a badge o
       });
     }
     if (path === '/agent/runtime-catalog') return json({ models: url.searchParams.get('runtime') === 'codex' ? [SOL] : [], providers: [], capabilities: CAPABILITIES });
-    if (path === '/delegation-policy-drafts/dp_1') return json({ draft: { ...draft('pending'), baseRevision: 2 }, current, inherited: null, hiddenRules: [] });
+    if (path === '/delegation-policy-drafts/dp_1') return json({ draft: { ...draft('pending'), policy: proposed, baseRevision: 2 }, current, inherited: null, hiddenRules: [] });
     if (path === '/delegation-policies-view/workspace/d-ws') return json(view(current));
     if (path === '/delegation-policies-view/user') return json(view(null));
     if (path === '/agents') return json({ definitions: [] });
@@ -198,8 +201,12 @@ test('a proposal that changes the saved policy lists each change after a badge o
   await page.goto('/');
   await openThreadFromSidebar(page, 'Sub-agents');
 
-  const changes = page.locator('[data-msg-id="d-answer"]').getByTestId('delegation-policy-card').locator('.dp-changes > li');
-  await expect(changes.locator('.gbadge')).toHaveText(['Changed', 'Added', 'Removed']);
+  const card = page.locator('[data-msg-id="d-answer"]').getByTestId('delegation-policy-card');
+  await expect(card.getByTestId('delegation-rule').locator('.seat__end')).toHaveText(['Changed', 'New']);
+  await card.getByTestId('delegation-rule').first().click();
+  await expect(card.getByText('Codex GPT-6.1 Sol · Extra high · Ultrafast · Git worktree', { exact: true })).toBeVisible();
+  const changes = card.locator('.dp-changes > li');
+  await expect(changes.locator('.gbadge')).toHaveText(['Removed', 'Added', 'Changed']);
   // "Removed" is the widest word: its badge holds it without pushing its line further right than the others.
   const lines = await changes.evaluateAll((items) => items.map((item) => {
     const badge = item.querySelector('.gbadge')!;

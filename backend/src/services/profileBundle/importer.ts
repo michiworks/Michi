@@ -6,7 +6,7 @@ import {
   isMemoryOrigin,
   isReasoningLevel,
   isValidSkillName,
-  MAINTENANCE_WATCH_LIMITS,
+  MAINTENANCE_INSTRUCTIONS_MAX_LENGTH,
   MEMORY_BODY_MAX_CHARS,
   MEMORY_KEYWORDS_MAX_COUNT,
   PROFILE_SECTION_IDS,
@@ -416,7 +416,7 @@ function planInstructions(payload: ProfilePayloadV1, owner: ProfileOwner, target
     const existing = existingFor(targets, item.workspaceRef);
     if (existing === undefined) { steps.push({ kind: 'skip', note: 'workspace_missing' }); continue; }
     const name = targets.get(item.workspaceRef)!.workspace.name;
-    const text = item.text.slice(0, MAINTENANCE_WATCH_LIMITS.workspaceInstructionsMaxLength);
+    const text = item.text.slice(0, MAINTENANCE_INSTRUCTIONS_MAX_LENGTH);
     const current = existing ? getDb().prepare('SELECT text FROM meta_agent_workspace_instructions WHERE workspace_id = ? AND owner_user_id = ?')
       .get(existing, owner.ownerUserId) as { text: string } | undefined : undefined;
     if (current && current.text === text) { steps.push({ kind: 'same', name }); continue; }

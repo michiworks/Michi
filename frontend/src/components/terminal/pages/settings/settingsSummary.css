@@ -1,0 +1,37 @@
+/* The picture at the top of a Settings page (SettingsSummary.tsx): how many
+   there are, and what they are made of, in the text colour's own shades. */
+.terminal-settings[data-cards] .settings-section[data-joined] + .settings-section { margin-top: 10px; }
+.terminal-settings[data-cards] .settings-summary__ground { position: relative; padding: 16px; }
+.terminal-settings[data-cards] .settings-section.settings-summary > .settings-section__body.settings-summary__ground > * { margin-block: 0; }
+.terminal-settings[data-cards] .settings-summary + .settings-history__lede { margin-top: 20px; }
+.settings-summary__name { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* As the block's button it covers the block, and its name stays unseen. */
+.settings-summary .settings-nav-row__button.settings-summary__name { inset: 0; width: 100%; height: 100%; clip-path: none; border-radius: var(--ui-radius); color: transparent; }
+.settings-summary__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--term-faint); }
+.settings-summary__total { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--term-muted); font-size: var(--fs-md); }
+.settings-summary__total > b { color: var(--term-fg); font-size: var(--fs-count); font-weight: 600; line-height: 38px; font-variant-numeric: tabular-nums; }
+.settings-summary__bar { display: flex; gap: 2px; height: 12px; margin: 12px 0 10px; overflow: hidden; border-radius: var(--ui-radius-sm); background: color-mix(in srgb, var(--term-fg) 6%, transparent); }
+.settings-summary__bar > i { flex: 0 1 0; min-width: 3px; border-radius: var(--ui-radius-sm); background: color-mix(in srgb, var(--term-fg) var(--ink), transparent); }
+.settings-summary__legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-md); line-height: 20px; }
+.settings-summary__legend > li { display: flex; align-items: center; min-width: 0; max-width: 100%; color: var(--term-fg); }
+.settings-summary__legend > li > i { flex: none; width: 8px; height: 8px; margin-right: 7px; border-radius: var(--ui-radius-sm); background: color-mix(in srgb, var(--term-fg) var(--ink), transparent); }
+.settings-summary__part { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-summary__count { margin-left: 5px; color: var(--term-muted); font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (pointer: fine) {
+  .terminal-settings[data-cards] .settings-summary__ground.settings-nav-row:hover { background: var(--settings-control); }
+}
+
+/* Workflows: each one's last run, in its outcome's colour and in words. */
+.wf-runs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.wf-runs > li { min-width: 0; font-size: var(--fs-md); line-height: 18px; }
+.wf-runs i { display: block; height: 12px; margin-bottom: 7px; border-radius: var(--ui-radius-sm); background: color-mix(in srgb, var(--term-fg) 10%, transparent); }
+.wf-runs [data-outcome='completed'] i { background: var(--term-digest); }
+.wf-runs [data-outcome='failed'] i { background: var(--term-danger); }
+.wf-runs [data-outcome='cancelled'] i { background: var(--term-mid); }
+.wf-runs__name { display: block; overflow: hidden; color: var(--term-fg); text-overflow: ellipsis; white-space: nowrap; }
+.wf-runs__word { color: var(--term-muted); }
+.wf-runs__more { align-self: center; color: var(--term-muted); }
+.terminal-settings[data-stacked] .wf-runs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* Skills: the block's place while the first listing is on its way. */
+.settings-summary__waiting { height: 114px; border-radius: var(--ui-radius); background: var(--settings-card); }

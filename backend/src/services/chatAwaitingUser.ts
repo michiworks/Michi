@@ -10,8 +10,8 @@ export interface ChatAwaitingUser {
 /**
  * The chat's unresolved approval, else its unanswered question, in this
  * process's ChatHub. ChatHub drops both when the turn ends, so only a running
- * turn has one. Read by the Spaces Home (chatHubLiveWait), progress cards
- * (chatHubLiveTurn) and send_to_thread (ThreadMessagingDeps.awaitingUser).
+ * turn has one. Read by the Spaces Home (chatHubLiveWait) and send_to_thread
+ * (ThreadMessagingDeps.awaitingUser).
  */
 export function chatHubAwaitingUser(hub: Pick<ChatHub, 'getPendingPermission' | 'getPendingUserInput'>, chatId: string): ChatAwaitingUser | null {
   const permission = hub.getPendingPermission(chatId);

@@ -136,15 +136,15 @@ for (const layout of LAYOUTS) {
         expect(await missed(card)).toEqual([]);
         // On touch, a tag or chip whose ::after grows its tap area reaches 40px (ST-21).
         if (touch) for (const { label, reach } of await grown(card)) expect(reach, label).toBeGreaterThanOrEqual(40);
-        // On touch, a row's own link (Retry, Replace model, Stop) is 40px too: its row makes the room.
-        if (touch) for (const { label, height } of await card.locator('.trow .line .linkbtn').evaluateAll((links) => links.map((el) => ({ label: (el.textContent ?? '').trim(), height: el.getBoundingClientRect().height })))) {
+        // On touch, a seat's own links (Retry, Replace model, a plan's context tag, an approval's Stop) are 40px too.
+        if (touch) for (const { label, height } of await card.locator('.mm-seat-foot :is(.linkbtn, .seat-link)').evaluateAll((links) => links.map((el) => ({ label: (el.textContent ?? '').trim(), height: el.getBoundingClientRect().height })))) {
           expect(height, label).toBeGreaterThanOrEqual(40);
         }
         const decided = all.filter((fit) => decisions.includes(fit.label));
         expect(decided.map((fit) => fit.label).sort()).toEqual([...decisions].sort());
         for (const fit of decided) expect(fit.height, fit.label).toBeGreaterThanOrEqual(touch ? 40 : 32);
         // A Compare plan's model names are whole on a phone too: nothing cut with an ellipsis.
-        const cut = await card.locator('[data-testid="mm-plan-row"] .who').evaluateAll((names) => names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+        const cut = await card.locator('[data-testid="mm-plan-row"] :is(.seat__title, .seat__sub)').evaluateAll((names) => names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
         expect(cut).toEqual([]);
       });
     }

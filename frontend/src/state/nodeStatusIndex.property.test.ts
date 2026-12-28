@@ -124,8 +124,6 @@ function randomAction(rand: () => number, world: World): ChatAction {
       { id: `${id}-u1`, role: 'user', text: 'q' } as ChatMessage,
       { id: `${id}-a1`, role: 'assistant', text: 'a', toolCalls: [], blocks: [] } as unknown as ChatMessage,
     ] } }),
-    () => ({ type: 'create-digest', nodeId: pick(IDS), projectId: pick(PROJECTS), sources: [] }),
-    () => ({ type: 'digest-generated', nodeId: id, content: 'sum', sourceFingerprints: {}, generatedAt: world.now }),
     () => ({ type: 'set-composer-draft', nodeId: id, draft: { value: 'typing', mentions: [] } }),
   ];
   return pick(kinds)() as ChatAction;

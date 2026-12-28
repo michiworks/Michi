@@ -204,7 +204,7 @@ export function registerSession(
 
 /**
  * Low-level lookup used by internal/runtime callers (parent-chain stitching,
- * digest generation, etc.). Does NOT enforce ownership — callers are trusted.
+ * etc.). Does NOT enforce ownership — callers are trusted.
  */
 export function getSession(chatId: string): AgentSession | undefined {
     return sessions().get(chatId);

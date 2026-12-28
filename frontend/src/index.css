@@ -56,6 +56,8 @@
   --fs-home-greeting: 34px;
   --fs-brand: 15px;  /* the top bar's wordmark alone (owner 2026-12-23) */
   --fs-palette: 17px;  /* the command palette's input alone (owner 2026-12-23) */
+  --fs-state: 20px;  /* Settings › Michi: what it is doing (owner 2026-12-24) */
+  --fs-count: 32px;  /* the number at the top of a Settings page (owner 2026-12-24) */
   --fs-6xl: 36px;  /* page hero titles (Agents, Manage) */
 
   /* Tracking: tight for display text. The two caps steps are for text set
@@ -4899,7 +4901,7 @@ ol.t-ctx-list,
   border-color: var(--term-mid) !important;
 }
 
-/* Bordered button — map / digest, retry, reset. */
+/* Bordered button — map, retry, reset. */
 .t-border-btn {
   cursor: pointer;
   transition: background var(--t-quick) var(--t-ease),
@@ -5511,6 +5513,7 @@ ol.t-ctx-list,
 }
 .shell-notice-icon-mark--ask { color: var(--term-waiting); }
 .shell-notice-icon-mark--interrupted { color: var(--term-mid); }
+.shell-notice-icon-mark--failed { color: var(--term-danger-text); }
 .shell-notice-count {
   flex-shrink: 0;
   font-family: var(--font-mono);
@@ -5519,6 +5522,7 @@ ol.t-ctx-list,
 }
 .shell-notice-count--ask { color: var(--term-waiting-text); }
 .shell-notice-count--interrupted { color: var(--term-mid); }
+.shell-notice-count--failed { color: var(--term-danger-text); }
 .shell-notice-spacer {
   flex: 1;
 }
@@ -6372,22 +6376,6 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
 }
 .ui-search--compact input {
   font-size: var(--fs-sm);
-}
-
-/* ── Framed field · .t-field-frame ───────────────────────────────────────────
-   A borderless field set in a frame of its own: a prompt row, a guidance box,
-   a run's steering box. The frame draws the ring while its field has keyboard
-   focus, so the field drops its own. A frame as wide as its dialog insets
-   the ring (--row), as rows do. */
-.t-field-frame > :is(input, select, textarea) {
-  outline: none;
-}
-.t-field-frame:has(> :is(input, select, textarea):focus-visible) {
-  outline: var(--focus-ring);
-  outline-offset: 1px;
-}
-.t-field-frame--row:has(> :is(input, select, textarea):focus-visible) {
-  outline-offset: -2px;
 }
 
 /* ── Shared drawer / modal scrim + panel classes ─────────────────────────────

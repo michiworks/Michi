@@ -34,14 +34,14 @@ describe('background SSE: bots_changed', () => {
       await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
       expect(reopened).toHaveBeenCalledTimes(1);
       expect(changed).toHaveBeenCalledTimes(1);
-      expect(changed).toHaveBeenCalledWith(work);
+      expect(changed).toHaveBeenCalledWith(work, 'local');
     } finally {
       stop();
       off();
     }
   });
 
-  it("ignores another machine's Bot frames: Bot mode reads only the backend serving this window", async () => {
+  it("hands on another machine's as well, saying whose they are and with its ids as this window names them", async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => sseResponse([frame({ change: 'bot', botId: 'b', workspaceId: 'w', at: 1 })])));
     const changed = vi.fn();
     const reopened = vi.fn();
@@ -50,8 +50,8 @@ describe('background SSE: bots_changed', () => {
     const stop = subscribeBackground(() => ({}), { onDisconnect: done }, 'devdesktop');
     try {
       await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
-      expect(changed).not.toHaveBeenCalled();
-      expect(reopened).not.toHaveBeenCalled();
+      expect(changed.mock.calls).toEqual([[{ change: 'bot', botId: 'remote:devdesktop:b', workspaceId: 'remote:devdesktop:w', at: 1 }, 'devdesktop']]);
+      expect(reopened.mock.calls).toEqual([['devdesktop']]);
     } finally {
       stop();
       off();

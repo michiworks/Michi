@@ -152,16 +152,16 @@ test('subagent and workflow cards open the Background work drawer; the pane badg
   // Workflow card under the launching message, live from the stream.
   const card = message.getByTestId('workflow-run-card');
   await expect(card).toContainText('Read probe');
-  // One row per stage; agent counts live in the drawer.
+  // A column per stage, a seat per agent.
   const stage = card.getByTestId('workflow-stage-row');
   await expect(stage).toHaveAttribute('data-mark', 'running');
-  await expect(card.getByTestId('workflow-now')).toHaveText('beta: Checking the beta marker');
+  await expect(card.getByTestId('workflow-stage-seat')).toHaveText([/Done: alpha$/, /In progress: beta$/]);
+  await card.getByRole('button', { name: 'In progress: beta' }).click();
+  await expect(card.getByTestId('workflow-now')).toHaveText('Checking the beta marker');
   await expect(card.getByTestId('workflow-now')).not.toContainText('Read beta.txt');
-  // The card carries no run controls. A stage opens in place to its agents,
+  // The card carries no run controls. A seat opens in place,
   // and from there the run opens in the drawer, not in a pane.
   await expect(card.getByRole('button', { name: /^(Stop|Pause) workflow/ })).toHaveCount(0);
-  await stage.click();
-  await expect(card.getByTestId('workflow-stage-agent')).toHaveCount(2);
   await card.getByRole('button', { name: 'Open in Background work' }).click();
   await expect(drawer).toBeVisible();
   await expect(page.getByTestId('workflow-run-pane')).toHaveCount(0);

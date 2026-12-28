@@ -92,7 +92,7 @@ export function buildBranchDocumentRows(
   const tree = buildTree(rootId, edges, (id) => !!nodes[id] && !nodes[id].deletedAt);
   return flattenTree(tree).flatMap((item) => {
     const node = nodes[item.nodeId];
-    if (!node || node.kind === 'digest' || !isSidebarConversationNode(node)) return [];
+    if (!node || !isSidebarConversationNode(node)) return [];
     const entries = node.branchOverviewEntries ?? [];
     const generated = entries.length > 0;
     return [{

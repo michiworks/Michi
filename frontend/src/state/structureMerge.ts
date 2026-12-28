@@ -1,4 +1,6 @@
-import { hydrateBackendWorkspaces } from './chatHydration';
+import type { TrashOperation } from 'michi-shared';
+import { hydrateBackendWorkspaces, type NodePlacement } from './chatHydration';
+import { applyTrashOperation } from './trashOperations';
 import { projectConnectionId } from '../config/backendConnections';
 import type { ChatNodeState, Project, ProjectEdge, Tree } from './chatTypes';
 import { isSystemWorkspace } from './assistant/systemWorkspace';
@@ -55,6 +57,8 @@ export const SERVER_OWNED_NODE_FIELDS = ['scheduledOnlyJobId', 'origin', 'origin
 
 /** Questions only the persistence layer can answer (see useWorkspacePersistence). */
 export interface StructureEditGuards {
+  /** This window's trims, deletions and restores a read begun then may not show, oldest first. */
+  trashOperationsSince(projectId: string, readStartedAt: number): readonly TrashOperation[];
   /** True when the store's value may be a local edit the backend had not confirmed when the read began. */
   workspaceFieldEdited(project: Project, field: WorkspaceGuardField, readStartedAt: number): boolean;
   treeFieldEdited(project: Project, tree: Tree, field: TreeGuardField, readStartedAt: number): boolean;
@@ -109,6 +113,9 @@ const ALL_TREE_FIELDS: readonly AdoptedTreeField[] = TREE_ADOPTED_FIELDS.map(([f
 const ALL_NODE_FIELDS: readonly AdoptedNodeField[] = [...NODE_ADOPTED_FIELDS.map(([field]) => field), 'projectId'];
 
 function sameValue(a: unknown, b: unknown): boolean {
+  // No folders and an empty folder list are the same row.
+  if (Array.isArray(a) && a.length === 0) a = undefined;
+  if (Array.isArray(b) && b.length === 0) b = undefined;
   if (a === b) return true;
   if (a && b && typeof a === 'object' && typeof b === 'object') return JSON.stringify(a) === JSON.stringify(b);
   return false;
@@ -154,6 +161,17 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
     complete && guards.heldByBackendBefore(entity, id, readStartedAt);
   const serverNodes = hydrated.nodes;
   const outlines = hydrated.outlines ?? {};
+  for (const server of [...servers.values()]) {
+    for (const operation of guards.trashOperationsSince(server.id, readStartedAt)) {
+      const applied = applyTrashOperation<ChatNodeState | NodePlacement>(servers.get(server.id)!, { ...outlines, ...serverNodes }, operation);
+      if (!applied) continue;
+      servers.set(server.id, applied.project);
+      for (const node of applied.changed) {
+        if (serverNodes[node.nodeId]) serverNodes[node.nodeId] = node as ChatNodeState;
+        else outlines[node.nodeId] = node;
+      }
+    }
+  }
   let needsWholeRead = false;
   // Where the backend now holds what it was asked about.
   const serverTreeHome = new Map<string, string>();

@@ -25,6 +25,8 @@ const mockProject = {
   activeTreeId: 'tr1', artifacts: [], createdAt: 0,
 };
 const sendMessage = vi.fn();
+const machine = vi.hoisted(() => ({ connectionId: 'remote-1', name: 'Build box', remote: true, offline: false, connecting: false, reconnect: vi.fn() }));
+vi.mock('../../../../state/bots/botMachines', () => ({ useBotMachineOf: () => machine }));
 const readNode = (nodeId: string) => (nodeId === 'n1' ? mockNode : undefined);
 
 vi.mock('../../../../state/chatStore', async () => {
@@ -119,6 +121,7 @@ let scrolled: number[] = [];
 
 beforeEach(() => {
   scrolled = [];
+  Object.assign(machine, { offline: false, connecting: false });
   // jsdom has no scrollBy.
   HTMLElement.prototype.scrollBy = function scrollBy(to?: ScrollToOptions | number) { scrolled.push(typeof to === 'object' ? to.top ?? 0 : 0); } as HTMLElement['scrollBy'];
   resetWorkStoreForTests();
@@ -237,6 +240,24 @@ describe('BotConversation', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit' })); });
     expect(sendMessage.mock.calls.at(-1)?.slice(0, 2)).toEqual(['n1', 'No car']);
     expect(screen.queryByRole('button', { name: /^(Model|Permissions)/ })).toBeNull();
+  });
+
+  it('says its machine is offline where the composer was, in the talk and the raw view, and connects again from there', async () => {
+    talk([], []);
+    machine.offline = true;
+    for (const as of ['main', 'raw'] as const) {
+      machine.reconnect.mockClear();
+      await open({ as });
+      expect(await screen.findByText('Build box is offline')).toBeTruthy();
+      expect(screen.queryByPlaceholderText('Message Travel')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+      expect(machine.reconnect).toHaveBeenCalledTimes(1);
+      cleanup();
+      release();
+    }
+    machine.connecting = true;
+    await open();
+    expect(await screen.findByRole('button', { name: 'Connecting…' })).toBeTruthy();
   });
 
   it('has what happened since the last visit on top, in the talk only', async () => {

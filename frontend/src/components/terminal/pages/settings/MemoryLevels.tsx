@@ -109,7 +109,7 @@ function LevelHead({ backLabel, onBack, title, action }: { backLabel: string; on
 
 /** The page's Add memory: in the drawer's header on a phone, beside the title in the window. */
 function useAddAction(enabled: boolean, onAdd: () => void, ref: React.Ref<HTMLButtonElement>): React.ReactNode {
-  useSettingsHeaderAction(enabled ? 'Add memory' : null, onAdd, { short: 'Add', icon: PlusIcon });
+  useSettingsHeaderAction(enabled ? 'Add memory' : null, onAdd, { icon: PlusIcon });
   return enabled ? <Button ref={ref} variant="primary" onClick={onAdd}><PlusIcon aria-hidden="true" />Add memory</Button> : null;
 }
 

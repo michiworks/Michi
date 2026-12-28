@@ -48,7 +48,7 @@
 
 /* Chat's section labels are shared by every area; geometry comes from Sidebar.
    A phone's list of Bots lies outside it and has rail.css's edges, as its rows do.
-   Sentence case ("Pinned", "Projects"), like the rest of the sidebar's text. */
+   Sentence case ("Workspaces"), like the rest of the sidebar's text. */
 .sidebar-section-label,
 .area-side__section {
   position: relative;

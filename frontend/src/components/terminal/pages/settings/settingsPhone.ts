@@ -112,11 +112,10 @@ export function useSettingsPageTitle(taken: boolean): void {
 
 /**
  * A page's primary action, such as New skill: beside the page's title in the
- * window, and in the drawer's header on a phone (as `short`).
+ * window, and in the drawer's header on a phone.
  */
 export interface SettingsHeaderAction {
   label: string;
-  short?: string;
   icon?: IconComponent;
   onClick: () => void;
 }
@@ -124,12 +123,12 @@ export interface SettingsHeaderAction {
 export const SettingsHeaderActionContext = createContext<((action: SettingsHeaderAction | null) => void) | null>(null);
 
 /** Offers the action while `label` is set; null takes it away. */
-export function useSettingsHeaderAction(label: string | null, onClick: () => void, options: { short?: string; icon?: IconComponent } = {}): void {
+export function useSettingsHeaderAction(label: string | null, onClick: () => void, options: { icon?: IconComponent } = {}): void {
   const register = useContext(SettingsHeaderActionContext);
   const run = useRef(onClick);
   useLayoutEffect(() => { run.current = onClick; });
-  const { short, icon } = options;
-  const action = useMemo(() => label ? { label, short, icon, onClick: () => run.current() } : null, [label, short, icon]);
+  const { icon } = options;
+  const action = useMemo(() => label ? { label, icon, onClick: () => run.current() } : null, [label, icon]);
   useEffect(() => {
     if (!register || !action) return;
     register(action);

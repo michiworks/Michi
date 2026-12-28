@@ -34,7 +34,7 @@ vi.mock('../../state/chatStore', async importOriginal => {
   };
 });
 const menuProps = { title: 'root', titlePaneId: 'root', page: 'dashboard' as const, onNav: vi.fn(), workspaceControls: true,
-  digestEnabled: true, unreadDigest: true, artifactsAsPages: false, toggleArtifacts: vi.fn() };
+  artifactsAsPages: false, toggleArtifacts: vi.fn() };
 vi.mock('./backgroundWork/BackgroundWorkButton', () => ({ useBackgroundWorkIndicator: () => state.work }));
 beforeEach(() => {
   state.work = null;
@@ -291,9 +291,9 @@ describe('views and new panes', () => {
   const tiles = (list: HTMLElement) => Array.from(list.querySelectorAll('.mobile-pane-tiles button')).map(tile => tile.getAttribute('aria-label') ?? tile.textContent);
 
   it.each([
-    [{}, ['Review', 'Terminal', 'Artifacts', 'Digest']],
-    [{ digestEnabled: false, artifactsAsPages: true }, ['Review', 'Terminal', 'Pages']],
-  ])('offers Review, Terminal and Pages or Artifacts, then Digest only when it is on, and no Map (%o)', async (props, expected) => {
+    [{}, ['Review', 'Terminal', 'Artifacts']],
+    [{ artifactsAsPages: true }, ['Review', 'Terminal', 'Pages']],
+  ])('offers Review, Terminal and Pages or Artifacts, and no Map (%o)', async (props, expected) => {
     const { list } = await openMenu(props);
     expect(tiles(list)).toEqual(expected);
     expect(within(list).queryByRole('button', { name: 'Map' })).toBeNull();
@@ -346,7 +346,7 @@ describe('views and new panes', () => {
     hidden.unmount();
     state.electron = { listDirectory: vi.fn() };
     const { list, unmount } = await openMenu();
-    expect(tiles(list)).toEqual(['Review', 'Terminal', 'Files', 'Artifacts', 'Digest']);
+    expect(tiles(list)).toEqual(['Review', 'Terminal', 'Files', 'Artifacts']);
     fireEvent.click(within(list).getByRole('button', { name: 'Files' }));
     expect(state.launcher).toHaveBeenCalledTimes(1);
     expect(state.activate).toHaveBeenCalledWith('pane:launcher:1', 'files');

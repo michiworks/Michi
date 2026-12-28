@@ -5,7 +5,7 @@ import { isLiveUserWorkspace, isSystemWorkspace } from './systemWorkspace';
 /**
  * The user's workspace to come back to while the assistant's hidden one is
  * active (its conversation opened as a pane): New thread, Home and the
- * thread views (Overview, Map, Digest) return here instead of acting on, or
+ * thread views (Overview, Map) return here instead of acting on, or
  * showing, the assistant's workspace.
  */
 let remembered: string | null = null;

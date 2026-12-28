@@ -10,6 +10,7 @@ import { Button, Switch } from '../../../ui/controls';
 import { ACCENT_HUES, DARK_PALETTES, PALETTES, resolveAccent } from '../../tokens';
 import { Segmented } from '../../../ui/Segmented';
 import { Radio, type RadioOption } from './controls';
+import { DimFigure, PaneWidthPicker } from './PaneFigures';
 import { DIM_STRENGTH_MIN, dimStrength, rememberDimStrength, toggleFocusDim } from './focusDim';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { SETTINGS_PREVIEW_WIDTH, useSettingsAside, useSettingsAsideRoom, useSettingsLayout, useSettingsTarget } from './settingsPhone';
@@ -148,7 +149,7 @@ function AccentPicker({ value, onPick }: { value: string; onPick: (color: string
 }
 
 /** A slider and its value, for a row's control slot. */
-function Range({ id, value, min, max, step, unit = 'px', disabled, label, action, onChange }: {
+function Range({ id, value, min, max, step, unit = 'px', disabled, label, action, figure, onChange }: {
   id: string;
   value: number;
   min: number;
@@ -158,10 +159,13 @@ function Range({ id, value, min, max, step, unit = 'px', disabled, label, action
   disabled?: boolean;
   label?: string;
   action?: React.ReactNode;
+  /** What the value does, drawn before the slider. */
+  figure?: React.ReactNode;
   onChange: (value: number) => void;
 }) {
   return (
-    <div className="settings-range settings-range--row">
+    <div className="settings-range settings-range--row" data-figure={figure ? '' : undefined} data-action={action ? '' : undefined}>
+      {figure}
       <input id={id} disabled={disabled} aria-label={label} type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />
       <span className="settings-range__value">{value}{unit}</span>{action}
     </div>
@@ -212,11 +216,8 @@ export function AppearancePane() {
         <SettingsRow label="Palette" description="Pick the current palette again to reset its accent.">
           <PalettePicker value={prefs.terminalPalette} onPick={pickPalette} />
         </SettingsRow>
-        {/* Under its name on one line, as Palette's choices are. */}
-        <SettingsRow label="Accent">
-          <AccentPicker value={currentAccent}
-            onPick={(color) => setPref('terminalAccentOverrides', { ...prefs.terminalAccentOverrides, [prefs.terminalPalette]: color })} />
-        </SettingsRow>
+        <SettingsRow label="Accent" control={<AccentPicker value={currentAccent}
+          onPick={(color) => setPref('terminalAccentOverrides', { ...prefs.terminalAccentOverrides, [prefs.terminalPalette]: color })} />} />
       </SettingsSection>
 
       <SettingsSection title="Reading">
@@ -244,20 +245,17 @@ export function AppearancePane() {
             onChange={(on) => setPref('focusDim', toggleFocusDim(prefs.focusDim, on))} />} />
         <SettingsRow label="Dim strength" labelFor={`${id}-dim`} disabled={prefs.singlePageMode || !prefs.focusDim}
           control={<Range label="Dim strength" disabled={prefs.singlePageMode || !prefs.focusDim} id={`${id}-dim`} value={dimStrength(prefs.focusDim)} min={DIM_STRENGTH_MIN} max={100} step={5} unit="%"
+            figure={<DimFigure value={dimStrength(prefs.focusDim)} />}
             onChange={(value) => { rememberDimStrength(value); setPref('focusDim', value); }} />} />
-        <SettingsRow disabled={prefs.singlePageMode} reason={prefs.singlePageMode && "Off in single-page mode"} label="Pane width mode" labelFor={`${id}-width-mode`} description="Panes you resize keep their width."
-          control={<select id={`${id}-width-mode`} className="ui-select settings-row__select" value={prefs.paneWidthMode}
-            onChange={(event) => setPref('paneWidthMode', event.target.value as typeof prefs.paneWidthMode)}>
-            <option value="fixed">Fixed width</option>
-            <option value="half">Half viewport</option>
-            <option value="adaptive">Half at 2, fixed at 3+</option>
-          </select>} />
-        <SettingsRow disabled={prefs.singlePageMode} label="Default pane width" labelFor={`${id}-pane-width`} description="Applies to new panes."
+        <SettingsRow disabled={prefs.singlePageMode} reason={prefs.singlePageMode && "Off in single-page mode"} label="Pane width mode" labelId={`${id}-width-mode`} description="Panes you resize keep their width.">
+          <PaneWidthPicker labelledBy={`${id}-width-mode`} value={prefs.paneWidthMode} disabled={prefs.singlePageMode} onChange={(mode) => setPref('paneWidthMode', mode)} />
+        </SettingsRow>
+        <SettingsRow disabled={prefs.singlePageMode} label="Default pane width" labelFor={`${id}-pane-width`}
           control={<Range id={`${id}-pane-width`} value={prefs.defaultPaneWidth} min={360} max={1200} step={20}
             onChange={(value) => setPref('defaultPaneWidth', value)} />} />
       </SettingsSection>}
 
-      {/* Home's recommendations are in Settings › <name> › Pages, Digest in Experimental. */}
+      {/* Home's recommendations are in Settings › <name> › Pages. */}
 
       {/* Sidebar threads per workspace is intentionally hidden: the
           sidebarThreadLimit pref still sets how many threads a workspace row

@@ -85,7 +85,6 @@ vi.mock('./homeLinks', async (importOriginal) => ({
   openNewChatSheet: mocks.newChat,
   useSpacesSourceNav: () => ({ openExactSourcePopover: vi.fn(), openSourcePopover: vi.fn(), openConversationFromSpaces: mocks.openConversation }),
   NewChatSheetSlot: ({ scope }: { scope: unknown }) => <div data-testid="sheet-slot" data-scope={JSON.stringify(scope)} />,
-  PageProgressCards: ({ scope }: { scope: unknown }) => <div data-testid="progress-cards" data-scope={JSON.stringify(scope)} />,
 }));
 
 import WorkspaceHomeView, { workspaceConversations } from './WorkspaceHome';
@@ -188,17 +187,14 @@ describe('Workspace home', () => {
     expect(screen.queryByText(/Updated 12m/)).toBeNull();
   });
 
-  it('opens the new-chat sheet at the top of the page and lists this page’s progress cards under the source line', () => {
+  it('opens the new-chat sheet at the top of the page with its source line', () => {
     view();
     const doc = document.querySelector('.spaces-home__doc')!;
     const sheet = screen.getByTestId('sheet-slot');
     expect(doc.firstElementChild).toBe(sheet);
     const scope = { backendConnectionId: 'local', pageId: 'wh', workspaceId: 'ws-1', workspaceName: 'sample-notes', pageTitle: 'sample-notes' };
     expect(JSON.parse(sheet.getAttribute('data-scope')!)).toEqual(scope);
-    const cards = screen.getByTestId('progress-cards');
-    expect(JSON.parse(cards.getAttribute('data-scope')!)).toEqual(scope);
-    const sourceLine = screen.getByText(/From 38 conversations/).closest('.spaces-home-source')!;
-    expect(sourceLine.nextElementSibling).toBe(cards);
+
   });
 
   it('starts a conversation from a next step in the new-chat sheet, in that step’s workspace', () => {

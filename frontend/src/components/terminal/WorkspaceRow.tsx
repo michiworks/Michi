@@ -103,7 +103,7 @@ interface Props {
   project: Project;
   workspaceExpanded: boolean;
   activeProjectId: string | null;
-  /** False when the user has navigated to Map/Digest/etc. — used to surface
+  /** False when the user has navigated to Map etc. — used to surface
    *  a subtle "you're on this workspace, but not in chat" marker. */
   chatViewActive?: boolean;
   activeTreeId: string | null;
@@ -173,7 +173,7 @@ function WorkspaceRow({
   const prefetchIntent = useTreePrefetchIntent(project.trees.find((tree) => tree.id === project.activeTreeId)?.rootNodeId ?? null);
   const geom = sidebarRowGeom();
   const accent = workspaceAccent(project.id);
-  // When chat view is hidden (Map/Digest/etc.), surface a subtle marker on the
+  // When chat view is hidden (Map etc.), surface a subtle marker on the
   // active workspace row so the user knows which workspace context they're in.
   const isActiveWorkspaceAway = !chatViewActive && project.id === activeProjectId;
   // Trees whose root is soft-deleted live in Trash, not in the sidebar — they

@@ -222,6 +222,18 @@ const unique = (paths: readonly string[]) => [...new Set(paths)];
  * data folder, so each workspace there is denied entry by entry, but for its
  * `package.json`.
  */
+/**
+ * An entry Michi makes and removes again within seconds: a lock (`michi update`
+ * holds `remote-recovery.lock` while the new backend starts; a config write holds
+ * `config.json.lock`) or an atomic write's temporary file (`.tmp`, `.tmp-<pid>`).
+ * Codex's sandbox masks each denied path again for every command and stops when
+ * one is gone: `bwrap: Can't mkdir …/remote-recovery.lock: Read-only file system`
+ * failed every Run that resumed during an update (2026-12-24). A lock holds no
+ * secret, a temporary file only until its rename, and one made after the list was
+ * read was never on it, so these stay off the list.
+ */
+const TRANSIENT_ENTRY = /\.(lock|tmp)(-[^/]*)?$/;
+
 function denyAround(dir: string, keep: readonly string[]): string[] {
   const within = keep.filter((root) => isWithinRoot(root, dir));
   if (within.length === 0) return [dir];
@@ -231,7 +243,7 @@ function denyAround(dir: string, keep: readonly string[]): string[] {
   try { entries = fs.readdirSync(dir); } catch { /* nothing to split */ }
   const workspaces = npmWorkspaces(dir);
   for (const name of entries) {
-    if (name === 'package.json') continue;
+    if (name === 'package.json' || TRANSIENT_ENTRY.test(name)) continue;
     const child = path.join(dir, name);
     if (!within.some((root) => isWithinRoot(root, child))) denied.push(...(workspaces.has(name) ? denyAllButManifest(child) : [child]));
     else if (!within.includes(child)) denied.push(...denyAround(child, within));
@@ -254,7 +266,7 @@ function npmWorkspaces(dir: string): Set<string> {
 function denyAllButManifest(dir: string): string[] {
   try {
     if (!fs.lstatSync(dir).isDirectory()) return [dir];
-    return fs.readdirSync(dir).filter((name) => name !== 'package.json').map((name) => path.join(dir, name));
+    return fs.readdirSync(dir).filter((name) => name !== 'package.json' && !TRANSIENT_ENTRY.test(name)).map((name) => path.join(dir, name));
   } catch {
     return [dir];
   }

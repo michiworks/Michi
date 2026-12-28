@@ -138,25 +138,27 @@ export function ensureDurableGraphNode(
       throw new DomainError('not_found', 'workspace_not_found', 'workspace not found');
     }
 
-    saveWorkspace({
-      id: workspaceId,
-      name: input.workspace.name.trim() || 'Untitled',
-      cwd: input.workspace.cwd ?? null,
-      active_tree_id: input.workspace.activeTreeId ?? null,
-      created_at: input.workspace.createdAt,
-      updated_at: Date.now(),
-      settings: input.workspace.settings === undefined
-        ? existingWorkspace?.settings ?? null
-        : input.workspace.settings
-          ? JSON.stringify(input.workspace.settings)
-          : null,
-      deleted_at: existingWorkspace?.deleted_at ?? null,
-      archived_at: existingWorkspace?.archived_at ?? null,
-      pinned_at: existingWorkspace?.pinned_at ?? null,
-      backend: existingWorkspace?.backend ?? 'kiro',
-      owner_user_id: input.ownerUserId ?? existingWorkspace?.owner_user_id ?? null,
-      folders: existingWorkspace?.folders ?? null,
-    });
+    if (existingWorkspace) {
+      getDb().prepare(`UPDATE workspaces SET active_tree_id = ?, updated_at = ?,
+        owner_user_id = COALESCE(owner_user_id, ?) WHERE id = ?`)
+        .run(input.workspace.activeTreeId ?? null, Date.now(), input.ownerUserId ?? null, workspaceId);
+    } else {
+      saveWorkspace({
+        id: workspaceId,
+        name: input.workspace.name.trim() || 'Untitled',
+        cwd: input.workspace.cwd ?? null,
+        active_tree_id: input.workspace.activeTreeId ?? null,
+        created_at: input.workspace.createdAt,
+        updated_at: Date.now(),
+        settings: input.workspace.settings ? JSON.stringify(input.workspace.settings) : null,
+        deleted_at: null,
+        archived_at: null,
+        pinned_at: null,
+        backend: 'kiro',
+        owner_user_id: input.ownerUserId ?? null,
+        folders: null,
+      });
+    }
 
     let treeRow: TreeRow | null = null;
     if (input.tree) {
@@ -173,7 +175,7 @@ export function ensureDurableGraphNode(
       if (existingTree && existingTree.root_node_id !== input.tree.rootNodeId) {
         throw new DomainError('conflict', 'tree_identity_mismatch', `tree ${treeId} was replayed with a different root`);
       }
-      saveTree({
+      if (!existingTree) saveTree({
         id: treeId,
         workspace_id: workspaceId,
         root_node_id: requiredId(input.tree.rootNodeId, 'tree.rootNodeId'),

@@ -1,14 +1,17 @@
-import React, { useContext, useMemo, useRef, useState } from 'react';
+import React, { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, PresenceContext, motion } from 'motion/react';
 import type { ChatMessage } from '../../state/chatTypes';
-import { deriveDiffReceipt } from '../../lib/turnDiffReceipt';
+import { deriveDiffReceipt, type DiffFileEntry } from '../../lib/turnDiffReceipt';
 import { EASE } from '../../motion/tokens';
 import { Reveal } from './agentBlockMotion';
 import { TurningChevronRightIcon } from './icons';
 import { DiffModal } from './DiffModal';
+import { SeatMore } from './Seat';
 import { ReviewChatContext, useBoundReviewOpener } from './review/reviewChat';
 import { ToolPathRootsContext } from './AgentLineBlocks';
 import { shortPath } from './toolCallGrouping/toolStep';
+import './WorkRow.css';
+import './DiffReceipt.css';
 
 export interface DiffReceiptProps {
   /** The turn's final assistant message (tool calls live here). */
@@ -31,10 +34,38 @@ const RECEIPT_TO = {
 /** Keeps the receipt's margin inside the growing box, clipping or not. */
 const RECEIPT_GROW_STYLE: React.CSSProperties = { display: 'flow-root' };
 
+/** The files an opened receipt lists before "N more". */
+const FILES_SHOWN = 6;
+const SQUARES = 5;
+
+/** Five squares, shared between the lines added and removed: whole squares only, at least one for either that has lines. */
+function squares(added: number, removed: number): Array<'add' | 'del' | 'rest'> {
+  const share = (lines: number) => (lines > 0 ? Math.max(1, Math.floor((lines / (added + removed)) * SQUARES)) : 0);
+  const [add, del] = [share(added), share(removed)];
+  return Array.from({ length: SQUARES }, (_, i) => (i < add ? 'add' : i < add + del ? 'del' : 'rest'));
+}
+
+function FileRow({ file, label, onOpen }: { file: DiffFileEntry; label: string; onOpen: () => void }) {
+  return (
+    <button type="button" data-testid="diff-receipt-file" className="diff-receipt__file" onClick={onOpen} title={`show diff for ${file.path}`}>
+      <span className="diff-receipt__name">{label}</span>
+      {file.countsKnown && (
+        <>
+          <span className="diff-receipt__counts">+{file.added} −{file.removed}</span>
+          <span className="diff-receipt__bar" aria-hidden="true">
+            {squares(file.added, file.removed).map((kind, i) => <i key={i} data-kind={kind} />)}
+          </span>
+        </>
+      )}
+    </button>
+  );
+}
+
 /**
- * Turn diff receipt — a compact "N files changed (+X −Y)" chip rendered
- * below the last assistant message of a completed turn. Expands to a
- * per-file list; clicking a file opens a read-only unified-diff modal.
+ * Turn diff receipt — a compact "N files changed (+X −Y)" line rendered
+ * below the last assistant message of a completed turn. Opened, the line and
+ * its files stand on one raised ground (`.chat-ground`); clicking a file opens
+ * the chat's Review, or a read-only unified-diff modal.
  *
  * Renders nothing when the turn had no successful write/edit tool calls.
  * The caller gates on turn completion (status !== 'streaming').
@@ -42,7 +73,14 @@ const RECEIPT_GROW_STYLE: React.CSSProperties = { display: 'flow-root' };
 export function DiffReceipt({ message, workspaceId, enter = false }: DiffReceiptProps) {
   const receipt = useMemo(() => deriveDiffReceipt(message), [message]);
   const [expanded, setExpanded] = useState(false);
+  const [all, setAll] = useState(false);
   const openedByClickRef = useRef(false);
+  const restByClickRef = useRef(false);
+  const restRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (all && restByClickRef.current) restRef.current?.querySelector('button')?.focus({ preventScroll: true });
+    restByClickRef.current = false;
+  }, [all]);
   const [diffPath, setDiffPath] = useState<string | null>(null);
   // Decided once, so the element tree never changes under the receipt.
   const [grows] = useState(enter);
@@ -72,88 +110,49 @@ export function DiffReceipt({ message, workspaceId, enter = false }: DiffReceipt
   // click-through diff (live `git diff`) is the source of truth.
   const showTotals = files.every((f) => f.countsKnown);
 
+  const shown = files.slice(0, FILES_SHOWN);
+  const rest = files.slice(FILES_SHOWN);
+  const row = (f: DiffFileEntry) => <FileRow key={f.path} file={f} label={labelOf(f.path)} onOpen={() => openFile(f.path)} />;
+
   const card = (
-    <div
-      data-testid="diff-receipt"
-      style={{
-        fontSize: 'var(--fs-sm)',
-        fontFamily: 'var(--ui-font)',
-        marginTop: 2,
-        padding: '2px 0',
-        color: 'var(--term-mid)',
-      }}
-    >
+    <div data-testid="diff-receipt" className={expanded ? 'diff-receipt chat-ground' : 'diff-receipt'}>
+      {/* The ground's room over the title grows with the list, so the clicked line slides and never jumps. */}
+      <Reveal show={expanded}><div className="diff-receipt__room" /></Reveal>
       <button
         type="button"
         data-testid="diff-receipt-header"
         onClick={() => { openedByClickRef.current = !expanded; setExpanded(!expanded); }}
         className="t-hover-fg diff-receipt__head"
         aria-expanded={expanded}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          border: 'none',
-          padding: 0,
-          font: 'inherit',
-          cursor: 'pointer',
-          textAlign: 'left',
-          width: '100%',
-        }}
       >
-        <span style={{ opacity: 0.7, flexShrink: 0 }}>±</span>
-        <span style={{ flex: 1, minWidth: 0 }}>
-          {files.length} {fileWord} changed
+        <span className="diff-receipt__sign">±</span>
+        <span className="diff-receipt__words">
+          <span className="diff-receipt__title">{files.length} {fileWord} changed</span>
           {showTotals && (
             <>
               {' '}
-              <span style={{ color: 'var(--term-digest)' }}>+{totalAdded}</span>{' '}
-              <span style={{ color: 'var(--term-danger-text)' }}>−{totalRemoved}</span>
+              <span className="diff-receipt__totals">
+                <span className="diff-receipt__added">+{totalAdded}</span>{' '}
+                <span className="diff-receipt__removed">−{totalRemoved}</span>
+              </span>
             </>
           )}
         </span>
         {/* One › that turns 90° while open (UX-PD-02). */}
-        <span style={{ display: 'inline-flex', color: 'var(--term-muted)', flexShrink: 0, marginLeft: 8 }}>
-          <TurningChevronRightIcon size="sm" groupClassName="diff-receipt__chev" />
-        </span>
+        <TurningChevronRightIcon size="sm" className="diff-receipt__turn" groupClassName="diff-receipt__chev" />
       </button>
 
       {/* The file list opens and closes as a height disclosure (260/160ms). */}
       <Reveal show={expanded} scrollOnOpen={openedByClickRef}
         find={{ probe: (query) => files.some((f) => query.text(labelOf(f.path))), reveal: () => setExpanded(true) }}>
-        <div style={{ marginTop: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {files.map((f) => (
-            <button
-              key={f.path}
-              type="button"
-              data-testid="diff-receipt-file"
-              onClick={() => openFile(f.path)}
-              className="t-hover-fg"
-              title={`show diff for ${f.path}`}
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 8,
-                paddingLeft: 16,
-                border: 'none',
-                font: 'inherit',
-                cursor: 'pointer',
-                textAlign: 'left',
-                width: '100%',
-              }}
-            >
-              <span style={{ opacity: 0.7, flexShrink: 0 }}>·</span>
-              <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
-                {labelOf(f.path)}
-              </span>
-              {f.countsKnown && (
-                <span style={{ flexShrink: 0, marginLeft: 8 }}>
-                  <span style={{ color: 'var(--term-digest)' }}>+{f.added}</span>{' '}
-                  <span style={{ color: 'var(--term-danger-text)' }}>−{f.removed}</span>
-                </span>
-              )}
-            </button>
-          ))}
+        <div className="diff-receipt__files">
+          {shown.map(row)}
+          {rest.length > 0 && !all && (
+            <SeatMore button={{ onClick: () => { restByClickRef.current = true; setAll(true); } }}>{rest.length} more</SeatMore>
+          )}
+          <Reveal show={all} find={{ probe: (query) => rest.some((f) => query.text(labelOf(f.path))), reveal: () => setAll(true) }}>
+            <div ref={restRef}>{rest.map(row)}</div>
+          </Reveal>
         </div>
       </Reveal>
 

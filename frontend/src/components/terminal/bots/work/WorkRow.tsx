@@ -11,9 +11,11 @@ import './workSidebar.css';
  * front. Its title carries `.sb-row-title`, which the sidebar's one title tip
  * (SidebarTitleTip) reads when the row cuts it.
  */
-export function WorkRow({ label, current = false, onOpen, mark, className, children }: {
+export function WorkRow({ label, describedBy, current = false, onOpen, mark, className, children }: {
   /** Its accessible name, when its text alone does not say enough. */
   label?: string;
+  /** The ids of what else it says, when `label` is its name alone. */
+  describedBy?: string;
   current?: boolean;
   onOpen: () => void;
   mark?: ReactNode;
@@ -21,7 +23,7 @@ export function WorkRow({ label, current = false, onOpen, mark, className, child
   children: ReactNode;
 }) {
   return (
-    <Row role="button" tabIndex={0} active={current} aria-current={current ? 'true' : undefined} aria-label={label}
+    <Row role="button" tabIndex={0} active={current} aria-current={current ? 'true' : undefined} aria-label={label} aria-describedby={describedBy}
       className={['area-side__row t-row-focus bot-row', className].filter(Boolean).join(' ')}
       style={conversationRowBlock(false)}
       onClick={onOpen} onKeyDown={(event) => rowKeyDown(event, { activate: onOpen })}>

@@ -9,7 +9,6 @@ import type { PageId } from '../../../../state/commands';
 import { API_BASE_URL } from '../../../../config/env';
 import { relativeTime } from '../../../../lib/relativeTime';
 import {
-  fetchMemoryExtractionStatus,
   fetchMemorySettings,
   isMemoryUnavailable,
   resetMemories,
@@ -21,7 +20,10 @@ import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { Button, Switch } from '../../../ui/controls';
 import { findRowButton } from './HistoryList';
 import { MemoryGuesses } from './MemoryGuesses';
-import { findTopic, shelvesOf, topicKey, topicOf } from './memoryLibrary';
+import { findTopic, shelvesOf, topicKey, topicOf, topicParts } from './memoryLibrary';
+import { SummaryBar, SummaryGround } from './SettingsSummary';
+import { useMemoryLearningRead } from './useMemoryLearningRead';
+import { ErrorDetails } from '../../../ui/ErrorDetails';
 import { ALL_MEMORIES, MemoryDetailLevel, MemoryManageLevel, memoryRowKey, MemoryTopicLevel, topicTitle, type MemoryFilter, type MemoryLevel } from './MemoryLevels';
 import { useSettingsTarget } from './settingsPhone';
 import { SettingsNavRow, SettingsRow, SettingsSection } from './SettingsSection';
@@ -31,9 +33,9 @@ import { SettingsSkeleton, SettingsErrorRow } from './SettingsStatus';
 import './memory.css';
 
 /**
- * Settings › Memory, a page few people need: memory on or off, Learn from
- * conversations (automatic memory, off until turned on), Your memories and
- * Delete all, then Guesses (patterns Michi noticed, for the user to confirm)
+ * Settings › Memory, a page few people need: Your memories, drawn as how
+ * many there are and what they are about, then memory on or off, Learn from
+ * conversations (automatic memory, off until turned on) and Delete all, then Guesses (patterns Michi noticed, for the user to confirm)
  * while there is one.
  * Your memories opens as levels of the page (MemoryLevels): the memories by
  * where they apply and by topic, a topic with its summary from About the
@@ -158,11 +160,20 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
   }
 
   const topics = shelves.reduce((sum, shelf) => sum + shelf.topics.filter((topic) => topic.name).length, 0);
-  let summary: React.ReactNode;
-  if (library.records.length === 0) summary = 'Nothing yet.';
-  else summary = `${plural(library.records.length, 'memory', 'memories')}${topics ? ` · ${plural(topics, 'topic')}` : ''}`;
+  const count = library.records.length;
+  const openManage = () => setLevel({ kind: 'manage' });
+  const memories = library.status === 'ready' && count > 0
+    ? <SummaryGround joined label="Your memories" count={count} unit={`${count === 1 ? 'memory' : 'memories'}${topics ? ` · ${plural(topics, 'topic')}` : ''}`} onOpen={openManage}>
+      <SummaryBar parts={topicParts(library.records)} />
+    </SummaryGround>
+    : <SettingsSection title="Your memories" className="settings-summary" joined>
+      {library.status === 'loading' ? <SettingsSkeleton rows={1} /> : library.status === 'error'
+        ? <SettingsErrorRow message={`Couldn’t load your memories: ${library.error}.`} onRetry={library.reload} />
+        : <SettingsNavRow label="Your memories" value="Nothing yet." onOpen={openManage} />}
+    </SettingsSection>;
   return (
     <div ref={root}>
+      {memories}
       <SettingsSection title="Memory">
         <SettingsRow label="Use memory"
           tip="Turning it off keeps saved memories and chat history. To keep one chat out of memory, start a temporary chat from Home."
@@ -171,9 +182,6 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
           <SettingsNote failed>{modeError && <p className="settings-row__note" role="alert">{modeError}</p>}</SettingsNote>
         </SettingsRow>
         <LearnFromConversations memoryOn={on} />
-        {library.status === 'loading' ? <SettingsSkeleton rows={1} /> : library.status === 'error'
-          ? <SettingsErrorRow message={`Couldn’t load your memories: ${library.error}.`} onRetry={library.reload} />
-          : <SettingsNavRow label="Your memories" value={summary} onOpen={() => setLevel({ kind: 'manage' })} />}
         <DeleteAllMemories onDeleted={() => {
           const empty = { records: [], truncated: false };
           writeResource(allMemoriesKey, empty);
@@ -248,9 +256,7 @@ function learningView(status: MemoryExtractionStatus): { on: boolean; supported:
  * ask them to.
  */
 function LearnFromConversations({ memoryOn }: { memoryOn: boolean }) {
-  const key = useSettingsResourceKey('memory-learning', API_BASE_URL);
-  const { data, status: readStatus, error, refresh: load } = useCachedRead(key, async () => ({ value: await fetchMemoryExtractionStatus() }));
-  useMemorySettingsRefresh(() => { void load(); });
+  const { key, data, status: readStatus, error, refresh: load } = useMemoryLearningRead();
   const state = { value: data?.value, status: data && !data.value ? 'unavailable' : readStatus, error };
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -282,12 +288,18 @@ function LearnFromConversations({ memoryOn }: { memoryOn: boolean }) {
   }
   const status = state.value;
   const view = learningView(status);
+  // Stopped: one line says so, with the way on beside the switch and what went wrong under Details.
+  const stopped = status.state === 'stopped';
+  const why = [status.stateReason, status.lastError && `Last error: ${status.lastError}`].filter(Boolean).join('\n');
   return (
-    <SettingsRow label="Learn from conversations" tip={tip} description={status.state === 'stopped' ? <span className="memory-stopped">{view.line}</span> : view.line}
-      control={view.supported && <Switch on={view.on} busy={busy} aria-label="Learn from conversations" onChange={(next) => { void turn(next); }} />}>
-      {view.on && status.stateReason && <p className="settings-row__note">{status.stateReason}</p>}
-      {view.on && status.lastError && <p className="settings-row__note" role="alert">Last error: {status.lastError}</p>}
-      {status.state === 'stopped' && <Button size="sm" disabled={busy} onClick={() => { void turn(true); }}>Try again</Button>}
+    <SettingsRow label="Learn from conversations" tip={tip} description={stopped ? <span className="memory-stopped">{view.line}</span> : view.line}
+      control={view.supported && <>
+        {stopped && <Button disabled={busy} onClick={() => { void turn(true); }}>Try again</Button>}
+        <Switch on={view.on} busy={busy} aria-label="Learn from conversations" onChange={(next) => { void turn(next); }} />
+      </>}>
+      {stopped && why && <ErrorDetails className="memory-why" text={why} />}
+      {view.on && !stopped && status.stateReason && <p className="settings-row__note">{status.stateReason}</p>}
+      {view.on && !stopped && status.lastError && <p className="settings-row__note" role="alert">Last error: {status.lastError}</p>}
       {actionError && <p className="settings-row__note" role="alert">{actionError}</p>}
     </SettingsRow>
   );

@@ -223,7 +223,6 @@ button.bgw-row { cursor: pointer; }
 .bgw-result__acts { display: flex; gap: 16px; margin-top: 8px; }
 .bgw .bgw-meta { margin-top: 24px; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
 .bgw-changes { margin-top: 18px; }
-.bgw-changes__acts { display: flex; gap: 8px; margin-top: 12px; }
 .bgw-changes .agent-run-changes__files,
 .bgw-changes .agent-run-changes__files li { border: 0; }
 .bgw-changes .agent-run-changes__files { border-radius: var(--ui-radius); background: var(--term-alt); padding: 6px 4px; }

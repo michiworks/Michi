@@ -62,7 +62,6 @@ import { applyOutboundProxyFromEnv } from './services/outboundProxy';
 import { DATA_RETENTION_STEPS, runRetentionSweep } from './services/dataRetention';
 import { observeAccess } from './services/accessLog';
 import { setupMichiRoutes } from './routes/michi';
-import { setupDigestRoutes } from './routes/digests';
 import { setupPersistenceRoutes } from './routes/persistence';
 import { setupThreadTitleRoutes } from './routes/threadTitles';
 import { readPrefs } from './services/prefsConfig';
@@ -80,7 +79,6 @@ import { chatHubLiveWait, configureHomeLiveWait } from './services/pages/homeSec
 import { setupHomeCardsRoutes } from './routes/homeCards';
 import { setupSpacesHomeRunRoutes } from './routes/spacesHomeRuns';
 import { retryStoppedMaintenance } from './services/metaAgent/overview';
-import { chatHubLiveTurn, configureProgressCardLiveTurns } from './services/pages/progressCards';
 import { configurePagePreview, createPagePreviewMiddleware } from './services/pages/pagePreview';
 import { setupPageHelperRoutes } from './routes/pageHelpers';
 import { setupPageComponentRoutes } from './routes/pageComponents';
@@ -144,6 +142,7 @@ import { createSessionAccessMiddleware } from './routes/middleware/sessionAccess
 import { McpSlotRegistry, mountMcp } from './services/mcpServer';
 import { JSON_BODY_LIMIT_BYTES } from './services/requestBodyLimit';
 import { initDb, getDbPath, closeDb, closeAuditDb, openExistingAuditDb } from './services/db';
+import { startTrashExpiry } from './services/trashExpiry';
 import { importRunHeaders } from './services/runs/runImporter';
 import { startRunLedgerShadow } from './services/runs/ledgerShadow';
 import { initDbWorker, shutdownDbWorker } from './services/dbWorkerClient';
@@ -945,6 +944,7 @@ const sweepRetainedData = () => {
 setTimeout(sweepRetainedData, 10 * 60_000).unref();
 const dataRetentionTimer = setInterval(sweepRetainedData, 6 * 60 * 60 * 1000);
 dataRetentionTimer.unref();
+startTrashExpiry();
 
 // The worktrees of work conversations deleted, archived or idle for two weeks, and folders no conversation
 // owns, go when nothing in them could be lost (services/workConversationWorktreeCleanup.ts): 10 minutes
@@ -1560,7 +1560,6 @@ app.use('/api', setupArtifactRoutes());
 app.use('/api', setupDiffRoutes());
 app.use('/api', setupReviewRoutes({ service: () => reviewService }));
 app.use('/api', setupMichiRoutes(chatManager));
-app.use('/api', setupDigestRoutes(chatManager));
 const claudeSubagentDefaults = claudeSubagentDefaultsTracker();
 const claudeCodeModeSetting = claudeCodeModeTracker();
 // What the backend acts on itself after prefs change: after PUT /prefs, and after prefs merged from another machine (prefsApply.ts).
@@ -1620,7 +1619,6 @@ app.use('/api', setupPageHelperRoutes());
 app.use('/api', setupPageComponentRoutes());
 app.use('/api', setupAnswerUiSandboxRoutes());
 app.use('/api', setupBlockSubmissionRoutes());
-configureProgressCardLiveTurns((nodeId) => chatHubLiveTurn(chatHub, nodeId));
 configureHomeLiveWait((nodeId) => chatHubLiveWait(chatHub, nodeId));
 // Opening Spaces no longer starts a first run that Get started's Start is to start (D17); cloud has no card.
 app.use('/api', setupSpacesHomeRunRoutes({ scheduler: scheduledJobScheduler,

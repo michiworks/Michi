@@ -142,16 +142,6 @@ describe('Settings › Keyboard shortcuts', () => {
     expect(overrides()).toEqual({});
   });
 
-  it('shows Digest rows only when enabled', () => {
-    const view = render(<ShortcutsPane />);
-    expect(screen.queryByText('Thread digest')).toBeNull();
-    expect(screen.queryByText('Digest from selected chats')).toBeNull();
-    view.unmount();
-    mount({ digestEnabled: true });
-    expect(screen.getByText('Thread digest')).toBeTruthy();
-    expect(screen.getByText('Digest from selected chats')).toBeTruthy();
-  });
-
   it('marks browser-owned keys only outside the desktop app', () => {
     const view = render(<ShortcutsPane />);
     expect(within(row('New pane')).getByText('A browser tab keeps this key')).toBeTruthy();

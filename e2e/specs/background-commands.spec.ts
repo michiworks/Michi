@@ -7,7 +7,7 @@ import { openThreadFromSidebar } from '../fixtures/shell';
  * Background commands, browser-side: a Claude chat whose agent left two
  * shell commands and a Monitor watch running. The workflow-runs feed lists
  * them (`background_tasks`); the pane badge counts the running ones, a
- * card at the end of the transcript has a row for each and opens one in
+ * card at the end of the transcript has a seat for each and opens one in
  * place on its last output. In the Background work drawer a command's page
  * reads its output and offers Stop, and the list has the failed one on a
  * card and those that run in rows. Isolated: every backend request is the
@@ -84,7 +84,7 @@ async function checkBackgroundCommands(page: Page, phone: boolean) {
     await expect(badge).toHaveText('2');
     await expect(badge).toHaveAttribute('aria-label', '2 commands running. Show background work');
   }
-  // The transcript says so too, at its end: one row for each that runs, with still marks.
+  // The transcript says so too, at its end: one seat for each that runs, with still marks.
   const atWork = page.getByTestId('at-work-card');
   const running = atWork.getByTestId('at-work-row');
   await expect(running).toHaveCount(2);
@@ -92,13 +92,14 @@ async function checkBackgroundCommands(page: Page, phone: boolean) {
   await expect(running.nth(1)).toContainText('Wait for sample UI build result');
   await expect(atWork.locator('[data-spinner]')).toHaveCount(0);
   expect(reads).toBe(0);
-  // A row opens in place on the last lines the command wrote, and from there in the drawer.
-  await running.nth(0).getByRole('button').first().click();
-  await expect(running.nth(0).getByLabel('Latest output')).toContainText('Case4.test.tsx');
+  // A seat opens in place on the last lines the command wrote, and from there in the drawer.
+  await running.nth(0).click();
+  await expect(atWork.getByLabel('Latest output')).toContainText('Case4.test.tsx');
   await expect(page.getByRole('dialog', { name: 'Background work' })).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
   await page.locator('.terminal-pane').first().screenshot({ path: test.info().outputPath('background-commands-card.png') });
-  await running.nth(0).getByRole('button', { name: 'Open in Background work' }).click();
+  await expect(atWork.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await atWork.getByRole('button', { name: 'Open in Background work' }).click();
 
   // The drawer opens inside the command it was opened from.
   const drawer = page.getByRole('dialog', { name: 'Background work' });

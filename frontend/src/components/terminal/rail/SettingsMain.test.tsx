@@ -14,6 +14,7 @@ import { searchSettings } from './settingsSearch';
 
 const store = vi.hoisted(() => ({
   metaAgentAlert: false,
+  memoryStatus: null as null | Record<string, unknown>,
   projects: [] as Array<{ id: string; deletedAt?: number; system?: string; trees: Array<{ id: string; rootNodeId: string; archivedAt?: number }> }>,
   nodes: {} as Record<string, { nodeId: string; projectId: string; deletionGroupId?: string; deletedAt?: number; pageId?: string | null }>,
   agentStatus: null as null | { runtime: string; label: string; model?: string; customAgentsEnabled?: boolean },
@@ -26,6 +27,9 @@ vi.mock('../../../services/api/pages', async importOriginal => ({
   ...await importOriginal<typeof import('../../../services/api/pages')>(), listPageTrash: store.listPageTrash,
 }));
 vi.mock('../../../state/metaAgent/useMetaAgentOverview', () => ({ useMetaAgentSettingsAlert: () => store.metaAgentAlert }));
+vi.mock('../../../services/api/memories', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../services/api/memories')>(), fetchMemoryExtractionStatus: async () => store.memoryStatus,
+}));
 vi.mock('../companion/CompanionSettings', () => ({
   default: function CompanionSettingsStub() {
     // What a request pointed at on this page, and a link to another page, as the real page has them.
@@ -57,7 +61,7 @@ vi.mock('../pages/settings/SkillsPane', async () => {
     const [listed, setListed] = React.useState(false);
     const [open, setOpen] = React.useState(false);
     React.useEffect(() => { void Promise.resolve().then(() => setListed(true)); }, []);
-    useSettingsHeaderAction(listed && !open ? 'New skill' : null, store.newSkill, { short: 'New' });
+    useSettingsHeaderAction(listed && !open ? 'New skill' : null, store.newSkill);
     useSettingsPageTitle(open);
     return open ? <h1>review-pr</h1> : <div>Skills pane<button type="button" onClick={() => setOpen(true)}>Open skill</button></div>;
   } };
@@ -120,6 +124,7 @@ const root = () => document.querySelector<HTMLElement>('.terminal-settings')!;
 beforeEach(() => {
   store.listPageTrash.mockReset().mockResolvedValue([]);
   store.metaAgentAlert = false;
+  store.memoryStatus = null;
   store.scriptWorkflows = false;
   store.projects = [
     { id: 'ws-1', trees: [{ id: 't-live', rootNodeId: 'root' }, { id: 't-arch', rootNodeId: 'kept', archivedAt: 4 }, { id: 't-arch-trashed', rootNodeId: 'a', archivedAt: 3 }] },
@@ -266,6 +271,22 @@ describe('Settings window', () => {
     expect(button('Michi, needs attention')).toBeTruthy();
     expect(button('Machines, connection issue')).toBeTruthy();
     expect(document.querySelectorAll('.settings-window__alert')).toHaveLength(2);
+  });
+
+  it('marks Memory while learning from conversations is stopped, and not while it only waits or memory is off', async () => {
+    store.memoryStatus = { enabled: true, state: 'stopped' };
+    const first = render(<Host />);
+    const memory = await within(sections()).findByRole('button', { name: 'Memory, learning stopped' });
+    expect(memory.querySelector('.settings-window__alert')?.getAttribute('data-tone')).toBe('waiting');
+    first.unmount();
+    for (const status of [{ enabled: true, state: 'budget_exhausted' }, { enabled: false, state: 'stopped' }]) {
+      store.memoryStatus = status;
+      const again = render(<Host />);
+      // Past the read this window starts with: the last one's answer shows until it lands.
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(within(sections()).getByRole('button', { name: 'Memory' }).querySelector('.settings-window__alert')).toBeNull();
+      again.unmount();
+    }
   });
 
   it('opens Memory once workspaces load', async () => {
@@ -444,7 +465,12 @@ describe('Settings list on a phone', () => {
     expect(within(within(sections()).getByRole('group', { name: 'Data' })).getAllByRole('button').map((item) => item.getAttribute('aria-label')))
       .toEqual(['Trash', 'Archived', 'Backup & restore', 'Time']);
     expect(description(row('Archived'))).toBe('2');
-    expect(root().querySelectorAll('.settings-phone__chevron')).toHaveLength(14);
+  });
+
+  it('says on Memory’s row when learning from conversations stopped', async () => {
+    store.memoryStatus = { enabled: true, state: 'stopped' };
+    render(<Host stacked />);
+    expect(description(await screen.findByRole('button', { name: 'Memory, learning stopped' }))).toBe('Learning stopped');
   });
 
   it('names a machine with a connection issue, and the agent when its Pages upkeep needs attention', () => {
@@ -494,7 +520,7 @@ describe('Settings list on a phone', () => {
   it('hands a page’s primary action to the host’s header', async () => {
     const onHeaderAction = vi.fn();
     render(<Host stacked initial="skills" initialView="section" onHeaderAction={onHeaderAction} />);
-    await waitFor(() => expect(onHeaderAction).toHaveBeenLastCalledWith(expect.objectContaining({ label: 'New skill', short: 'New' })));
+    await waitFor(() => expect(onHeaderAction).toHaveBeenLastCalledWith(expect.objectContaining({ label: 'New skill' })));
     // In the drawer the page's title has no button of its own.
     expect(screen.queryByRole('button', { name: 'New skill' })).toBeNull();
   });

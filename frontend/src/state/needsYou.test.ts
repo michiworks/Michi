@@ -11,26 +11,26 @@ describe('needsYou', () => {
     expect(needsYou({ asks: true, endedAt: 1, openedAt: 9 }, { running: true, startedAt: 9 })).toBe('asks');
   });
 
-  it.each([['failed'], ['changes']] as const)('counts %s only while nobody is on it', (what) => {
-    const item = { [what]: true, endedAt: 100 };
-    expect(needsYou(item, quiet)).toBe(what);
-    expect(needsYou(item, { running: false, startedAt: 50 })).toBe(what);
+  it('counts a failure only while nobody is on it', () => {
+    const item = { failed: true, endedAt: 100 };
+    expect(needsYou(item, quiet)).toBe('failed');
+    expect(needsYou(item, { running: false, startedAt: 50 })).toBe('failed');
     // A turn runs in the conversation that started it.
     expect(needsYou(item, { running: true, startedAt: 50 })).toBeNull();
     // One began after it ended.
     expect(needsYou(item, { running: false, startedAt: 150 })).toBeNull();
     // It ended inside a turn, which got its result and has ended since; a turn that ended before it did not.
     expect(needsYou(item, { running: false, startedAt: 50, endedAt: 150 })).toBeNull();
-    expect(needsYou(item, { running: false, startedAt: 50, endedAt: 80 })).toBe(what);
+    expect(needsYou(item, { running: false, startedAt: 50, endedAt: 80 })).toBe('failed');
     // The person opened it since; before it ended does not count.
     expect(needsYou({ ...item, openedAt: 150 }, quiet)).toBeNull();
-    expect(needsYou({ ...item, openedAt: 50 }, quiet)).toBe(what);
+    expect(needsYou({ ...item, openedAt: 50 }, quiet)).toBe('failed');
     // No end is known: having opened it is enough.
-    expect(needsYou({ [what]: true, openedAt: 1 }, quiet)).toBeNull();
+    expect(needsYou({ failed: true, openedAt: 1 }, quiet)).toBeNull();
   });
 
   it("keeps a workflow's own changes until they are applied or discarded", () => {
-    expect(needsYou({ changes: true, changesStand: true, endedAt: 100, openedAt: 150 }, { running: true, startedAt: 150 })).toBe('changes');
+    expect(needsYou({ changes: true, endedAt: 100, openedAt: 150 }, { running: true, startedAt: 150 })).toBe('changes');
   });
 
   it('puts a failure before changes, and nothing else needs the person', () => {

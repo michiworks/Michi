@@ -19,6 +19,7 @@ import { useSettingsHeaderAction } from './settingsPhone';
 import { SkillDetailLevel, type SkillPlace } from './SkillDetail';
 import { SkillForm } from './SkillForm';
 import { BUILTIN, catalogRuntimes, errorText, LIBRARY, libraryRoot, scopeLabel, skillMatches } from './skillsModel';
+import { SummaryBar, SummaryGround } from './SettingsSummary';
 import './skills.css';
 
 const ALL = 'all';
@@ -260,7 +261,7 @@ export function SkillsPane() {
   });
   const back = (id: string | null) => { setLevel(null); focusRow(id); };
   const openNew = useCallback(() => setLevel({ kind: 'new' }), []);
-  useSettingsHeaderAction(!level && libraryAvailable ? 'New skill' : null, openNew, { short: 'New', icon: PlusIcon });
+  useSettingsHeaderAction(!level && libraryAvailable ? 'New skill' : null, openNew, { icon: PlusIcon });
   const upsert = (saved: SkillSummary, previousId = saved.id) =>
     update((current) => [...current.filter((skill) => skill.id !== previousId && skill.id !== saved.id), saved]);
 
@@ -429,7 +430,17 @@ export function SkillsPane() {
   </section>;
 
   if (unavailable) return content(libraryBody);
+  // Every source keeps its place from the first answer on: a runtime still listing shows … until its number lands.
+  const ready = !!libraryCatalog && (!workspace || !!catalog);
+  const summary = ready ? <SummaryGround label="Skills by source" count={total} unit={total === 1 ? 'skill' : 'skills'}>
+    <SummaryBar parts={[
+      { key: LIBRARY, label: 'Library', count: library.length },
+      ...shown.map((runtime) => ({ key: runtime.id, label: runtime.label, count: counts.get(runtime.id) ?? 0, countText: countText(runtime.id) })),
+      ...(builtins.length > 0 ? [{ key: BUILTIN, label: 'Built-in', count: builtins.length }] : []),
+    ]} />
+  </SummaryGround> : !error && <div className="settings-summary__waiting" aria-hidden="true" />;
   return content(<>
+    {summary}
     <p className="settings-history__lede">Instructions agents load when a task fits, or that you run with / in a chat. Skills in your library reach every runtime.</p>
     <HistoryToolbar>
       <HistorySearch inputRef={search} value={query} onChange={setQuery} label="Search skills" placeholder="Search skills" />

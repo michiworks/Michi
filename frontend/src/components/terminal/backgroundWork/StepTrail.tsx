@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { SubagentActivity, ToolCallState } from '../../../state/chatTypes';
 import MarkdownContent from '../../MarkdownContent';
 import { AwaitingApprovalContext, LineRow, LiveGlyphContext, liveDuration, settledDuration, StepRows, ToolPathRootsContext, type StepRowItem } from '../AgentLineBlocks';

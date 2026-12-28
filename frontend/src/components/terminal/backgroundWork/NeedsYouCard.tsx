@@ -7,7 +7,6 @@ import { ErrorDetails } from '../../ui/ErrorDetails';
 import { ChatIcon } from '../icons';
 import { ChangeCounts, useAgentRunOfSession } from '../agentRuns/AgentRunControls';
 import type { LocatedAgentRun } from '../agentRuns/agentRunSelectors';
-import { settleRunChanges, useRunChanges } from '../agentRuns/runChanges';
 import { useOpenRunAsChat } from '../agentRuns/useRunActions';
 import { AskDetail, useRunAsks, workflowAsks, type Ask } from './AskParts';
 import { useWorkflowControls } from './useWorkflowControls';
@@ -18,8 +17,8 @@ import { changedFiles } from './workflowText';
 
 /**
  * One item that needs the person, answered on its card: what it asks with
- * its answers, why it failed with a way on, or its changes with Apply. A
- * click anywhere else on the card goes inside.
+ * its answers, why it failed with a way on, or a workflow's changes with
+ * Apply. A click anywhere else on the card goes inside.
  */
 
 export interface NeedsYouCardProps {
@@ -124,19 +123,6 @@ function ChangesLine({ files, counts }: { files: number; counts: React.ReactNode
   return <>{plural(files, 'file')} {counts}</>;
 }
 
-function RunChangesCard({ resource, ...props }: NeedsYouCardProps & { resource: LocatedAgentRun }) {
-  const entry = useRunChanges(resource);
-  if (entry?.status !== 'ready') return <Card item={props.item} onOpen={props.onOpen} />;
-  const { value, settling, error } = entry;
-  const conflict = value.status === 'conflict' ? `Not applied: ${value.conflicts.join(', ') || 'conflicts'}` : undefined;
-  return (
-    <Card item={props.item} onOpen={props.onOpen} why={<ChangesLine files={value.files.length} counts={<ChangeCounts value={value} />} />} error={error ?? conflict}>
-      <Button size="decision" variant="primary" busy={settling === 'apply'} busyLabel="Applying…" disabled={settling === 'discard'} onClick={() => { void settleRunChanges(resource, 'apply'); }}>Apply</Button>
-      <Button size="decision" onClick={() => props.onOpen(props.item.key)}>Review</Button>
-    </Card>
-  );
-}
-
 function WorkflowChangesCard({ located, ...props }: NeedsYouCardProps & { located: LocatedWorkflowRun }) {
   const { run, script, pending, error } = useWorkflowControls(located, runKeyOf(props.item));
   const { changes } = run;
@@ -164,7 +150,7 @@ export const NeedsYouCard = React.memo(function NeedsYouCard(props: NeedsYouCard
   }
   if (found) {
     if (item.reason === 'asks') return <RunAskCard {...props} resource={found.resource} interactions={found.interactions} />;
-    return item.reason === 'failed' ? <RunFailedCard {...props} resource={found.resource} /> : <RunChangesCard {...props} resource={found.resource} />;
+    return <RunFailedCard {...props} resource={found.resource} />;
   }
   return <Card item={item} onOpen={props.onOpen} why={item.error ?? (item.reason === 'failed' ? 'Failed' : undefined)} tone={item.reason === 'failed' ? 'failed' : undefined} />;
 });

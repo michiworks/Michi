@@ -149,4 +149,13 @@ describe('planStructureRead', () => {
     expect([...plan.removals.treeIds]).toEqual(['t7']);
     expect([...plan.removals.workspaceIds]).toEqual(['ws-4']);
   });
+
+  it('reads the workspace of a tree or workspace that was updated (a pin, folders, settings), removing nothing', () => {
+    const plan = planStructureRead([
+      { entity: 'tree', op: 'updated', workspaceId: 'ws-1', treeId: 't1' },
+      { entity: 'workspace', op: 'updated', workspaceId: 'ws-2' },
+    ]);
+    expect([...plan.workspaceIds]).toEqual(['ws-1', 'ws-2']);
+    expect([plan.nodeIds.size, plan.removals.treeIds.size, plan.removals.workspaceIds.size]).toEqual([0, 0, 0]);
+  });
 });

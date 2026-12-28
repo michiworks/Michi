@@ -155,3 +155,17 @@ test('a wheel during the send glide leaves the scroll with the reader', async ({
   expect(await fromBottom()).toBeGreaterThan(200);
   await emit([{ event: 'done', data: { stopReason: 'end_turn' } }], true);
 });
+
+test('a reply being followed keeps its end in view as the pane narrows', async ({ page }) => {
+  const { send, emit, fromBottom } = await setUp(page, 1280);
+  await send('Continue');
+  await emit([{ event: 'chunk', data: { text: Array.from({ length: 12 }, (_, i) => `Reply ${i}. ${'Words that wrap again at another width. '.repeat(12)}`).join('\n\n') } }]);
+  await expect.poll(fromBottom).toBeLessThan(2);
+  await page.waitForTimeout(1600);
+  await page.setViewportSize({ width: 820, height: 800 });
+  // The live tail rests within the follow mode's slack of the end.
+  await expect.poll(fromBottom).toBeLessThan(24);
+  await emit([{ event: 'chunk', data: { text: '\n\nThe reply goes on.' } }]);
+  await expect(page.getByText('The reply goes on.', { exact: true })).toBeVisible();
+  await expect.poll(fromBottom).toBeLessThan(24);
+});

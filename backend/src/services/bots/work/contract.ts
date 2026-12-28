@@ -17,7 +17,7 @@
  * after commit; its empty botId/workspaceId mean the whole snapshot changed.
  */
 import type {
-  BotsSnapshot, DecisionDto, DecisionOption, DecisionSource, DecisionStakes, SayOutcome, WorkAttachment, WorkEdit, WorkNow, WorkOutcome, WorkSpot, WorkTaskDto,
+  BotsSnapshot, DecisionDto, DecisionOption, DecisionSource, DecisionStakes, SayOutcome, WorkAttachment, WorkEdit, WorkNow, WorkOutcome, WorkSpot, WorkTaskDto, WorkWord,
 } from 'michi-shared';
 
 export interface OpenWork {
@@ -96,7 +96,7 @@ export interface WorkTaskService {
 
   /** Keeps what was said; a closed task it is said to is open again, and so is every task it is a part of. */
   hear(owner: string, taskId: string, word: {
-    text: string; by: 'user' | 'bot'; decisionId?: string; attachments?: readonly WorkAttachment[]; on?: WorkSpot;
+    text: string; by: 'user' | 'bot'; decisionId?: string; attachments?: readonly WorkAttachment[]; on?: WorkSpot; from?: WorkWord['from'];
   }): { task: WorkTaskDto; wordId: string };
   /** What the turn said back to the words it read; words that have a reply keep it. */
   reply(owner: string, taskId: string, turnId: string, text: string): void;
@@ -153,7 +153,7 @@ export interface DecisionService {
 export interface WorkSpeech {
   /** The one way something is said to a task, by its person or by its Bot (rules D1, D4, D5). */
   say(owner: string, taskId: string, input: {
-    text: string; by: 'user' | 'bot'; decisionId?: string; attachments?: readonly WorkAttachment[]; on?: WorkSpot;
+    text: string; by: 'user' | 'bot'; decisionId?: string; attachments?: readonly WorkAttachment[]; on?: WorkSpot; from?: WorkWord['from'];
   }): Promise<{ how: SayOutcome }>;
 }
 

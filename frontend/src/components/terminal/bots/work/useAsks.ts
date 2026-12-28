@@ -89,7 +89,7 @@ const tell = (reason: string | null) => { if (reason) toast.error(reason); };
 export function useAsks(nodeId: string): Asks {
   const root = useRef<HTMLDivElement>(null);
   const stored = useWorkSnapshot();
-  const ready = useWorkStatus() === 'ready';
+  const ready = useWorkStatus(nodeId) === 'ready';
   const { decisionId, side } = useBotRoute();
   const phone = usePhoneLayout();
   const readNode = useOptionalChatNodeReader();
@@ -101,7 +101,7 @@ export function useAsks(nodeId: string): Asks {
   // As text, so a streamed word renders nothing here.
   const drawn = useNodesSelector((nodes) => {
     const messages = nodes[nodeId]?.messages ?? [];
-    return JSON.stringify([messages.map((message) => message.id), cardsIn(messages)]);
+    return JSON.stringify([messages.map((message) => message.id), cardsIn(messages, nodeId)]);
   });
   const isRead = useNodesSelector((nodes) => !!nodes[nodeId] && nodes[nodeId].messagesLoaded !== false);
   /** Those whose earlier reply turned out to have no card. */

@@ -125,11 +125,11 @@ describe('PaneMessageList background work links', () => {
     expect(requests).toEqual([{ nodeId: 'obs-node', focus: { kind: 'subagent', sessionId: 'toolu_agent' } }]);
   });
 
-  it('an opened stage of a workflow card opens the drawer on its run instead of a pane', async () => {
+  it('an opened seat of a workflow card opens the drawer on its run instead of a pane', async () => {
     const requests = recordRequests();
     renderList();
     await act(async () => {});
-    fireEvent.click(screen.getAllByTestId('workflow-stage-row')[0]);
+    fireEvent.click(screen.getAllByTestId('workflow-stage-seat').find((seat) => seat.getAttribute('aria-expanded') === 'false')!);
     fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
     expect(requests).toEqual([{ nodeId: 'obs-node', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']) } }]);
   });

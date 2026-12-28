@@ -69,7 +69,7 @@ async function shown(page: Page) {
 
 async function press(page: Page, key: string, init: KeyboardEventInit = {}) {
   await page.evaluate(({ key, init }) => {
-    window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true, ...init }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true, ...init }));
   }, { key, init });
 }
 

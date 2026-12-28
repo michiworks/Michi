@@ -92,6 +92,26 @@ describe('a read-only Run\'s reach', () => {
     assert.equal(readOnlyCallReach(inside, 'read', { file_path: path.join(fx.home, '.michi', 'agent-runs', 'worktrees', 'other-run', 'package.json') }).reach, 'denied');
   });
 
+  it('leaves off the list the locks and temporary files Michi removes again, which the sandbox cannot mask once gone', () => {
+    // 2026-12-24: `michi update` held remote-recovery.lock while the new backend resumed its Runs; once it was
+    // removed, every Codex command failed (bwrap: Can't mkdir …/remote-recovery.lock: Read-only file system).
+    const michi = path.join(fx.realHome, '.michi');
+    const cwd = path.join(michi, 'agent-runs', 'worktrees', 'this-run');
+    fs.mkdirSync(cwd, { recursive: true });
+    const transient = ['remote-recovery.lock', 'config.json.lock', 'mobile-access.json.tmp-4242', 'workflow.ab12.tmp'];
+    fs.mkdirSync(path.join(michi, 'remote-recovery.lock'));
+    for (const file of transient.slice(1)) fs.writeFileSync(path.join(michi, file), '{}');
+    try {
+      const denied = readOnlyRunReach(cwd, fx.sources).deniedPaths;
+      for (const entry of transient) assert.ok(!denied.includes(path.join(michi, entry)), entry);
+      for (const entry of ['data.db', 'config.json', 'mobile-access.json', 'agent-runs/worktrees/other-run']) {
+        assert.ok(denied.includes(path.join(michi, entry)), entry);
+      }
+    } finally {
+      for (const entry of transient) fs.rmSync(path.join(michi, entry), { recursive: true, force: true });
+    }
+  });
+
   it('leaves the package.json of each npm workspace beside a Run\'s worktree readable, and nothing else in it', () => {
     // npm reads the package.json above the Run's and the one of every workspace it names; a denied one stops it (EACCES).
     const michi = path.join(fx.realHome, '.michi');

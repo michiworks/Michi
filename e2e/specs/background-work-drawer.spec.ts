@@ -26,16 +26,16 @@ async function noSidewaysScroll(drawer: Locator) {
     .filter((element) => element.scrollWidth > element.clientWidth + 1).map((element) => element.className))).toEqual([]);
 }
 
-test('what needs you is on top, and is answered, applied or opened as a chat from its card', async ({ page }) => {
+test('what needs you is on top, and is answered or opened as a chat from its card', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const calls = await openBackgroundWork(page, backgroundWorkState(), {});
   const drawer = await openList(page);
 
-  // Asks first, the longest wait on top, then the failure and the changes.
+  // Asks first, the longest wait on top, then the failure. A finished Run's changes are its parent agent's.
   const cards = section(drawer, 'needs').getByTestId('background-work-card');
-  await expect(cards).toHaveCount(4);
+  await expect(cards).toHaveCount(3);
   expect((await cards.evaluateAll((items) => items.map((item) => item.getAttribute('data-reason')))).slice(0, 2)).toEqual(['asks', 'asks']);
   await expect(section(drawer, 'running').getByTestId('background-work-row')).toHaveCount(4);
   const [needs, running, done] = await Promise.all((['needs', 'running', 'done'] as const).map((id) => section(drawer, id).boundingBox()));
@@ -48,9 +48,12 @@ test('what needs you is on top, and is answered, applied or opened as a chat fro
   await question.getByRole('button', { name: 'Send reply' }).click();
   await expect.poll(() => calls.answered.map((call) => call.runId)).toEqual(['run-phone']);
 
-  await cards.filter({ hasText: 'Rename the settings keys' }).getByRole('button', { name: 'Apply' }).click();
-  await expect.poll(() => calls.settled).toHaveLength(1);
-  await expect(cards.filter({ hasText: 'Rename the settings keys' })).toHaveCount(0);
+  await drawer.getByTestId('background-work-done').click();
+  await section(drawer, 'done').getByTestId('background-work-row').filter({ hasText: 'Rename the settings keys' }).click();
+  const changes = drawer.getByTestId('background-work-changes');
+  await expect(changes).toContainText('14 files');
+  await expect(changes.getByRole('button')).toHaveCount(0);
+  await drawer.getByRole('button', { name: 'Back to All' }).click();
 
   await cards.filter({ hasText: 'Where Michi writes prefs today' }).getByRole('button', { name: 'Open as chat' }).click();
   await expect.poll(() => calls.opened).toEqual(['run-prefs']);

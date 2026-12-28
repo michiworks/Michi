@@ -12,19 +12,14 @@ export interface NavigateToNodeDeps {
 }
 
 /**
- * The thread whose slot shows `nodeId`. A node no branch edge reaches (a
- * digest) has none of its own: it goes back to `treeIdHint` (the thread it was
- * recorded in), else its first source's thread, else the workspace's shown one.
+ * The thread whose slot shows `nodeId`. A node no branch edge reaches
+ * has none of its own: it goes back to `treeIdHint` (the thread it was
+ * recorded in), else the workspace's shown one.
  */
 function homeTreeId(nodeId: string, project: Project, treeIdHint?: string): string | null {
   const own = findTreeIdForNode(nodeId, project);
   if (own) return own;
   if (treeIdHint && project.trees.some((tree) => tree.id === treeIdHint && !tree.archivedAt)) return treeIdHint;
-  for (const edge of project.edges) {
-    if (edge.kind !== 'digest-source' || edge.target !== nodeId) continue;
-    const sourceTreeId = findTreeIdForNode(edge.source, project);
-    if (sourceTreeId) return sourceTreeId;
-  }
   return project.activeTreeId;
 }
 

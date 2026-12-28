@@ -14,7 +14,7 @@ import { refuseBotSettings } from '../services/bots/registry/settings';
 import { writeNodeServiceTier } from '../services/chatServiceTier';
 import { writeDefaultChatServiceTier } from '../services/chatServiceTierPreferences';
 import { writeNodeUltracode } from '../services/chatUltracode';
-import { ATTENTION_PROTOCOL, LEAN_NODE_FIELDS, MAX_OUTLINE_WHOLE_NODES, NODE_OUTLINE_VERSION, SERVER_PREF_DEFAULTS, UI_ONLY_SERVER_PREFS, isChatPermissionMode, samePrefValue, isPrefsWrite, type PrefsWrite, type PrefsWriteResult, isChatPermissionSettings, isCheckinNodeId, isServiceTierId } from 'michi-shared';
+import { ATTENTION_PROTOCOL, TRASH_OPERATIONS_PROTOCOL, WORKSPACE_WRITES_PROTOCOL, LEAN_NODE_FIELDS, MAX_OUTLINE_WHOLE_NODES, NODE_OUTLINE_VERSION, SERVER_PREF_DEFAULTS, UI_ONLY_SERVER_PREFS, isChatPermissionMode, samePrefValue, isPrefsWrite, type PrefsWrite, type PrefsWriteResult, isChatPermissionSettings, isCheckinNodeId, isServiceTierId } from 'michi-shared';
 import { getNode } from '../services/dbRepository';
 import {
   listWorkspaces, getWorkspace, saveWorkspace, deleteWorkspace,
@@ -314,6 +314,8 @@ export function setupPersistenceRoutes(options: {
       authoritativeTurnPersistence: true,
       durableNodePrerequisite: true,
       explicitCommands: true,
+      workspaceWrites: WORKSPACE_WRITES_PROTOCOL,
+      trashOperations: TRASH_OPERATIONS_PROTOCOL,
       backgroundWorkspaceSync: false,
       legacySyncAccepted: false,
       streamTransport: 'websocket-v1',

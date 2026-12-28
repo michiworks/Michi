@@ -17,7 +17,6 @@ import {
   type WorkflowRunDtoV1,
 } from 'michi-shared';
 import { formatDuration as formatLength } from '../../../lib/duration';
-import { WORKFLOW_CHIP, WORKFLOW_NEEDS_YOU_CHIP } from '../workflows/workflowPresentation';
 import { CheckIcon, CloseIcon, StopIcon, type IconComponent } from '../icons';
 
 /**
@@ -329,20 +328,6 @@ export interface RunChip {
   time?: string;
 }
 
-/** Each chip tone in the workflow chip's colour and fill. */
-export const RUN_CHIP_COLOR: Record<ChipTone, { color: string; fill: string }> = {
-  run: WORKFLOW_CHIP.running,
-  ok: WORKFLOW_CHIP.completed,
-  fail: WORKFLOW_CHIP.failed,
-  stop: WORKFLOW_CHIP.cancelled,
-  wait: WORKFLOW_NEEDS_YOU_CHIP,
-};
-
-/**
- * The run's chip (copy table 5.6), in RUN_CHIP_COLOR: Running with the time
- * since Start, late work with the time since it began, Done with how long
- * the run took to its synthesis, else how it ended.
- */
 /**
  * What the run itself asks the user, on no row: a script's spent budget, a replay that went
  * another way, a gate's question. A row's approval names its leaf (multiModelLeafId).
@@ -351,6 +336,11 @@ export function runApprovals(run: Pick<WorkflowRunDtoV1, 'approvals'>): Workflow
   return (run.approvals ?? []).filter((approval) => !approval.nodeId || parseMultiModelLeafId(approval.nodeId) === null);
 }
 
+/**
+ * The run's chip (copy table 5.6): Running with the time since Start, late
+ * work with the time since it began, Done with how long the run took to its
+ * synthesis, else how it ended.
+ */
 export function runChip(
   run: Pick<WorkflowRunDtoV1, 'startedAt' | 'endedAt' | 'updatedAt'> & Partial<Pick<WorkflowRunDtoV1, 'status' | 'approvals'>>,
   view: MultiModelRunView,

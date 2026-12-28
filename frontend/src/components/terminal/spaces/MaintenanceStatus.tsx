@@ -6,7 +6,7 @@ import type { PageMaintenanceIdentity, PageMaintenanceWorkspace } from '../../..
 import { requestMetaAgentSettings } from '../scheduled/metaAgent/metaAgentNav';
 import { metaAgentResolvedText } from '../settings/metaAgent/runtimeCopy';
 import { formatMichiClock } from '../content/michiFormat';
-import { MaintenanceWatches } from './MaintenanceWatches';
+import { MaintenanceInstructions } from './MaintenanceInstructions';
 import { useCompanionName } from '../../../state/companion/companionName';
 import { BusyLabel, Switch } from '../../ui/controls';
 
@@ -61,7 +61,6 @@ export function MaintenanceStatus({ backendConnectionId, workspaceId, pendingPro
 
   const updating = Boolean(job?.activeRunId)
     || value?.backlog.plans.some((plan) => plan.state === 'routing' || plan.state === 'processing');
-  const checkingWatch = value?.watches?.find((watch) => watch.lastRun?.state === 'running');
   const pending = value?.backlog.pendingSources ?? value?.status?.pendingSources ?? 0;
   const attention = value?.backlog.attentionSources ?? value?.status?.attentionSources ?? 0;
   const lastStatus = typeof job?.lastStatus === 'string' ? job.lastStatus : value?.status?.lastRun?.status;
@@ -80,9 +79,7 @@ export function MaintenanceStatus({ backendConnectionId, workspaceId, pendingPro
     : failed
       ? (typeof job?.lastError === 'string' && job.lastError ? job.lastError : 'The last scheduled check did not finish successfully.')
       : updating
-        ? checkingWatch
-          ? `${name} is running the watch “${checkingWatch.title}”.`
-          : `${name} is reading completed conversations and updating the workspace’s pages.`
+        ? `${name} is reading completed conversations and updating the workspace’s pages.`
         : notConfigured
           ? 'Enable updates to use new conversations in this workspace. Older conversations are not read automatically.'
           : paused
@@ -174,7 +171,7 @@ export function MaintenanceStatus({ backendConnectionId, workspaceId, pendingPro
           {catchUpQueued && <p role="status" style={{ margin: '6px 0 0', color: 'var(--term-muted)', fontSize: 'var(--fs-xs)' }}>{catchUpQueued}</p>}
         </div>}
       </div>}
-      <MaintenanceWatches maintenance={maintenance} />
+      <MaintenanceInstructions maintenance={maintenance} />
       {maintenance.error && <p role="alert" style={{ marginBottom: 0, color: 'var(--term-danger-text)' }}>{maintenance.error}<button type="button" onClick={maintenance.refresh}>Retry</button></p>}
       {value?.backlog.plans.filter((plan) => plan.state === 'attention').map((plan) => {
         const sources = plan.sources.filter((source) => source.state === 'attention');

@@ -158,6 +158,25 @@ describe('MultiModelModelPicker', () => {
     expect(place()).toEqual(['100px', '184px', '240px', '300px']);
   });
 
+  it('hangs under what belongs to its anchor (a seat\'s end), and over the anchor itself', () => {
+    let top = 200;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.getAttribute('data-testid') === 'row') return rect(100, top, 360, 30);
+      return this.getAttribute('aria-label') === 'another pane' ? rect(100, top + 30, 360, 40) : rect(0, 0, 0, 0);
+    });
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return this.classList.contains('mm-picker') ? 200 : 0;
+    });
+    const foot = document.body.appendChild(document.createElement('input'));
+    foot.setAttribute('aria-label', 'another pane');
+    const { picker } = renderPicker({ through: foot });
+    expect(picker.style.top).toBe('274px');
+    top = 690;
+    act(() => { window.dispatchEvent(new Event('scroll')); });
+    expect(picker.style.top).toBe('486px');
+    foot.remove();
+  });
+
   it("closes on the phone's Back before the drawer it sits in", () => {
     const drawer = vi.fn();
     const removeDrawer = registerBackLayer(() => ({ back: drawer }));

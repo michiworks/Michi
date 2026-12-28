@@ -13,7 +13,7 @@ vi.mock('../../state/chatStore', () => ({
     activeProject: { id: 'ws-a', name: 'Workspace A', trees: [], chatIds: [], activeTreeId: null },
     projects: [{ id: 'ws-a', name: 'Workspace A', trees: [], chatIds: [] }],
     selection: new Set<string>(),
-    clearSelection: vi.fn(), openPane: vi.fn(), createDigest: vi.fn(), createMergedChat: vi.fn(), createThread: vi.fn(),
+    clearSelection: vi.fn(), openPane: vi.fn(), createMergedChat: vi.fn(), createThread: vi.fn(),
     activateTree: vi.fn(), archiveTree: vi.fn(), unarchiveTree: vi.fn(), selectProject: vi.fn(), revealNode: vi.fn(),
   }),
   useChatNodesSnapshot: () => ({}),
@@ -24,7 +24,6 @@ vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set
 vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: {}, setPref: vi.fn() }) }));
-vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 vi.mock('../../state/useNodeSearch', () => ({ useNodeSearch: () => ({ nodes: [], totalNodes: 0, status: 'ready' }) }));
 
 const requests: unknown[] = [];

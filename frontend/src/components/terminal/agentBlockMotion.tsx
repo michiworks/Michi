@@ -654,6 +654,8 @@ export interface LineDrawer {
   toggle: () => void;
   /** Opens it at once, settled and without scrolling: find visited a match inside (findFolds). */
   reveal: () => void;
+  /** Shuts it at once, with nothing sliding: another body opens in its place and moves what is below. */
+  hide: () => void;
   bodyRef: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -716,6 +718,11 @@ export function useLineDrawer(foldKey?: string, startOpen?: () => boolean): Line
   const reveal = useCallback(() => {
     snapRef.current = null;
     setState((s) => (s.open ? s : { open: true, ghostTop: null, quiet: true }));
+  }, []);
+
+  const hide = useCallback(() => {
+    snapRef.current = null;
+    setState({ open: false, ghostTop: null });
   }, []);
 
   useLayoutEffect(() => {
@@ -783,7 +790,7 @@ export function useLineDrawer(foldKey?: string, startOpen?: () => boolean): Line
 
   useEffect(() => () => { for (const a of animsRef.current) a.cancel(); }, []);
 
-  return { open: state.open, ghostTop: state.ghostTop, toggle, reveal, bodyRef };
+  return { open: state.open, ghostTop: state.ghostTop, toggle, reveal, hide, bodyRef };
 }
 
 /**
@@ -792,10 +799,11 @@ export function useLineDrawer(foldKey?: string, startOpen?: () => boolean): Line
  * then they mount hidden, and a visited match inside opens the drawer in
  * place (findFolds), so the match find holds stays the same text.
  */
-export function LineDrawerBody({ drawer, id, className, innerClassName, find, children }: {
+export function LineDrawerBody({ drawer, id, className, style, innerClassName, find, children }: {
   drawer: LineDrawer;
   id: string;
   className?: string;
+  style?: React.CSSProperties;
   innerClassName?: string;
   find?: FindProbe;
   children: React.ReactNode;
@@ -814,7 +822,7 @@ export function LineDrawerBody({ drawer, id, className, innerClassName, find, ch
       inert={ghost || undefined}
       aria-hidden={ghost || undefined}
       data-leaving={ghost ? '' : undefined}
-      style={ghost ? { position: 'absolute', left: 0, right: 0, top: drawer.ghostTop ?? 0, pointerEvents: 'none' } : undefined}
+      style={ghost ? { ...style, position: 'absolute', left: 0, right: 0, top: drawer.ghostTop ?? 0, pointerEvents: 'none' } : style}
     >
       {mounted || found ? (
         <div className={innerClassName}>

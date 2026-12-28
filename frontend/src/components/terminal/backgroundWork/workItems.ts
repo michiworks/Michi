@@ -4,7 +4,6 @@ import type { BackgroundWork, BackgroundSubagentItem } from '../../../state/back
 import type { LocatedWorkflowRun } from '../../../state/workflowDomain';
 import { conversationTurn, needsYou, workflowAsksYou, type NeedsYouReason } from '../../../state/needsYou';
 import { agentRunIdentityOfSession } from '../agentRuns/agentRunSubagent';
-import { agentResourceKey } from '../../../state/agentIdentity';
 import { firstPlainLine, subagentRowTitle, subagentShownDurationMs, subagentTone } from '../subagents/subagentPresentation';
 import { isCompareScriptRun } from '../multiModel/compareRun';
 import { commandOutcome, commandTitle } from './commandOutput';
@@ -49,8 +48,6 @@ export interface WorkItem {
 export interface ItemContext {
   /** openedWork.at */
   openedAt: (key: string) => number | undefined;
-  /** agentResourceKey of the Runs whose changes wait (useRunsWithChanges). */
-  withChanges: ReadonlySet<string>;
   from?: string;
 }
 
@@ -74,7 +71,6 @@ function agentItem(node: ChatNodeState, item: BackgroundSubagentItem, context: I
     active,
     reason: needsYou({
       asks: item.needsYou, failed,
-      changes: !!identity && context.withChanges.has(agentResourceKey(identity)),
       endedAt: subagent.endedAt, openedAt: context.openedAt(key),
     }, conversationTurn(node)),
     startedAt: subagent.startedAt,
@@ -112,7 +108,7 @@ function workflowItem(node: ChatNodeState, { run: located, runKey, active }: Bac
     reason: needsYou({
       asks: workflowAsksYou(run), failed: !active && state === 'failed',
       // A workflow's own changes stand until they are applied or discarded, as inside it.
-      changes: !active && run.changes?.status === 'pending', changesStand: true,
+      changes: !active && run.changes?.status === 'pending',
       endedAt: run.endedAt, openedAt: context.openedAt(key),
     }, conversationTurn(node)),
     startedAt: run.startedAt,

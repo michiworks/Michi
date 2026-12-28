@@ -25,7 +25,7 @@ import { buildTreeContextMenu } from '../../lib/treeContextMenu';
 import { exportPanelEvent } from '../../state/appEvents';
 import { isImeComposing } from '../../lib/ime';
 import { branchMotionAllowed, branchMotionReduced, isFreshBranch, playBranchFlight, type BranchFlightOrigin } from './branchMotion';
-import { ArtifactsIcon, BranchIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, DiffIcon, DigestIcon, FolderOpenIcon, GlobeIcon, LockIcon, PagesIcon, PaneSwitchIcon, TerminalIcon } from './icons';
+import { ArtifactsIcon, BranchIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, DiffIcon, FolderOpenIcon, GlobeIcon, LockIcon, PagesIcon, PaneSwitchIcon, TerminalIcon } from './icons';
 import { TemporaryChatGlyph } from './TemporaryChat';
 import { AgentFace } from './backgroundWork/WorkFace';
 import { TerminalOffNote, useTerminalChoices } from './terminalChoices';
@@ -55,14 +55,12 @@ interface TitleMenuProps {
   page: PageId;
   onNav: (page: PageId) => void;
   workspaceControls: boolean;
-  digestEnabled: boolean;
-  unreadDigest: boolean;
   artifactsAsPages: boolean;
   toggleArtifacts: () => void;
 }
 
 export function MobilePaneSwitcher({ title, titlePaneId, temporary, agentRun, drawerOpen, page, onNav, workspaceControls,
-  digestEnabled, unreadDigest, artifactsAsPages, toggleArtifacts }: TitleMenuProps) {
+  artifactsAsPages, toggleArtifacts }: TitleMenuProps) {
   const { activeProject, focusedNodeId } = useChatProjects();
   const { openPanes, tabPanes, focusedPane, paneItems = {} } = useChatPanes();
   const actions = useChatActions();
@@ -224,7 +222,7 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, agentRun, dr
       activateLauncherPane(launcher, choice).catch(openFailed);
     } catch (error) { openFailed(error); }
   };
-  /** A pane the store opens directly, in the thread's slot; from Map or Digest the conversation comes back to show it. */
+  /** A pane the store opens directly, in the thread's slot; from Map the conversation comes back to show it. */
   const reveal = (open: () => unknown) => {
     try { open(); returnToChat(); } catch (error) { openFailed(error); }
   };
@@ -248,7 +246,7 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, agentRun, dr
       }} onClick={() => setOpen(value => !value)}>
       <span className="mobile-pane-title">{temporary && <TemporaryChatGlyph size={16} inline />}{agentRun && <span className="mobile-pane-title__face"><AgentFace seed={agentRun} size={18} /></span>}{title}</span>
       {count >= 2 && <><span ref={paneIcon} className="mobile-pane-icon"><PaneSwitchIcon size={20} liveLineClassName="mobile-pane-trigger__live" /></span>{count}</>}
-      <span className="mobile-pane-chevron" aria-hidden="true" data-unread={unreadDigest || undefined}><ChevronDownIcon /></span>
+      <span className="mobile-pane-chevron" aria-hidden="true"><ChevronDownIcon /></span>
     </button>
     <AnimatePresence>{open && <PopoverSurface key="list" ref={panel} role="dialog" escapeLayer="over" aria-label="Branches and panes" left={8} right={8} top={52}
       maxHeight="calc(100dvh - 76px)" style={{ overflow: 'hidden' }} className="mobile-pane-list" glass exit={LIST_EXIT}>
@@ -256,8 +254,8 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, agentRun, dr
         const next = event.relatedTarget as Element | null;
         if (next && next !== trigger.current && !event.currentTarget.contains(next) && !next.closest('[data-phone-menu], [role="menu"]')) setOpen(false);
       }}>
-        <MenuTiles workspace={workspaceControls ? activeProject ?? undefined : undefined} page={page} onNav={onNav} digestEnabled={digestEnabled}
-          unreadDigest={unreadDigest} artifactsAsPages={artifactsAsPages} toggleArtifacts={toggleArtifacts} trigger={trigger} launch={launch} openReview={() => reveal(openReviewPane)} openTerminal={() => reveal(openTerminalPane)} dismiss={dismiss} />
+        <MenuTiles workspace={workspaceControls ? activeProject ?? undefined : undefined} onNav={onNav}
+          artifactsAsPages={artifactsAsPages} toggleArtifacts={toggleArtifacts} trigger={trigger} launch={launch} openReview={() => reveal(openReviewPane)} openTerminal={() => reveal(openTerminalPane)} dismiss={dismiss} />
         <nav aria-label="Branches and panes" className="mobile-pane-rows">{rows.map((row, index) => {
           const isOpen = panes.includes(row.id);
           const unread = unreads[index];
@@ -360,10 +358,7 @@ function MobilePaneRenameInput({ title, onCommit, onEnd }: {
 interface MenuTilesProps {
   /** The workspace the tiles open panes in; none in the assistant's, where only Pages or Artifacts shows. */
   workspace: Project | undefined;
-  page: PageId;
   onNav: (page: PageId) => void;
-  digestEnabled: boolean;
-  unreadDigest: boolean;
   artifactsAsPages: boolean;
   toggleArtifacts: () => void;
   trigger: React.RefObject<HTMLButtonElement | null>;
@@ -379,7 +374,7 @@ interface MenuTilesProps {
  * tap says why under the tiles; with terminals to resume, or before the
  * backend has answered, it opens the chooser, which lists them or says why.
  */
-function MenuTiles({ workspace, page, onNav, digestEnabled, unreadDigest, artifactsAsPages, toggleArtifacts, trigger, launch, openReview, openTerminal: newTerminal, dismiss }: MenuTilesProps) {
+function MenuTiles({ workspace, onNav, artifactsAsPages, toggleArtifacts, trigger, launch, openReview, openTerminal: newTerminal, dismiss }: MenuTilesProps) {
   const { loading, terminalOff, detachedTerminals, otherTerminals } = useTerminalChoices(workspace ? terminalTargetForWorkspace(workspace) : null);
   const [note, setNote] = useState(false);
   const noteId = useId();
@@ -402,9 +397,6 @@ function MenuTiles({ workspace, page, onNav, digestEnabled, unreadDigest, artifa
       {/* Where this app can list the workspace's folders (the desktop app, a local workspace), as the chooser's Files does. */}
       {workspace && !workspace.backendConnectionId && getElectron()?.listDirectory && <button type="button" onClick={() => launch('files')}><FolderOpenIcon />Files</button>}
       <button type="button" onClick={toggleArtifacts}>{artifactsAsPages ? <PagesIcon /> : <ArtifactsIcon />}{artifactsAsPages ? 'Pages' : 'Artifacts'}</button>
-      {workspace && digestEnabled && <button type="button" aria-current={page === 'digest' ? 'page' : undefined} onClick={() => onNav('digest')}>
-        <span data-unread={unreadDigest || undefined}><DigestIcon /></span>Digest
-      </button>}
       {workspace && getElectron()?.browserCreate && <BrowserTile trigger={trigger} onNav={onNav} />}
     </div>
     {terminalOff && note && <TerminalOffNote off={terminalOff} id={noteId} className="mobile-pane-note" />}

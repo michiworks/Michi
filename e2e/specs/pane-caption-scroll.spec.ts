@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
-import { COMPOSER_EDITOR, openThreadView } from '../fixtures/shell';
+import { COMPOSER_EDITOR, openMap } from '../fixtures/shell';
 
 test.use({ reducedMotion: 'no-preference', launchOptions: { args: ['--enable-smooth-scrolling'] } });
 
@@ -124,13 +124,13 @@ for (const native of [true, false]) {
     await page.mouse.move(handleBox.x - 76, handleBox.y + 100, { steps: 5 });
     await page.mouse.up();
     await expect.poll(async () => (await alignment(page)).error).toBeLessThan(2);
-    await openThreadView(page, 'map');
+    await openMap(page);
     await expect(strip).toHaveCount(0);
-    await openThreadView(page, 'map');
+    await openMap(page);
     await expect(strip).toBeVisible();
     await settlePanes(page);
     await expect.poll(async () => (await alignment(page)).error).toBeLessThan(2);
-    await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true })));
+    await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true })));
     await expect(strip.locator(':scope > [data-node-id]')).toHaveCount(2);
     await settlePanes(page);
     await expect.poll(async () => (await alignment(page)).error).toBeLessThan(2);

@@ -15,7 +15,7 @@ const TICKET_TTL_MS = 30_000;
 const MAX_CHANNELS = 256;
 // Renderer feeds only: the Companion's notifications stream is read by the
 // Electron main process over plain HTTP, so it is deliberately not here.
-const STREAM_PATH = /^\/api\/(?:backend-connections\/[a-zA-Z0-9_-]+\/proxy\/)?(chats\/background\/subscribe|chats\/[a-zA-Z0-9_-]+\/(message|stream)|workspaces\/[a-zA-Z0-9_-]+\/watch\/stream|agent-runs\/subscribe|workflow-runs\/subscribe|runs\/subscribe|digests\/stream|panes\/presence\/keepalive|memories\/changes\/stream|companion\/events|dictation\/[a-zA-Z0-9-]+\/(stream|audio)|terminals\/[a-zA-Z0-9-]+\/(stream|input|resize)|command-runs\/run-[a-f0-9]{16,64}\/stream)$/;
+const STREAM_PATH = /^\/api\/(?:backend-connections\/[a-zA-Z0-9_-]+\/proxy\/)?(chats\/background\/subscribe|chats\/[a-zA-Z0-9_-]+\/(message|stream)|workspaces\/[a-zA-Z0-9_-]+\/watch\/stream|agent-runs\/subscribe|workflow-runs\/subscribe|runs\/subscribe|panes\/presence\/keepalive|memories\/changes\/stream|companion\/events|dictation\/[a-zA-Z0-9-]+\/(stream|audio)|terminals\/[a-zA-Z0-9-]+\/(stream|input|resize)|command-runs\/run-[a-f0-9]{16,64}\/stream)$/;
 
 interface Ticket {
   expires: number;
@@ -128,7 +128,6 @@ export function createStreamTransport() {
         // deliberately not reachable through this multiplexer.
         const expectedMethod = target.pathname.endsWith('/message')
           || target.pathname.endsWith('/background/subscribe')
-          || target.pathname.endsWith('/digests/stream')
           || target.pathname.endsWith('/audio')
           || target.pathname.endsWith('/panes/presence/keepalive')
           // Keystrokes ride the open socket: through a phone tunnel a new

@@ -12,6 +12,8 @@ import {
   type CompanionItemSubtype,
   type CompanionSeverity,
   type CompanionSourceStatus,
+  type CompanionStatusLine,
+  type CompanionStatusTone,
   type CompanionRuleReadDto,
   type CompanionWatch,
   type CompanionWatchParseDto,
@@ -62,11 +64,15 @@ import { modelDisplayLabel } from '../../../lib/modelLabel';
 import { HomeRecommendationsRow } from '../pages/settings/HomeRecommendationsRow';
 import { SettingsNavRow, SettingsRow, SettingsSection } from '../pages/settings/SettingsSection';
 import { useOpenSettingsPage, useSettingsPhone } from '../pages/settings/settingsPhone';
-import { CloseIcon, FileCodeIcon, HashIcon, UsersIcon, WarningIcon } from '../icons';
+import { HoverTip } from '../../ui/Popover';
+import { CalendarIcon, CloseIcon, FileCodeIcon, HashIcon, MailIcon, MessageSquareTextIcon, PullRequestIcon, SlidersIcon, UsersIcon, WarningIcon, WorkflowIcon } from '../icons';
+import { InfoTip } from '../../ui/InfoTip';
+import { CompanionFace, type CompanionFaceState } from './CompanionGlyph';
 import { CompanionScriptDetails } from './CompanionScriptDetails';
 import { WorkingNotesDialog, WorkingNotesLevel, WorkingNotesMeter } from './WorkingNotesEditor';
 import { PAGES_UPKEEP_TITLE } from '../rail/settingsPages';
-import { BackgroundWorkSettings, PagesUpkeepSettings, useLocalAgentStatus } from '../settings/metaAgent/MetaAgentSettings';
+import { useLocalAgentStatus } from '../../../hooks/useLocalAgentStatus';
+import { BackgroundWorkSettings, PagesUpkeepSettings } from '../settings/metaAgent/MetaAgentSettings';
 import { metaAgentRuntimeLabel } from '../settings/metaAgent/runtimeCopy';
 import './companion.css';
 
@@ -259,6 +265,42 @@ function MemoryRow({ count }: { count?: number }) {
   );
 }
 
+const FACE_FOR: Readonly<Record<CompanionStatusTone, CompanionFaceState>> = { ok: 'idle', working: 'working', warn: 'failed', off: 'off' };
+
+/**
+ * The page's first row, drawn large: the face, what it is doing now, when it
+ * last checked, and the switch that turns it on and off. The row's name (what
+ * a search result finds it by) is the agent's own, which the page's title shows.
+ */
+function CompanionHero({ name, on, line, lastCheckAt, control }: { name: string; on: boolean; line: CompanionStatusLine; lastCheckAt: number | null; control: React.ReactNode }) {
+  const state = !on ? 'Off' : line.tone === 'ok' ? 'Watching' : line.text;
+  return (
+    <div className="settings-row companion-hero" data-tone={on ? line.tone : 'off'}>
+      <span className="companion-hero__face"><CompanionFace size={30} state={FACE_FOR[on ? line.tone : 'off']} /></span>
+      <div className="settings-row__text">
+        <span className="settings-row__label companion-hero__name">{name}</span>
+        <div className="settings-row__head"><strong className="companion-hero__state">{state}</strong><InfoTip text="Check-ins, Pages upkeep and checks of your sources." /></div>
+        <div className="settings-row__desc">{!on ? 'Changes below apply when it’s on.' : lastCheckAt === null ? 'Not checked yet' : `Checked ${companionAgo(lastCheckAt, Date.now())}`}</div>
+      </div>
+      <div className="settings-row__control">{control}</div>
+    </div>
+  );
+}
+
+/** One source it watches, on a ground of its own: icon, name, what is wrong with it, its options and its switch. */
+function SourceTile({ icon, label, problem, control }: { icon: React.ReactNode; label: string; problem?: React.ReactNode; control: React.ReactNode }) {
+  return (
+    <div className="settings-row companion-tile">
+      <span className="companion-tile__icon" aria-hidden="true">{icon}</span>
+      <div className="settings-row__text">
+        <div className="settings-row__label">{label}</div>
+        {problem && <div className="settings-row__desc">{problem}</div>}
+      </div>
+      <div className="settings-row__control">{control}</div>
+    </div>
+  );
+}
+
 function SettingsBody({ snapshot, name, unavailable }: { snapshot: CompanionSnapshot | null; name: string; unavailable: boolean }) {
   const loading = !snapshot && !unavailable;
   const wasLoading = useRef(loading);
@@ -274,6 +316,7 @@ function SettingsBody({ snapshot, name, unavailable }: { snapshot: CompanionSnap
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const nameId = useId();
   const crAliasId = useId();
+  const optionsId = useId();
   const isOpen = (key: string) => open.has(key);
   const toggle = (key: string) => setOpen((current) => {
     const next = new Set(current);
@@ -297,10 +340,10 @@ function SettingsBody({ snapshot, name, unavailable }: { snapshot: CompanionSnap
   if (!snapshot) return <>
     {loading ? <SettingsSection title={name}><SettingsSkeleton rows={4} /></SettingsSection>
       : <SettingsEmpty size="inline">{`${name}’s check-ins aren’t available on this backend.`}</SettingsEmpty>}
-    <ModelSection snapshot={null} loading={loading} arrive={false} />
+    <ModelSection key="model" snapshot={null} loading={loading} arrive={false} />
     {loading && <SettingsSection title="Watching"><SettingsSkeleton rows={5} /></SettingsSection>}
     {loading && <SettingsSection title="Instructions"><SettingsSkeleton rows={3} /></SettingsSection>}
-    <PagesSection />
+    <PagesSection key="pages" />
   </>;
   const { settings, status } = snapshot;
   // A source's state shows under its name only when it isn't working ("Auth expired — refresh your credentials").
@@ -314,7 +357,8 @@ function SettingsBody({ snapshot, name, unavailable }: { snapshot: CompanionSnap
       save={(on) => patch({ sources: { [kind]: { enabled: on } } as NonNullable<CompanionSettingsPatch['sources']> })} />
   );
   const optionsToggle = (key: string, label: string) => (
-    <button type="button" className="settings-row__link" aria-expanded={isOpen(key)} aria-label={`${label} options`} onClickCapture={timeDisclosureTurn} onClick={() => toggle(key)}><DisclosureChevron open={isOpen(key)} /> Options</button>
+    <HoverTip label="Options"><button type="button" className="t-icon-btn companion-tile__options" aria-expanded={isOpen(key)} aria-controls={isOpen(key) ? `${optionsId}-${key}` : undefined}
+      aria-label={`${label} options`} onClick={() => toggle(key)}><SlidersIcon aria-hidden="true" /></button></HoverTip>
   );
   const saveNotes = async (notes: string): Promise<string> => {
     const saved = await saveCompanionNotes(notes);
@@ -334,15 +378,13 @@ function SettingsBody({ snapshot, name, unavailable }: { snapshot: CompanionSnap
 
   return (
     <>
-      <SettingsSection title={name} className={sectionClass}>
+      <SettingsSection joined title={name} className={sectionClass}>
         {/* The switch that turns it on and off comes first, by its name, as a page's main switch does
             (Bluetooth, Wi-Fi): off also hides its button and ⌘J, and the off notice and palette say "Turn Michi on". */}
-        <SettingsRow label={name} status={on ? line.text : 'Off'}
-          description={on
-            ? 'Check-ins, Pages upkeep and checks of your sources.'
-            : 'Changes below apply when it’s on.'}
-          control={<SavingSwitch on={on} label={name}
-            save={(next) => patch({ paused: !next })} />} />
+        <CompanionHero name={name} on={on} line={line} lastCheckAt={status.lastCheckAt}
+          control={<SavingSwitch on={on} label={name} save={(next) => patch({ paused: !next })} />} />
+      </SettingsSection>
+      <section className={`settings-section${sectionClass ? ` ${sectionClass}` : ''}`} aria-label={`${name} settings`}><div className="settings-section__body">
         <SettingsRow label="Name" labelFor={nameId}
           control={<TextField id={nameId} value={settings.displayName} maxLength={40} label="Name"
             onCommit={(next) => { if (next) void patch({ displayName: next }); }} />} />
@@ -352,12 +394,12 @@ function SettingsBody({ snapshot, name, unavailable }: { snapshot: CompanionSnap
         {/* What it remembers is about it as a whole, not an instruction. */}
         <MemoryRow count={snapshot.companionMemoryCount} />
         {error && <p className="settings-section__status" role="alert">{error}</p>}
-      </SettingsSection>
+      </div></section>
 
-      <ModelSection snapshot={snapshot} arrive={arrive} loading={false} />
+      <ModelSection key="model" snapshot={snapshot} arrive={arrive} loading={false} />
 
-      <SettingsSection title="Watching" className={sectionClass}>
-        <SettingsRow label="Michi conversations" description={sourceProblem('michi')} control={sourceSwitch('michi')} />
+      <SettingsSection title="Watching" className={`companion-watching${sectionClass ? ` ${sectionClass}` : ''}`}>
+        <SourceTile icon={<MessageSquareTextIcon />} label="Michi conversations" problem={sourceProblem('michi')} control={sourceSwitch('michi')} />
         {snapshot.demotedSubtypes.length > 0 && (
           <SettingsRow label="Quieter after your feedback">
             <ul className="companion-settings-list">
@@ -406,7 +448,7 @@ function SettingsBody({ snapshot, name, unavailable }: { snapshot: CompanionSnap
         </SettingsRow>
       </SettingsSection>
 
-      <PagesSection />
+      <PagesSection key="pages" />
       {!phone && <WorkingNotesDialog {...notesProps} open={notesOpen} onClose={closeNotes} />}
     </>
   );
@@ -426,7 +468,7 @@ function PagesSection() {
     <SettingsSection title={PAGES_UPKEEP_TITLE}>
       <PagesUpkeepSettings />
       <HomeRecommendationsRow />
-      <SettingsRow label="Components" description="Built-in blocks and the reusable components of each workspace."
+      <SettingsRow label="Components"
         control={<Button size="sm" aria-expanded={components} aria-label={components ? 'Close components' : 'Browse components'} onClickCapture={timeDisclosureTurn} onClick={() => setComponents((open) => !open)}><DisclosureChevron open={components} />{components ? 'Done' : 'Browse'}</Button>}>
         {components && <Suspense fallback={LOADING_COMPONENTS}><ComponentsSettings /></Suspense>}
       </SettingsRow>

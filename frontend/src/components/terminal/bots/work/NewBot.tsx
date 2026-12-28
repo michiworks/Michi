@@ -1,8 +1,11 @@
 import React from 'react';
 import { faceChoices, type BotProfile, type BotProfileInput, type BotRuntimeProfile, type BotScope, type FaceIdentity } from 'michi-shared';
+import { entityConnectionId, LOCAL_BACKEND_CONNECTION_ID } from '../../../../config/backendIdentity';
 import { isPhoneLayout } from '../../../../hooks/usePhoneLayout';
 import { isImeComposing } from '../../../../lib/ime';
+import type { BotMachine } from '../../../../state/bots/botMachines';
 import { Button } from '../../../ui/controls';
+import { CloudIcon, LaptopIcon } from '../../icons';
 import { useBotRuntime } from '../useBotRuntime';
 import { BotFace } from './BotFace';
 import { BotFacePicker } from './BotFacePicker';
@@ -13,8 +16,13 @@ import { BotSurface } from './BotSurface';
 import { charterProblem, nameProblem, reasonOf } from './botWords';
 
 export interface NewBotProps {
-  /** Every Bot there is: a new one takes neither a name nor a face of theirs. */
+  /** Every Bot there is: a new one takes no face of theirs, nor a name of its own machine's. */
   bots: readonly BotProfile[];
+  /** The machines it can live on; with only one there is nothing to choose. */
+  machines?: readonly Pick<BotMachine, 'connectionId' | 'name' | 'remote'>[];
+  connectionId?: string;
+  onMachine?: (connectionId: string) => void;
+  /** That machine's. */
   places: readonly BotPlace[];
   /** Rejects with an Error whose message says, in plain words, why it was not created. */
   onCreate: (input: BotProfileInput) => Promise<void> | void;
@@ -27,9 +35,9 @@ const FACES = 6;
  * New Bot. Only the name is required. Its face is made from the name and
  * follows it until the person picks one; then it stays, whatever they type.
  */
-export function NewBot({ bots, places, onCreate, onClose }: NewBotProps) {
+export function NewBot({ bots, machines = [], connectionId = LOCAL_BACKEND_CONNECTION_ID, onMachine, places, onCreate, onClose }: NewBotProps) {
   const id = React.useId();
-  const { defaultRuntime } = useBotRuntime();
+  const { defaultRuntime } = useBotRuntime(connectionId);
   const [name, setName] = React.useState('');
   const [charter, setCharter] = React.useState('');
   const [page, setPage] = React.useState(0);
@@ -47,6 +55,7 @@ export function NewBot({ bots, places, onCreate, onClose }: NewBotProps) {
   React.useEffect(() => { if (!isPhoneLayout()) nameField.current?.focus(); }, []);
 
   const live = React.useMemo(() => bots.filter((bot) => bot.archivedAt === null), [bots]);
+  const housemates = live.filter((bot) => entityConnectionId(bot.id) === connectionId);
   const facesOf = React.useCallback((from: string, at: number): FaceIdentity[] =>
     faceChoices(from, live.filter((bot) => !bot.builtin), FACES, at), [live]);
   const from = picked?.from ?? (name.trim() || 'new');
@@ -59,13 +68,21 @@ export function NewBot({ bots, places, onCreate, onClose }: NewBotProps) {
   };
   const face = faceIn(made);
 
+  const moveTo = (next: string) => {
+    if (next === connectionId) return;
+    // Projects and models are the machine's own.
+    setScope([]);
+    setRuntime(null);
+    setProblem(null);
+    onMachine?.(next);
+  };
   const fail = (at: 'name' | 'charter', text: string) => {
     setProblem({ at, text });
     (at === 'name' ? nameField : charterField).current?.focus();
   };
   const create = async () => {
     if (creating) return;
-    const badName = nameProblem(name, live);
+    const badName = nameProblem(name, housemates);
     if (badName) return fail('name', badName);
     const badCharter = charterProblem(charter);
     if (badCharter) return fail('charter', badCharter);
@@ -118,11 +135,25 @@ export function NewBot({ bots, places, onCreate, onClose }: NewBotProps) {
         <div className="new-bot__charter"><textarea ref={charterField} className="bot-field" rows={1} value={charter} placeholder="What does it look after?" aria-label="What does it look after?" {...described('charter')}
           onChange={(event) => { setCharter(event.target.value); if (problem?.at === 'charter') setProblem(null); }} /></div>
         {problemAt('charter')}
+        {machines.length > 1 && (
+          <section className="bot-surface__section">
+            <h2 id={`${id}-machine`} className="t-small-heading">Runs on</h2>
+            <div role="group" aria-labelledby={`${id}-machine`} className="bot-places__row">
+              {machines.map((machine) => (
+                <button key={machine.connectionId} type="button" className="bot-place" aria-pressed={machine.connectionId === connectionId} disabled={creating}
+                  onClick={() => moveTo(machine.connectionId)}>
+                  {machine.remote ? <CloudIcon /> : <LaptopIcon />}
+                  <span className="bot-place__name">{machine.name}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         <section className="bot-surface__section">
           <h2 id={`${id}-where`} className="t-small-heading">Where</h2>
-          <BotPlaces labelledBy={`${id}-where`} places={places} bots={live} scope={scope} onChange={setScope} />
+          <BotPlaces key={connectionId} labelledBy={`${id}-where`} places={places} bots={housemates} scope={scope} onChange={setScope} />
         </section>
-        <div className="bot-surface__rows"><BotModelRow runtime={runtime ?? defaultRuntime} onChange={setRuntime} /></div>
+        <div className="bot-surface__rows"><BotModelRow key={connectionId} connectionId={connectionId} runtime={runtime ?? defaultRuntime} onChange={setRuntime} /></div>
       </BotSurface>
     </form>
   );

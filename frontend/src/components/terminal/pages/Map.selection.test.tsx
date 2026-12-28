@@ -13,7 +13,6 @@ const storeState = vi.hoisted(() => ({
   nodes: {} as Record<string, any>,
   selection: new Set<string>(),
 }));
-const prefsState = vi.hoisted(() => ({ digestEnabled: true }));
 
 function measureMap() {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
@@ -34,11 +33,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-vi.mock('../../../state/prefs', async () => {
-  const actual = await vi.importActual<any>('../../../state/prefs');
-  return { ...actual, useDigestEnabled: () => prefsState.digestEnabled };
-});
-
 vi.mock('../../../state/chatStore', async () => {
   const actual = await vi.importActual<any>('../../../state/chatStore');
   return {
@@ -55,7 +49,6 @@ vi.mock('../../../state/chatStore', async () => {
       trimNode: vi.fn(),
       archiveNode,
       createMergedChat,
-      createDigest: vi.fn(),
       archiveTree: vi.fn(),
       activateTree: vi.fn(),
     }),
@@ -103,7 +96,6 @@ beforeEach(() => {
   storeState.project = sameTreeProject();
   storeState.nodes = { n1: node('n1'), n2: node('n2') };
   storeState.selection = new Set(['n1', 'n2']);
-  prefsState.digestEnabled = true;
 });
 
 describe('Map selection actions', () => {
@@ -147,11 +139,9 @@ describe('Map selection actions', () => {
     }
   });
 
-  it('exposes Merge, Digest, Export, and Clear and wires their existing flows', async () => {
+  it('exposes Merge, Export, and Clear and wires their existing flows', async () => {
     const onNav = vi.fn();
-    const digestSpy = vi.fn();
     const exportSpy = vi.fn();
-    window.addEventListener('michi:digest-prompt', digestSpy as EventListener);
     window.addEventListener('michi:toggle-export-panel', exportSpy as EventListener);
     try {
       render(<TerminalMap onNav={onNav} />);
@@ -161,12 +151,6 @@ describe('Map selection actions', () => {
       expect(createMergedChat).toHaveBeenCalledWith(['n1', 'n2']);
       await waitFor(() => expect(onNav).toHaveBeenCalledWith('dashboard'));
 
-      fireEvent.click(screen.getByRole('button', { name: 'Digest' }));
-      expect(digestSpy).toHaveBeenCalledOnce();
-      expect((digestSpy.mock.calls[0][0] as CustomEvent).detail).toEqual({
-        projectId: 'p1',
-        sourceIds: ['n1', 'n2'],
-      });
 
       fireEvent.click(screen.getByRole('button', { name: 'Export' }));
       expect(exportSpy).toHaveBeenCalledOnce();
@@ -176,9 +160,8 @@ describe('Map selection actions', () => {
       });
 
       fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
-      expect(clearSelection).toHaveBeenCalledTimes(3);
+      expect(clearSelection).toHaveBeenCalledTimes(2);
     } finally {
-      window.removeEventListener('michi:digest-prompt', digestSpy as EventListener);
       window.removeEventListener('michi:toggle-export-panel', exportSpy as EventListener);
     }
   });
@@ -192,45 +175,20 @@ describe('Map selection actions', () => {
         { id: 't2', rootNodeId: 'n2', createdAt: 1, lastActiveAt: 1 },
       ],
     };
-
-    const digestSpy = vi.fn();
-    window.addEventListener('michi:digest-prompt', digestSpy as EventListener);
     render(<TerminalMap />);
 
     expect(screen.getByRole('button', { name: 'Merge' }).getAttribute('aria-disabled')).toBe('true');
-    const digest = screen.getByRole('button', { name: 'Digest' });
-    expect(digest.getAttribute('aria-disabled')).toBeNull();
     expect(screen.queryByText('Node n2')).toBeNull();
-    // An available action shows no tip.
-    fireEvent.keyDown(document, { key: 'Tab' });
-    act(() => { digest.focus(); });
-    expect(screen.queryByRole('tooltip')).toBeNull();
-    fireEvent.click(digest);
-    expect((digestSpy.mock.calls[0][0] as CustomEvent).detail).toEqual({
-      projectId: 'p1',
-      sourceIds: ['n1'],
-    });
-    window.removeEventListener('michi:digest-prompt', digestSpy as EventListener);
   });
 
-  it('refuses Merge and Digest while any selected node is streaming, and ignores their clicks', () => {
+  it('refuses Merge while any selected node is streaming, and ignores its clicks', () => {
     storeState.nodes.n2 = node('n2', 'streaming');
-    const digestSpy = vi.fn();
-    window.addEventListener('michi:digest-prompt', digestSpy as EventListener);
-    try {
-      render(<TerminalMap />);
+    render(<TerminalMap />);
 
-      const merge = screen.getByRole('button', { name: 'Merge' });
-      const digest = screen.getByRole('button', { name: 'Digest' });
-      expect(merge.getAttribute('aria-disabled')).toBe('true');
-      expect(digest.getAttribute('aria-disabled')).toBe('true');
-      fireEvent.click(merge);
-      fireEvent.click(digest);
-      expect(createMergedChat).not.toHaveBeenCalled();
-      expect(digestSpy).not.toHaveBeenCalled();
-    } finally {
-      window.removeEventListener('michi:digest-prompt', digestSpy as EventListener);
-    }
+    const merge = screen.getByRole('button', { name: 'Merge' });
+    expect(merge.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(merge);
+    expect(createMergedChat).not.toHaveBeenCalled();
   });
 
   it('dims the chats a Merge with the selection would refuse, and says why', async () => {
@@ -278,14 +236,6 @@ describe('Map selection actions', () => {
     view.rerender(<TerminalMap />);
     expect(blocked()).toEqual([]);
     expect(dimmed().sort()).toEqual(['M', 'n2', 'n3']);
-  });
-
-  it('offers no Digest action while Settings › Digest is off', () => {
-    prefsState.digestEnabled = false;
-    render(<TerminalMap />);
-    expect(screen.getByRole('button', { name: 'Merge' })).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Export' })).not.toBeNull();
-    expect(screen.queryByRole('button', { name: 'Digest' })).toBeNull();
   });
 });
 
@@ -363,16 +313,14 @@ describe('Map context menu', () => {
     expect(screen.queryByRole('menuitem', { name: /Rename/ })).toBeNull();
   });
 
-  it('refuses Merge and Digest when the bar does, and says why', () => {
+  it('refuses Merge when the bar does, and says why', () => {
     storeState.selection = new Set(['n1', 'n2']);
     storeState.nodes.n2 = node('n2', 'streaming');
     render(<TerminalMap />);
 
     openCardMenu('n1');
     const weave = menuItem(/^Merge 2 chats/);
-    const digest = menuItem(/^Digest from 2 chats/);
     expect(weave.getAttribute('aria-disabled')).toBe('true');
-    expect(digest.getAttribute('aria-disabled')).toBe('true');
     expect(weave.textContent).toContain('Wait for streaming to finish before merging.');
     fireEvent.keyDown(document, { key: 'Tab' });
     act(() => { screen.getByRole('button', { name: 'Merge' }).focus(); });

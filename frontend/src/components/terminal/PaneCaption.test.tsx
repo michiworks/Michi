@@ -146,7 +146,7 @@ describe('PaneCaption', () => {
     it('is hidden while nothing runs and on non-chat panes', () => {
       const { rerender } = render(<PaneCaption {...baseProps} backgroundWork={work({ subagents: 0, workflows: 0 })} />);
       expect(screen.queryByTestId('pane-background-work-badge')).toBeNull();
-      rerender(<PaneCaption {...baseProps} kind="digest" backgroundWork={work({ subagents: 1, workflows: 0 })} />);
+      rerender(<PaneCaption {...baseProps} kind="page" backgroundWork={work({ subagents: 1, workflows: 0 })} />);
       expect(screen.queryByTestId('pane-background-work-badge')).toBeNull();
       rerender(<PaneCaption {...baseProps} />);
       expect(screen.queryByTestId('pane-background-work-badge')).toBeNull();

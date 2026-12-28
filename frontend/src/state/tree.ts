@@ -4,8 +4,8 @@ export interface TreeEdge {
   /**
    * Optional edge kind. 'branch' (or undefined) = parent→child tree edge;
    * 'merge' = multi-source merge node reference; 'link' = user-drawn
-   * cross-reference; 'digest-source' = digest node references a chat node
-   * as a source. Only 'branch'/undefined edges participate in tree walks.
+   * cross-reference; 'digest-source' = a legacy digest node's source
+   * chat. Only 'branch'/undefined edges participate in tree walks.
    */
   kind?: 'branch' | 'merge' | 'link' | 'digest-source';
 }
@@ -236,31 +236,6 @@ export function storedTreeIdForNode(
     cur = nodes[cur]?.parentNodeId;
   }
   return null;
-}
-
-/**
- * Where a chat branched from `parentNodeId` hangs. A chat is its own parent.
- * A digest is in no thread, so its branches go under the root of its first
- * live source's thread (else they reach no sidebar row or Map node) and take
- * the digest as their first send's context. Any other node gets no branch.
- */
-export function resolveBranchParent(
-  parentNodeId: string,
-  project: { trees: Array<{ id: string; rootNodeId: string }>; edges: readonly TreeEdge[] } | undefined,
-  nodes: Readonly<Record<string, { kind: string; deletedAt?: number; digest?: { sources: readonly string[] } } | undefined>>,
-): { branchParentNodeId: string; contextFromNodeId?: string } | null {
-  const parent = nodes[parentNodeId];
-  if (parent?.kind === 'chat') return { branchParentNodeId: parentNodeId };
-  if (parent?.kind !== 'digest' || !parent.digest || !project) return null;
-  const liveSourceId = parent.digest.sources.find((id) => {
-    const source = nodes[id];
-    return !!source && !source.deletedAt;
-  });
-  const treeId = liveSourceId ? findTreeIdForNode(liveSourceId, project) : null;
-  const rootNodeId = project.trees.find((tree) => tree.id === treeId)?.rootNodeId;
-  return rootNodeId && nodes[rootNodeId]
-    ? { branchParentNodeId: rootNodeId, contextFromNodeId: parentNodeId }
-    : null;
 }
 
 /**

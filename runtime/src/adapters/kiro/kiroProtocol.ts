@@ -1,6 +1,5 @@
 import type { McpHttpEndpoint } from '../../contract/mcp';
 import type {
-    AcpConfigOption, AcpConfigValue, AcpSessionInfo,
     AcpMcpServer as AcpCoreMcpServer, AcpSessionOptions as AcpCoreSessionOptions,
 } from '../acp/types';
 

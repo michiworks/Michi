@@ -27,8 +27,8 @@ const TRANSCRIPT_HEAD = /^# (.+)\n\nWorkspace: (.+)\nExported: (\S+)\n(?:Folder:
 
 /**
  * A transcript as the panel shows it: its first lines set as a title and one
- * readable line. The saved file keeps them as they are. A digest has no such
- * lines and shows whole.
+ * readable line. The saved file keeps them as they are. Text
+ * without them shows whole.
  */
 export function transcriptPreview(markdown: string): { head: { title: string; meta: string } | null; body: string } {
   const match = TRANSCRIPT_HEAD.exec(markdown);

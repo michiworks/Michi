@@ -35,7 +35,7 @@ vi.mock('./NativeDatabase', () => ({ default: ({ onAskDraft, onAskRow, compact }
   {onAskRow && <button type="button" onClick={() => onAskRow({ id: 'row-7', title: 'F-8 change history' })}>Ask row</button>}
 </> }));
 vi.mock('./MaintenanceStatus', () => ({ MaintenanceStatus: () => null }));
-vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null, PageProgressCards: () => null }));
+vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null }));
 
 const route = { type: 'space' as const, pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'local' };
 

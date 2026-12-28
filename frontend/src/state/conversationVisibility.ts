@@ -26,12 +26,13 @@ export function isBlankBranch(node: Partial<BlankBranchFields> | null | undefine
  * Scheduled, and are never shown among the user's conversations. So do
  * Scheduled-only runs' threads, until the user moves one to its workspace
  * (the backend clears `scheduled_only_job_id`), and blank branches, until
- * something is in them (isBlankBranch).
+ * something is in them (isBlankBranch). A summary node of the removed Digest
+ * feature is kept and never shown.
  * System workspace policy remains enforced by each surface as before. */
 export function isVisibleConversationNode(
   node: (Pick<ChatNodeState, 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId'> & Partial<BlankBranchFields>) | null | undefined,
 ): boolean {
-  return !node?.pageId && !node?.maintenanceJobId && !node?.scheduledOnlyJobId && !isBlankBranch(node);
+  return node?.kind !== 'digest' && !node?.pageId && !node?.maintenanceJobId && !node?.scheduledOnlyJobId && !isBlankBranch(node);
 }
 
 type ThreadRoot = Pick<ChatNodeState, 'deletedAt' | 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId'>;
@@ -98,11 +99,11 @@ export function pickLandingTreeId(
 export function pickReopenNodeId(
   chatIds: readonly string[],
   openPaneIds: readonly string[],
-  nodes: Readonly<Record<string, (Pick<ChatNodeState, 'deletedAt'> & BotFact) | undefined>>,
+  nodes: Readonly<Record<string, (Pick<ChatNodeState, 'deletedAt'> & Partial<Pick<ChatNodeState, 'kind'>> & BotFact) | undefined>>,
 ): string | null {
   for (let i = chatIds.length - 1; i >= 0; i -= 1) {
     const id = chatIds[i];
-    if (!openPaneIds.includes(id) && !nodes[id]?.deletedAt && !nodes[id]?.botId) return id;
+    if (!openPaneIds.includes(id) && !nodes[id]?.deletedAt && !nodes[id]?.botId && nodes[id]?.kind !== 'digest') return id;
   }
   return null;
 }

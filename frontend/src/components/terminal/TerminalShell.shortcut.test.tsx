@@ -9,8 +9,6 @@ import { closeRemoteAuthentication, completeRemoteAuthentication, requestRemoteA
 import { remoteSignInLabel } from 'michi-shared';
 import { openBackgroundWork } from './backgroundWork/backgroundWorkEvents';
 import { leaveOverlaysEvent } from '../../state/appEvents';
-import { requestDigest } from '../../lib/digestPrompt';
-vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 
 function renderShell() {
   return render(<PrefsProvider><AgentDomainProvider><TerminalShell /></AgentDomainProvider></PrefsProvider>);
@@ -64,7 +62,7 @@ const cancelStreamSpy = vi.hoisted(() => vi.fn());
 const clearSelectionSpy = vi.hoisted(() => vi.fn());
 const clearTreeSelectionSpy = vi.hoisted(() => vi.fn());
 const platformState = vi.hoisted(() => ({ isMac: true }));
-const shortcutPrefs = vi.hoisted(() => ({ overrides: {} as Record<string, string | null>, setPref: vi.fn(), digestEnabled: false }));
+const shortcutPrefs = vi.hoisted(() => ({ overrides: {} as Record<string, string | null>, setPref: vi.fn() }));
 vi.mock('../../state/keymap', async () => {
   const actual = await vi.importActual<typeof import('../../state/keymap')>('../../state/keymap');
   return { ...actual, useKeymap: () => actual.resolveKeymap(shortcutPrefs.overrides) };
@@ -206,7 +204,7 @@ vi.mock('../../state/prefs', async () => {
   return {
     ...actual,
     usePrefs: () => ({
-      prefs: { ...actual.DEFAULT_PREFS, digestEnabled: shortcutPrefs.digestEnabled },
+      prefs: actual.DEFAULT_PREFS,
       setPref: shortcutPrefs.setPref,
     }),
   };
@@ -224,9 +222,7 @@ beforeEach(() => {
   clearTreeSelectionSpy.mockReset();
   platformState.isMac = true;
   shortcutPrefs.overrides = {};
-  shortcutPrefs.digestEnabled = false;
   cancelStreamSpy.mockReset();
-  vi.mocked(requestDigest).mockClear();
   storeState.nodes = {};
   shortcutPrefs.setPref.mockClear();
   storeState.projectId = 'p1';
@@ -880,17 +876,6 @@ describe('custom shell keymap', () => {
     storeState.nodes.L = { ...storeState.nodes.L, status: 'idle' };
     expect(fireEvent.keyDown(window, { key: 'g', metaKey: true })).toBe(true);
     expect(cancelStreamSpy).toHaveBeenCalledOnce();
-  });
-
-  it('runs Digest only while its selection row is offered', () => {
-    shortcutPrefs.digestEnabled = true;
-    storeState.selection = new Set(['n1', 'n2']);
-    renderShell();
-    expect(fireEvent.keyDown(window, { key: 'D', metaKey: true, shiftKey: true })).toBe(false);
-    expect(requestDigest).toHaveBeenCalledWith('p1', ['n1', 'n2']);
-    storeState.selection.clear();
-    expect(fireEvent.keyDown(window, { key: 'D', metaKey: true, shiftKey: true })).toBe(true);
-    expect(requestDigest).toHaveBeenCalledOnce();
   });
 
   it('runs a bound palette-only navigation row', async () => {

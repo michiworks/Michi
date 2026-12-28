@@ -3,6 +3,7 @@ import type { StructureEditGuards } from '../state/structureMerge';
 
 /** Guards of a window with no edit the backend has not confirmed. */
 export const quietStructureGuards = (overrides: Partial<StructureEditGuards> = {}): StructureEditGuards => ({
+  trashOperationsSince: () => [],
   workspaceFieldEdited: () => false,
   treeFieldEdited: () => false,
   nodeFieldEdited: () => false,

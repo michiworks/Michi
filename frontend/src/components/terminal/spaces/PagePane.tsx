@@ -5,6 +5,7 @@ import type { Project } from '../../../state/chatTypes';
 import { useChatActions, useChatProjects, useChatNodesSnapshot } from '../../../state/chatStore';
 import { usePage, type PageApplyResult, type UsePageResult } from '../../../state/pages/usePage';
 import { revealPageSource } from '../../../state/pages/revealSource';
+import { backendEntityId } from '../../../config/backendIdentity';
 import { usePageBeside } from '../../../state/pages/pageBeside';
 import { useSpaceTree } from '../../../state/pages/useSpaceTree';
 import { backendConnectionIdForWorkspace } from '../../../config/backendConnections';
@@ -240,7 +241,7 @@ function NativePagePane({ item, head, pageState, readOnlyReason }: { item: PageP
           renderTaskView={(block, _compact, blockReadOnly) => <NativeTaskView workspaceId={item.workspaceId} connectionId={item.backendConnectionId}
             viewId={block.viewId} title={block.title} compact readOnly={blockReadOnly || readOnly}
             onOpenThread={(card) => { void revealBackendNode(card.workspaceId, card.nodeId); }} onNavigatePage={onOpenPage} onOpenSource={onOpenSource} />}
-          onOpenConversation={(nodeId) => { void revealBackendNode(item.workspaceId, nodeId).then((opened) => { if (!opened) toast.error('This conversation is no longer in this workspace.'); }); }}
+          onOpenConversation={(nodeId) => { void revealBackendNode(backendEntityId(item.backendConnectionId, item.workspaceId), backendEntityId(item.backendConnectionId, nodeId)).then((opened) => { if (!opened) toast.error('This conversation is no longer in this workspace.'); }); }}
           onAskAssistant={targeting.onAskAssistant}
           onSelectionChange={targeting.onSelectionChange}
           selectedBlockIds={targeting.selectedBlockIds}
