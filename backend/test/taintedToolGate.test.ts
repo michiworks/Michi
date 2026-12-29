@@ -229,6 +229,21 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     assert.equal(taintedMichiToolGate(null, 'spawn_branches').kind, 'run', 'no chat: nothing to judge');
   });
 
+  test('a Bot\'s call that leaves the machine asks once: the runtime\'s approval answers one call, and without one the dispatch asks', () => {
+    const ask = { kind: 'ask', reason: 'Bot outbound actions require your approval.' };
+    const approvals = new ApprovalCoordinator({ permissions: michiPermissionPolicy });
+    for (const mode of ['ask', 'trust', 'yolo'] as const) {
+      writeNodePermissionMode(CHAT, mode);
+      assert.deepEqual(taintedMichiToolGate(CHAT, 'open_url', {}, true), ask, `${mode}: no runtime prompt`);
+      approvals.accept('allow_once', chatOwner(CHAT), 'mcp____michi_internal____open_url');
+      assert.deepEqual(taintedMichiToolGate(CHAT, 'open_url', {}, true), { kind: 'run' }, `${mode}: approved`);
+      assert.deepEqual(taintedMichiToolGate(CHAT, 'open_url', {}, true), ask, `${mode}: the next call`);
+    }
+    approvals.accept('allow_once', chatOwner(CHAT), 'mcp____michi_internal____open_url');
+    nextTurn();
+    assert.deepEqual(taintedMichiToolGate(CHAT, 'open_url', {}, true), ask, 'an approval stays in its turn');
+  });
+
   test('Claude/Kiro-like: a call Michi\'s runtime prompt approved runs without a second question, once per approval and turn', async () => {
     michiWork();
     // The adapters' coordinator over Michi's permission port, as Claude and Kiro hold it.

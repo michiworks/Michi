@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReviewFileDiff } from 'michi-shared';
 import { useDiffViewPrefs, type DiffLayout } from '../../../state/prefs';
-import { tokenStyle } from '../../LegacyHighlightedCode';
+import { tokenStyle } from '../../codeTokenStyle';
 import { Button } from '../../ui/controls';
 import { HoverTip } from '../../ui/Popover';
 import { ArrowDownIcon, ArrowUpIcon, ExpandAllIcon } from '../icons';

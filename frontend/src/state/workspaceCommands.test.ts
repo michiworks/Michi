@@ -3,7 +3,7 @@ import {
   accumulateWorkspaceDirtyDelta,
   buildExplicitWorkspaceCommands,
   emptyWorkspaceDirtyDelta,
-} from './workspacePersistence';
+} from './workspacePersistenceDelta';
 import type { ChatNodeState, Project } from './chatTypes';
 
 function fixture() {

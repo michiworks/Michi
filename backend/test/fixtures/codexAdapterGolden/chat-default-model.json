@@ -98,7 +98,9 @@
         "ephemeral": true,
         "config": {
           "features": {
-            "goals": false
+            "goals": false,
+            "plugins": false,
+            "apps": false
           },
           "memories": {
             "generate_memories": false,

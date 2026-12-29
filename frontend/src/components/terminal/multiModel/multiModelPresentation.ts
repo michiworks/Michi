@@ -24,8 +24,7 @@ import { CheckIcon, CloseIcon, StopIcon, type IconComponent } from '../icons';
  * card and the Background work drawer: glyphs, step and row labels, the
  * step circles, collapsed step summaries, the run's chip and late work, and
  * the one action model both cards draw their controls from (runActions,
- * threadActions: the backend's rules). Imports only shared code and the
- * workflow chip's colours.
+ * threadActions: the backend's rules). Imports only shared code.
  */
 
 export interface RuntimeGlyph {

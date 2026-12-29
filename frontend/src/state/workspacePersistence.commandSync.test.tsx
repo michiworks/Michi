@@ -30,9 +30,8 @@ import { setKnownBackendConnections } from '../config/backendConnections';
 import { reduceProject } from './chatReducers';
 import { useContextActions } from './contextActions';
 import { retryRemoteWorkspace } from './remoteRecovery';
-import {
-  buildExplicitWorkspaceCommands, emptyWorkspaceDirtyDelta, mergeWorkspaceDirtyDelta, useWorkspacePersistence,
-} from './workspacePersistence';
+import { buildExplicitWorkspaceCommands, emptyWorkspaceDirtyDelta, mergeWorkspaceDirtyDelta } from './workspacePersistenceDelta';
+import { useWorkspacePersistence } from './workspacePersistence';
 import {
   clearWorkspaceSyncNotice,
   getWorkspaceSyncNotices,

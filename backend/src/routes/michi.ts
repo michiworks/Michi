@@ -1,7 +1,12 @@
+import {
+    CONTEXT_MANIFEST_MAX, TurnBusyError, inferRuntimeId, replayTranscript, turnBusy, retireLiveSession,
+    prepareNodeSession, resolveNodeSession, resumeNodeSession, forkNodeSession, createNodeSession, finishNodeSession,
+    type ParsedEnsureSessionBody,
+} from '../services/nodeSessionEnsure';
 import { AgentRunChatSession } from '../agents/runs/agentRunChatSession';
 import { isAgentRunChatNode } from '../services/agentRunChatIdentity';
 import { setSessionHandoffReceipt } from '../services/handoffReceipt';
-import { isReasoningLevel, type HandoffReceipt } from 'michi-shared';
+import { isReasoningLevel } from 'michi-shared';
 import { chatModelSelectionResponse, clearPendingChatModel, pendingChatModel, queueChatModelChange, setChatSessionModel } from '../services/chatModelChange';
 import { openOnBotSettings, refuseBotSettings, BotSettingsError } from '../services/bots/registry/settings';
 import { botEvents, encodeBotsChangedEvent } from '../services/bots/events';
@@ -16,29 +21,20 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import { normalizeWorkspaceCwd } from "../agents/tools/pathSandbox";
-import {
-    deriveSandboxCwd,
-    NotFoundError,
-    workspaceSessionCwd,
-    WorkspaceFolderError,
-    ownedSandboxCwd,
-} from "../services/workspaceSandbox";
+import { workspaceSessionCwd, WorkspaceFolderError, ownedSandboxCwd } from "../services/workspaceSandbox";
 import { ensureWorkConversationCwd } from "../services/workConversationWorktree";
 import { randomUUID } from "node:crypto";
 import { CheckinSessionError, ChatManager, ExtraContext, PrimaryAgentBindingError, primaryAgentSessionOptions } from "../services/chatManager";
 import { assistantPurposeOf, assistantTargetWorkspace, checkinNodesAmong, isAssistantNode } from "../assistant/identity";
 import { workRequestAnswered } from '../services/bots/work/interactions';
 import { companionStartTaint } from "../assistant/startTaint";
-import { sessionReplayTranscript } from "../agents/sessionReplayView";
-import { getCompanionSettings } from "../services/companion/settings";
 import { forgetCompanionContext } from "../services/companion/turnContext";
 import { activeTurnTrust, carriedCompanionTaintOf, clearCarriedCompanionTaint, recordCompanionTaint } from "../services/turnTrust";
 import { finalTerminalEvent } from "./chatStreamEvents";
 import { chatReplayAvailable, chatReplayUnavailable, subscribeChatReplay } from './chatReplay';
 import { getRuntime } from "../agents/registry";
 import { descriptorOf } from "michi-runtime/internal/core/descriptors";
-import { getModelReasoningOptions } from '../agents/modelReasoning';
-import { getAgentConfig, resolveModel, resolveProvider, recordLastUsedProviderModel } from "../services/agentConfig";
+import { getAgentConfig, resolveModel } from "../services/agentConfig";
 import { startupMark } from "../services/startupTrace";
 import { workspaceCwdError } from "../services/workspaceCwd";
 import { importSubdir, placeWorkspaceFile } from "../services/workspaceFiles";
@@ -72,41 +68,18 @@ import {
     type CompanionTurnContext,
 } from "../services/metaAgent/chatTurnContext";
 import { isChatPermissionMode } from 'michi-shared';
-import { writeNodePermissionMode } from '../services/chatPermissions';
 import { isCrewMemoryMode, isFormFieldValue } from 'michi-shared';
 // getSessionForUser enforces ownership in cloud mode; getSession is for internal callers.
 const { getSessionForUser } = sessionRegistry;
 import type { AgentSession } from "../agents/types";
-import { LOCAL_AGENT_OWNER_ID, requestAgentOwnerOrNull } from "../services/agentOwner";
-import { startTemporaryConversation } from "../services/memory/memoryService";
-import { crewMemoryModeFor } from "../services/crewMemory";
-import {
-    getAiGlobalContext,
-    getNode,
-    getNodeSessionBinding,
-    readNodeReplayCursors,
-    getNodeWorkspaceId,
-    getSavedTurn,
-    getWorkspace,
-    listGrants,
-    listMessages,
-    revokePermission,
-    saveWorkspace,
-    setEdgeForkProvenance,
-} from "../services/dbRepository";
+import { LOCAL_AGENT_OWNER_ID } from "../services/agentOwner";
+import { getAiGlobalContext, getNode, getNodeSessionBinding, readNodeReplayCursors, getSavedTurn, getWorkspace, listGrants, revokePermission } from "../services/dbRepository";
 import { persistResumeBinding } from "../services/persistResumeBinding";
-import type { WorkspaceRow } from "../services/dbRepository";
-import {
-    BranchBoundaryError,
-    resolveBranchBoundary,
-    toBranchContext,
-    type BranchBoundary,
-} from "../services/branchBoundary";
+import { BranchBoundaryError } from "../services/branchBoundary";
 import { rebuildInheritance, restoreSessionMode } from "../services/sessionRestore";
 import { ensureRequestedGraphNode } from "./graphPrerequisite";
 import { acquireSessionRestoreLock, loadNativeSession, NativeResumeFailedError, nativeResumeIdFor } from '../services/nativeResume';
 import { matchesSessionMcpPolicy } from 'michi-runtime/internal/core/sessionAcquisition';
-import { tryForkChatSession } from '../services/nativeFork';
 import { isNativeResumeEnabled } from '../services/agentConfig';
 import { requireWorkspaceOwner, requireChatOwner, requireNodeOwner } from "./middleware/ownership";
 import {
@@ -118,29 +91,7 @@ import {
 import { workspaceSkillCwd } from "../services/skills/workspaceCwd";
 import type { SkillTurnInvocation } from "michi-runtime";
 import { META_AGENT_GUARD_ERROR_CODE, isMetaAgentGuardError } from '../agents/metaAgentGuard';
-import { artifactToolsForProfile, canLookUpArtifacts } from '../agents/artifactToolNames';
-import { workspaceArtifactManifest } from '../agents/artifactTools';
-import {
-    buildCompatibleResumeContextWithReceipt,
-    buildMessageReplayReceipt,
-    buildTargetResumeSignature,
-    chooseResumeStrategy,
-    normalizeResumeSignature,
-    normalizeReasoning,
-    normalizeSignaturePart,
-    signaturesEqual,
-    type ResumeSignature,
-    type ResumeStrategy,
-    type TranscriptMessage,
-} from "../services/resumeStrategy";
-
-function inferRuntimeId(row: ReturnType<typeof getNode> | null, nodeId: string): string | null {
-    const explicit = normalizeSignaturePart(row?.runtime_id);
-    if (explicit) return explicit;
-    const sid = normalizeSignaturePart(row?.acp_session_id);
-    if (!sid) return null;
-    return sid === nodeId ? "pi" : "kiro";
-}
+import { buildCompatibleResumeContextWithReceipt, buildMessageReplayReceipt, buildTargetResumeSignature, normalizeReasoning } from "../services/resumeStrategy";
 
 /**
  * The Scheduled window's default workspace as its agent may use it: the
@@ -170,9 +121,6 @@ export function isRuntimeChatBoundToNode(chatId: string, nodeId: string, userId?
     if (process.env.MICHI_CLOUD !== '1' || !userId) return false;
     return getNodeSessionBinding(chatId, userId)?.nodeId === nodeId;
 }
-
-/** Artifacts a first turn's manifest names at most. */
-const CONTEXT_MANIFEST_MAX = 50;
 
 /**
  * A contextManifest's first CONTEXT_MANIFEST_MAX entries. A client that sends
@@ -233,67 +181,6 @@ function durableBackgroundCursors(chatIds: readonly string[], ownerUserId: strin
     return out;
 }
 
-function ensureCloudWorkspaceRow(userId: string | undefined, workspaceId: string | null | undefined): void {
-    if (process.env.MICHI_CLOUD !== "1" || !userId || !workspaceId) return;
-    try {
-        deriveSandboxCwd(userId, workspaceId);
-        return;
-    } catch (err) {
-        if (!(err instanceof NotFoundError)) throw err;
-    }
-
-    const now = Date.now();
-    const row: WorkspaceRow = {
-        id: workspaceId,
-        name: "Untitled",
-        cwd: null,
-        active_tree_id: null,
-        created_at: now,
-        updated_at: now,
-        settings: null,
-        deleted_at: null,
-        archived_at: null,
-        owner_user_id: userId,
-    };
-    saveWorkspace(row);
-}
-
-/** The agent's name in a replayed post's one-line fact (agents/sessionReplayView flattens it and falls back to the default). */
-const companionReplayName = () => getCompanionSettings().displayName;
-
-/**
- * A node's stored conversation as a rebuilt session replays it (DESIGN-v2
- * §2.8 T2): posted check-ins as Michi's one-line facts, never their text.
- */
-function replayTranscript(nodeId: string, userId?: string): TranscriptMessage[] {
-    return sessionReplayTranscript(listMessages(nodeId, userId), { name: companionReplayName });
-}
-
-/**
- * The history a fresh session for this node starts from: the client's
- * priorMessages for an ordinary chat that sends them, else the stored rows
- * through the replay view. An assistant conversation always replays its own
- * stored rows: a client's copy could carry a post's text (§2.8 T2).
- */
-function readTranscriptMessages(input: unknown, nodeId: string, userId?: string): TranscriptMessage[] {
-    if (Array.isArray(input) && !isAssistantNode(nodeId)) {
-        return input.flatMap((item): TranscriptMessage[] => {
-            if (!item || typeof item !== "object") return [];
-            const row = item as Record<string, unknown>;
-            const role = row.role === "assistant" ? "assistant" : row.role === "user" ? "user" : null;
-            const content =
-                typeof row.content === "string"
-                    ? row.content
-                    : typeof row.text === "string"
-                        ? row.text
-                        : null;
-            if (!role || content === null) return [];
-            return [{ role, content }];
-        });
-    }
-    return replayTranscript(nodeId, userId);
-}
-
 /**
  * A conversation whose purpose is a check-in's (identity.ts assistantPurposeOf,
  * w2-fix D13): an `n-cmph-` id, made or not, or a node recorded 'checkin' or
@@ -348,20 +235,6 @@ function clientUserMetadata(raw: unknown): Record<string, unknown> | undefined {
     const kept = { ...(raw as Record<string, unknown>) };
     for (const key of SERVER_OWNED_USER_METADATA) delete kept[key];
     return kept;
-}
-
-function readExistingSignature(
-    row: ReturnType<typeof getNode> | null,
-    body: Record<string, unknown>,
-    nodeId: string,
-): ResumeSignature | null {
-    return normalizeResumeSignature({
-        runtimeId: row?.runtime_id ?? body.runtimeId ?? inferRuntimeId(row, nodeId),
-        runtimeEngine: row?.runtime_engine,
-        providerId: row?.provider_id ?? body.providerId,
-        modelId: row?.model_id ?? body.modelId,
-        reasoning: row?.reasoning ?? body.reasoning,
-    });
 }
 
 function isConcurrencyError(err: unknown): boolean {
@@ -422,15 +295,6 @@ function sendAgentRouteError(res: express.Response, err: unknown): void {
     res.status(500).json({ error: (err as Error).message });
 }
 
-/** A turn holds its session until runtime cleanup ends, after the visible reply. */
-function turnBusy(nodeId: string): boolean {
-    return chatHub.holdsSession(nodeId);
-}
-
-/** The session is still held by a turn: a 409 `turn_active` the client may
- * silently retry with the same request, not a restore failure. */
-class TurnBusyError extends Error {}
-
 /**
  * A person's message the chat cannot start yet: 409 `turn_active`, which the
  * client retries with the same request and turn id. Its turn never began. Its
@@ -463,17 +327,6 @@ const TURN_ALREADY_BEGAN = {
     error: 'This message was already sent, so it was not sent again.',
     code: TURN_ERROR_CODES.alreadyBegan,
 } as const;
-
-async function retireLiveSession(session: AgentSession | undefined): Promise<void> {
-    if (!session) return;
-    const runtime = getRuntime(session.runtimeId);
-    try {
-        await Promise.resolve(runtime ? runtime.releaseSession(session.id) : session.cancel());
-    } catch (error) {
-        throw new NativeResumeFailedError(error);
-    }
-    sessionRegistry.dropSession(session.id);
-}
 
 /** The desktop cwd and absolute source file that link-file and copy-file take. */
 function desktopSourceFile(body: { cwd?: unknown; sourcePath?: unknown } | undefined, cloudError: string):
@@ -536,18 +389,7 @@ function readContextManifest(raw: unknown, label: string): ExtraContext[] | unde
  * malformed request is refused before the route writes the graph node or
  * the permission mode. A cloud request's cwd is derived later, not read.
  */
-function parseEnsureSessionBody(body: Record<string, unknown>): {
-    cwd?: string;
-    model?: string;
-    agentDefinitionId?: string;
-    modeId?: string;
-    mergeContexts: string[];
-    contextManifest?: ExtraContext[];
-    artifactCount?: number;
-    enableFollowUps: boolean;
-    /** A temporary chat, chosen before the first turn (startTemporaryConversation). */
-    temporary: boolean;
-} | { invalid: Record<string, unknown> } {
+function parseEnsureSessionBody(body: Record<string, unknown>): ParsedEnsureSessionBody | { invalid: Record<string, unknown> } {
     const invalid = (error: string) => ({ invalid: { error } });
     if (process.env.MICHI_CLOUD !== "1" && body.cwd !== undefined) {
         const cwdError = workspaceCwdError(body.cwd);
@@ -1096,443 +938,24 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         }
         const parsed = parseEnsureSessionBody(body);
         if ("invalid" in parsed) return res.status(400).json(parsed.invalid);
-        const { model: modelRaw, mergeContexts, contextManifest, artifactCount, enableFollowUps } = parsed;
         const missing = await ensureRequestedGraphNode(req, nodeId, body.graphPrerequisite, { workspaceId: body.workspaceId });
         if (missing) return res.status(missing.status).json(missing.body);
 
         const durableNode = getNode(nodeId);
         if (!durableNode) return res.status(409).json({ code: 'NODE_NOT_PERSISTED', error: 'durable node prerequisite required' });
         if (openOnBotSettings(res, durableNode, body, req.user?.id)) return;
-        if (durableNode.maintenance_job_id) {
-            return res.status(409).json({ error: 'Scheduled maintenance nodes can only be opened by their managed job', code: 'MAINTENANCE_PROFILE_LOCKED' });
-        }
-        if (body.workspaceId && body.workspaceId !== durableNode.workspace_id) {
-            return res.status(409).json({ code: 'IDENTITY_MISMATCH', error: 'node and workspace do not match' });
-        }
-        // A temporary chat is chosen before its first turn (a synced first
-        // message does not count); every later send carries the flag again
-        // and changes nothing (startTemporaryConversation).
-        const memoryOwner = parsed.temporary ? requestAgentOwnerOrNull(req.user?.id) : null;
-        if (memoryOwner) startTemporaryConversation({ ownerUserId: memoryOwner }, nodeId);
-        // A temporary chat's Crew sessions keep nothing either, whatever the client asked for.
-        const crewMemoryMode = crewMemoryModeFor(nodeId, isCrewMemoryMode(body.crewMemoryMode) ? body.crewMemoryMode : undefined);
-        writeNodePermissionMode(nodeId, isChatPermissionMode(body.permissionMode) ? body.permissionMode : 'ask', req.user?.id, true, body.approveForMe === true);
-
-        // In cloud mode, derive cwd server-side from the node's workspace ownership.
-        // Desktop trusts client-supplied cwd.
-        let cwd = process.cwd();
-        if (process.env.MICHI_CLOUD === "1") {
-            const userId = req.user!.id;
-            // Prefer client-supplied workspaceId; fall back to the node's workspace.
-            const wsIdForCwd: string | null =
-                (typeof body.workspaceId === "string" && body.workspaceId.length > 0
-                    ? body.workspaceId
-                    : null) ??
-                getNodeWorkspaceId(nodeId);
-            if (wsIdForCwd) {
-                try {
-                    ensureCloudWorkspaceRow(userId, wsIdForCwd);
-                } catch (err) {
-                    return res.status(400).json({ error: (err as Error).message });
-                }
-                const owned = ownedSandboxCwd(userId, wsIdForCwd);
-                if ("error" in owned) return res.status(owned.status).json({ error: owned.error });
-                cwd = owned.cwd;
-            }
-        } else if (parsed.cwd !== undefined) {
-            cwd = parsed.cwd;
-        }
-        // A work conversation with its own worktree opens there, whatever folder the client sends (D18, Q26).
-        if (process.env.MICHI_CLOUD !== "1") cwd = await ensureWorkConversationCwd(nodeId) ?? cwd;
-        cwd = normalizeWorkspaceCwd(cwd);
-
-        const existingChatId = normalizeSignaturePart(body.chatId);
-        const parentChatId = normalizeSignaturePart(body.parentChatId) ?? undefined;
-        const workspaceId = normalizeSignaturePart(body.workspaceId) ?? getNodeWorkspaceId(nodeId);
-        const requestedDefinitionId = normalizeSignaturePart(parsed.agentDefinitionId);
-        const desiredModeId = normalizeSignaturePart(parsed.modeId);
+        const prepared = await prepareNodeSession({ nodeId, body, parsed, user: req.user }, durableNode);
+        if ('status' in prepared) return res.status(prepared.status).json(prepared.body);
 
         const releaseRestore = await acquireSessionRestoreLock(nodeId);
         try {
-            const michiUserId: string | undefined = process.env.MICHI_CLOUD === "1" ? req.user?.id : undefined;
-            const cfg = getAgentConfig(michiUserId);
-            // Resolved only when this call actually creates a session: a live
-            // or exact resume must not fail because the original anchor message
-            // was trimmed after the branch was created.
-            let branchBoundary: BranchBoundary | undefined;
-            let branchContext: ReturnType<typeof toBranchContext> | undefined;
-            const row = getNode(nodeId);
-            const freshBranch = !!row?.parent_node_id && !row.acp_session_id && !row.external_session_id && !isAgentRunChatNode(row);
-            // Only a selection the user made for this branch is checked against the catalog;
-            // one inherited from the parent was validated when the parent bound it.
-            const explicitBranchSelection = body.branchSelection !== undefined || body.manualModelSelection === true;
-            if (body.branchSelection !== undefined && !freshBranch) {
-                // A lost ensure-session response can resend the creation request.
-                const sameSelection = row?.parent_node_id && body.runtimeId === row.runtime_id && body.modelId === row.model_id
-                    && (body.providerId === undefined || normalizeSignaturePart(body.providerId) === row.provider_id)
-                    && (body.reasoning === undefined || normalizeReasoning(body.reasoning) === normalizeReasoning(row.reasoning));
-                if (!sameSelection) return res.status(400).json({ error: 'A branch selection requires a new branch' });
-                body.manualModelSelection = false;
-            }
-            if (freshBranch && row) {
-                // Resolve the durable, owner-scoped cut before reading the parent's selection.
-                branchBoundary = resolveBranchBoundary({ childNodeId: nodeId, parentNodeId: parentChatId, userId: michiUserId });
-                const parent = branchBoundary && getNode(branchBoundary.parentNodeId);
-                if (parent && (parent.workspace_id !== row.workspace_id || parent.tree_id !== row.tree_id)) {
-                    return res.status(409).json({ code: 'BRANCH_PARENT_UNAVAILABLE', error: 'The branch parent is outside this thread.' });
-                }
-                const next = parent && pendingChatModel(parent);
-                if (parent && body.manualModelSelection !== true
-                    && (!body.runtimeId || body.runtimeId === parent.runtime_id)
-                    && (!body.providerId || body.providerId === parent.provider_id)) {
-                    body.runtimeId ??= parent.runtime_id;
-                    body.providerId ??= parent.provider_id;
-                    if (next) Object.assign(body, { modelId: next.modelId, reasoning: next.reasoning });
-                    else {
-                        body.modelId ??= parent.model_id;
-                        body.reasoning ??= parent.reasoning;
-                    }
-                }
-            }
-            const pending = row && pendingChatModel(row);
-            const explicitSelection = body.manualModelSelection === true
-                || (body.runtimeId && body.runtimeId !== row?.runtime_id)
-                || (body.providerId && body.providerId !== row?.provider_id);
-            if (row && explicitSelection) clearPendingChatModel(row);
-            const keepPending = !!pending && !explicitSelection;
-            // Multi-model branches (nodes.multi_model_run_id): a fresh one
-            // inherits nothing from its caller, and a fork keeps its cut of the
-            // caller rather than the caller's current tail (rebuildInheritance).
-            // Both ignore the client's parentChatId.
-            const freshContext = row?.fresh_context === 1;
-            let effectiveParentChatId = freshContext ? undefined : parentChatId;
-            const boundSignature = row?.acp_session_id || row?.external_session_id
-                ? normalizeResumeSignature({
-                    runtimeId: row.runtime_id ?? inferRuntimeId(row, nodeId),
-                    runtimeEngine: row.runtime_engine,
-                    providerId: row.provider_id,
-                    modelId: row.model_id,
-                    reasoning: row.reasoning,
-                })
-                : null;
-            const primaryAgent = await chatManager.resolvePrimaryAgentBinding({
-                ownerUserId: req.user?.id ?? LOCAL_AGENT_OWNER_ID,
-                workspaceId,
-                nodeId,
-                definitionId: requestedDefinitionId,
-            });
-            // The first message's artifact manifest, for a session this call
-            // creates. artifactCount goes only where it was sent, so a legacy
-            // client's list renders as before. A session that cannot list or
-            // search artifacts (a primary Agent: its allow-list leaves them
-            // out) is not told to: it gets the workspace's list itself,
-            // pinned first, as a client without artifactCount sends it.
-            let firstTurnArtifacts: { contextManifest?: ExtraContext[]; artifactCount?: number } | undefined;
-            const artifactManifestOptions = () => firstTurnArtifacts ??= artifactCount === undefined
-                ? { contextManifest }
-                : canLookUpArtifacts(artifactToolsForProfile(primaryAgentSessionOptions(primaryAgent).toolProfile))
-                    ? { contextManifest, artifactCount }
-                    : { contextManifest: workspaceId
-                        ? workspaceArtifactManifest(workspaceId, michiUserId, contextManifest ?? [], CONTEXT_MANIFEST_MAX)
-                        : contextManifest };
-            const primaryProfile = primaryAgent?.effectiveDefinition.runtimeProfile
-                ?? (row?.bot_id ? { runtimeId: row.runtime_id!, modelId: row.model_id, providerId: row.provider_id, reasoning: row.reasoning, modeId: null } : undefined);
-            const requestedModeId = normalizeSignaturePart(primaryProfile?.modeId) ?? desiredModeId;
-            const runtimeId = primaryProfile?.runtimeId ?? normalizeSignaturePart(body.runtimeId)
-                ?? boundSignature?.runtimeId ?? cfg.runtime;
-            const runtime = getRuntime(runtimeId);
-            if (!runtime) {
-                return res.status(freshBranch ? 400 : 500).json({ error: `Unknown agent runtime: ${runtimeId}` });
-            }
-            const persistedBinding = nativeResumeIdFor(runtime, row);
-            const liveSession = sessionRegistry.getSessionForOwner(nodeId, chatOwner(nodeId), req.user?.id ?? null)
-                ?? (existingChatId ? sessionRegistry.getSessionForOwner(existingChatId, chatOwner(nodeId), req.user?.id ?? null) : undefined);
-            const targetSignature: ResumeSignature = primaryProfile
-                ? {
-                    runtimeId,
-                    providerId: normalizeSignaturePart(primaryProfile.providerId),
-                    modelId: normalizeSignaturePart(primaryProfile.modelId),
-                    reasoning: normalizeReasoning(primaryProfile.reasoning),
-                }
-                : boundSignature?.runtimeId === runtimeId
-                ? { ...boundSignature }
-                : buildTargetResumeSignature(
-                    { ...cfg, runtime: runtimeId },
-                    runtime,
-                    normalizeSignaturePart(body.modelId) ?? (typeof modelRaw === "string" ? modelRaw : undefined),
-                    michiUserId,
-                );
-            if (runtime.nativeEngine) targetSignature.runtimeEngine = runtime.nativeEngine;
-            if (!primaryProfile) {
-                // An omitted selection means "continue this conversation", not
-                // "replace it with whichever global defaults were last saved".
-                const modelOverride = keepPending ? null : normalizeSignaturePart(body.modelId)
-                    ?? normalizeSignaturePart(modelRaw);
-                if (modelOverride) targetSignature.modelId = modelOverride;
-                const previousProvider = targetSignature.providerId;
-                targetSignature.providerId = runtime.capabilities.providerModels
-                    ? normalizeSignaturePart(body.providerId) ?? targetSignature.providerId ?? resolveProvider(runtimeId, michiUserId)
-                    : null;
-                if (runtime.capabilities.providerModels && body.providerId !== undefined
-                    && body.providerId !== previousProvider
-                    && body.modelId === undefined && modelRaw === undefined) {
-                    targetSignature.modelId = null;
-                }
-                const requestedReasoning = !keepPending && body.reasoning !== undefined
-                    ? normalizeReasoning(body.reasoning) : targetSignature.reasoning;
-                targetSignature.reasoning = requestedReasoning;
-                // The live session already validated these settings when it was
-                // bound. Ordinary follow-ups must not wait on catalog discovery
-                // (which can start another CLI session) before sending a prompt.
-                const settingsAlreadyValidated = !!boundSignature && !!liveSession && liveSession.isAlive?.() !== false && !!persistedBinding
-                    && liveSession.runtimeId === runtimeId
-                    && (liveSession.nativeSessionId ?? liveSession.id) === persistedBinding
-                    && (liveSession.runtimeProfileHash ?? null) === (primaryAgent?.profileHash ?? null)
-                    && (liveSession.currentModelId ?? null) === targetSignature.modelId
-                    && signaturesEqual(boundSignature, targetSignature);
-                if (!settingsAlreadyValidated) {
-                    const validateBranchSelection = freshBranch && explicitBranchSelection;
-                    if (validateBranchSelection && targetSignature.modelId) {
-                        const models = runtime.listModels ? await runtime.listModels({ provider: targetSignature.providerId ?? undefined }) : [];
-                        if ((body.branchSelection !== undefined || body.manualModelSelection === true || runtime.capabilities.models || runtime.capabilities.providerModels)
-                            && !models.some(model => model.id === targetSignature.modelId)) {
-                            return res.status(400).json({ error: 'Choose a model listed for this conversation’s runtime and provider.' });
-                        }
-                    }
-                    const effort = await getModelReasoningOptions(runtime, targetSignature.modelId, targetSignature.providerId, requestedReasoning);
-                    if (validateBranchSelection && (effort.modelId !== targetSignature.modelId
-                        || (body.reasoning != null && (!isReasoningLevel(body.reasoning) || !effort.levels.includes(body.reasoning))))) {
-                        return res.status(400).json({ error: 'This model does not support the requested selection.' });
-                    }
-                    targetSignature.modelId = effort.modelId ?? targetSignature.modelId;
-                    targetSignature.reasoning = effort.value ?? null;
-                }
-            }
-            const legacyBinding = existingChatId
-                ? getNodeSessionBinding(existingChatId, michiUserId)
-                : null;
-            const mirrorHistory = isAgentRunChatNode(row) && !row?.acp_session_id && !row?.external_session_id;
-            const hasResumeBinding = !!persistedBinding || legacyBinding?.nodeId === nodeId || mirrorHistory;
-            const existingSignature = boundSignature ?? readExistingSignature(row, body, nodeId);
-            const nativeResumeAvailable =
-                runtime.capabilities.nativeResume &&
-                typeof runtime.loadSession === "function" &&
-                hasResumeBinding && !mirrorHistory;
-            const decision = chooseResumeStrategy({
-                existingChatId: hasResumeBinding ? nodeId : null,
-                liveSessionMatches: !!liveSession && liveSession.isAlive?.() !== false && liveSession.runtimeId === targetSignature.runtimeId
-                    && matchesSessionMcpPolicy(liveSession)
-                    && (!persistedBinding || (liveSession.nativeSessionId ?? liveSession.id) === persistedBinding)
-                    && (liveSession.runtimeProfileHash ?? null) === (primaryAgent?.profileHash ?? null)
-                    && (!existingSignature || existingSignature.reasoning === targetSignature.reasoning)
-                    && (!targetSignature.modelId || liveSession.currentModelId === targetSignature.modelId || !!liveSession.setModel),
-                nativeResumeAvailable,
-                nativeResumeEnabled: isNativeResumeEnabled(runtimeId, michiUserId),
-                nativeResumeSettings: runtime.capabilities.nativeResumeSettings,
-                existingSignature,
-                targetSignature,
-            });
-
-            let session: AgentSession | undefined;
-            let handoffReceipt: HandoffReceipt | undefined;
-            let liveSessionRetired = false;
-            let resumeStrategy: ResumeStrategy = decision.strategy;
-            let resumeReason = decision.reason;
-
-            if (decision.strategy === "live" && liveSession) {
-                session = liveSession;
-                if (targetSignature.modelId && session.currentModelId !== targetSignature.modelId && session.setModel) {
-                    if (turnBusy(nodeId)) throw new TurnBusyError('Cannot change settings during an active turn');
-                    await session.setModel(targetSignature.modelId);
-                }
-            } else if (decision.strategy === "exact" && runtime.loadSession) {
-                if (turnBusy(nodeId)) throw new TurnBusyError('Cannot reload an active turn');
-                if (liveSession) await retireLiveSession(liveSession);
-                liveSessionRetired = true;
-                session = await loadNativeSession(runtime, {
-                    sessionId: nodeId,
-                    nodeId,
-                    cwd,
-                    model: targetSignature.modelId,
-                    provider: targetSignature.providerId,
-                    reasoning: targetSignature.reasoning,
-                    workspaceId,
-                    ownerUserId: req.user?.id ?? null,
-                    ...primaryAgentSessionOptions(primaryAgent),
-                }, persistedBinding) ?? undefined;
-                if (session) sessionRegistry.registerSession(session, req.user?.id ?? null);
-                else {
-                    resumeStrategy = "compatible";
-                    resumeReason = "native_session_unavailable";
-                }
-            }
-
-            // History is only needed for a fresh/fallback reconstruction. Live
-            // and exact continuations already retain the runtime's conversation.
-            const transcript = session ? [] : readTranscriptMessages(body.priorMessages, nodeId, michiUserId);
-            // A host command can bind a blank child before its first prompt.
-            // If that native session later disappears, rebuild from the saved
-            // branch cut rather than inheriting the parent's current tail.
-            if (!session) {
-                try {
-                    branchBoundary ??= resolveBranchBoundary({
-                        childNodeId: nodeId,
-                        parentNodeId: parentChatId,
-                        userId: michiUserId,
-                    });
-                } catch (error) {
-                    if (error instanceof BranchBoundaryError) {
-                        return res.status(409).json({ code: error.code, error: error.message });
-                    }
-                    throw error;
-                }
-                branchContext = branchBoundary ? toBranchContext(branchBoundary) : undefined;
-                effectiveParentChatId = freshContext ? undefined : parentChatId ?? branchBoundary?.parentNodeId;
-                // A fork replaces the node's session like the fallback below:
-                // wait for the turn to release it, and never orphan a live one.
-                // A branch-boundary conflict above is reported first: it does
-                // not clear when the turn ends, so retrying it cannot help.
-                if (turnBusy(nodeId)) throw new TurnBusyError('Cannot replace an active turn');
-                if (liveSession && !liveSessionRetired) {
-                    await retireLiveSession(liveSession);
-                    liveSessionRetired = true;
-                }
-                session = transcript.length === 0 ? await tryForkChatSession(runtime, {
-                    cwd, parentChatId: effectiveParentChatId, branchContext,
-                    mergeContexts, ...artifactManifestOptions(), enableFollowUps,
-                    model: targetSignature.modelId, provider: targetSignature.providerId,
-                    reasoning: targetSignature.reasoning, sessionId: nodeId, workspaceId,
-                    ownerUserId: req.user?.id ?? null, ...primaryAgentSessionOptions(primaryAgent),
-                }) ?? undefined : undefined;
-                if (session) {
-                    sessionRegistry.registerSession(session, req.user?.id ?? null);
-                    resumeReason = 'native_fork';
-                }
-            }
-
-            if (!session) {
-                if (turnBusy(nodeId)) throw new TurnBusyError('Cannot replace an active turn');
-                if (liveSession && !liveSessionRetired) {
-                    await retireLiveSession(liveSession);
-                }
-                const replaysMessages = descriptorOf(runtime).topology.historyReplay === 'messages';
-                const replay = replaysMessages ? null : buildCompatibleResumeContextWithReceipt(transcript, {
-                    nodeId,
-                    title: row?.title ?? null,
-                });
-
-                // Rebuild from each durable fork cut, independent of live session history.
-                const inherited = rebuildInheritance({
-                    nodeId, row, parentChatId: effectiveParentChatId, hasBranchContext: !!branchContext, userId: michiUserId,
-                });
-                effectiveParentChatId = inherited.parentChatId;
-
-                const receipt = replaysMessages ? buildMessageReplayReceipt(transcript) : replay?.receipt;
-                if (receipt && receipt.totalMessages > 0) {
-                    handoffReceipt = { ...receipt,
-                        ...(existingSignature?.runtimeId ? { fromRuntime: existingSignature.runtimeId } : {}) };
-                }
-                const seededMergeContexts = [
-                    ...(replay && !replaysMessages ? [replay.context] : []),
-                    ...(inherited.context ? [inherited.context] : []),
-                    ...mergeContexts,
-                ];
-                session = await runtime.newSession({
-                    ...(crewMemoryMode ? { crewMemoryMode } : {}),
-                    cwd,
-                    parentChatId: effectiveParentChatId,
-                    ...(branchContext === undefined ? {} : { branchContext }),
-                    ...(replaysMessages ? { replayHistory: transcript } : {}),
-                    mergeContexts: seededMergeContexts.length > 0 ? seededMergeContexts : undefined,
-                    ...(seededMergeContexts.length > mergeContexts.length ? { inheritedMergeContexts: seededMergeContexts.length - mergeContexts.length } : {}),
-                    ...artifactManifestOptions(),
-                    enableFollowUps,
-                    model: targetSignature.modelId,
-                    provider: targetSignature.providerId,
-                    reasoning: targetSignature.reasoning,
-                    sessionId: nodeId,
-                    workspaceId,
-                    ownerUserId: req.user?.id ?? null,
-                    ...primaryAgentSessionOptions(primaryAgent),
-                });
-                sessionRegistry.registerSession(session, req.user?.id ?? null);
-                if (branchContext) resumeReason = 'text_fallback';
-            }
-
-            try {
-                // A requested mode is for a session this call created, not one it resumed.
-                if (session !== liveSession) await restoreSessionMode(session, row, resumeStrategy === 'exact' ? null : requestedModeId);
-                await persistResumeBinding(nodeId, session, targetSignature, null, session === liveSession);
-            } catch (error) {
-                // Do not let a subsequent ensure reuse an uncommitted replacement.
-                if (session !== liveSession) await retireLiveSession(session);
-                throw error;
-            }
-            if (handoffReceipt) setSessionHandoffReceipt(session, handoffReceipt);
-            const forkKind = branchBoundary
-                && (resumeReason === 'native_fork' || resumeReason === 'text_fallback')
-                ? resumeReason === 'native_fork' ? 'native' as const : 'text' as const
-                : undefined;
-            if (branchBoundary && forkKind) {
-                try {
-                    setEdgeForkProvenance(branchBoundary.edgeId, {
-                        forkKind,
-                        ...(branchBoundary.boundaryMessageId === undefined
-                            ? {}
-                            : { forkBoundaryMessageId: branchBoundary.boundaryMessageId }),
-                    });
-                } catch (error) {
-                    // Provenance is diagnostic; never fail a session that is already live.
-                    log.warn('chat', 'failed to persist branch provenance', {
-                        nodeId,
-                        edgeId: branchBoundary.edgeId,
-                        error: (error as Error).message,
-                    });
-                }
-            }
-            // Pane-level provider/model picks never touch /agent/options, so
-            // remember what this conversation actually ran with. A new pane
-            // switched to this runtime then lands on the same model instead
-            // of the built-in fallback. Provider runtimes record the provider
-            // too; the others record only the model. Primary-agent profiles
-            // are fixed by their definition and must not rewrite the user's
-            // own memory.
-            const lastUsedProvider = runtime.capabilities.providerModels ? targetSignature.providerId : null;
-            const lastUsedUpdated = !primaryProfile
-                && runtime.capabilities.models
-                && (!runtime.capabilities.providerModels || !!lastUsedProvider)
-                && recordLastUsedProviderModel(runtimeId, lastUsedProvider, targetSignature.modelId, michiUserId);
-            log.info('chat', 'runtime session resolved', {
-                nodeId,
-                runtimeId: session.runtimeId,
-                nativeSessionId: session.nativeSessionId ?? session.id,
-                previousNativeSessionId: persistedBinding,
-                resumeStrategy,
-                resumeReason,
-                providerId: targetSignature.providerId,
-                modelId: targetSignature.modelId,
-            });
-            startupMark("ensure_session_route_done", {
-                nodeId,
-                chatId: session.id,
-                resumeStrategy,
-                durMs: Date.now() - routeStart,
-            });
-            return res.json({
-                chatId: session.id,
-                currentModeId: session.currentModeId ?? null,
-                sessionState: session.getSessionState?.(),
-                runtimeId: targetSignature.runtimeId,
-                providerId: targetSignature.providerId,
-                modelId: targetSignature.modelId,
-                reasoning: targetSignature.reasoning,
-                lastUsedUpdated,
-                pendingModelChange: pendingChatModel(getNode(nodeId)!),
-                resumeFingerprint: null,
-                resumeStrategy,
-                resumeReason,
-                ...(forkKind === undefined ? {} : { forkKind }),
-            });
+            const resolved = await resolveNodeSession(prepared, chatManager);
+            if ('status' in resolved) return res.status(resolved.status).json(resolved.body);
+            const resumed = await resumeNodeSession(resolved);
+            const forked = await forkNodeSession(resolved, resumed);
+            if ('status' in forked) return res.status(forked.status).json(forked.body);
+            const opened = await createNodeSession(resolved, forked);
+            return res.json(await finishNodeSession(resolved, opened, routeStart));
         } catch (err) {
             console.error("Failed to ensure session:", err);
             startupMark("ensure_session_route_failed", {

@@ -456,7 +456,6 @@ function ProviderKeyControls({
     <SettingsRow label={`${provider.label} API key`} labelFor={editing ? inputId : undefined}
       description={hasKey ? keyConsole : <>Add a key to use {provider.label}.{keyConsole && <> {keyConsole}</>}</>}
       control={<>
-        {/* Words beside the buttons: a status, not a control. */}
         <SettingsStatusLabel kind={hasKey ? 'saved' : 'required'}><span className="settings-key-status" data-tone={hasKey ? 'ok' : 'warn'}>
           <span className="settings-key-status__dot" aria-hidden="true" />
           {hasKey ? 'Key saved' : 'Key required'}

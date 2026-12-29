@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReviewDiffLine } from 'michi-shared';
-import { cachedHighlight, highlightInSlices, type HighlightResult, type ThemePair } from '../../shikiCodePlugin';
+import type { HighlightResult, ThemePair } from '../../shikiCodePlugin';
 
 export type TokenLine = HighlightResult['tokens'][number];
 
 const THEMES: ThemePair = ['github-light', 'github-dark'];
+
+// An approval's diff is part of the shell, so the highlighter comes with the first diff that has code to
+// colour. Once loaded it answers at once, and a diff already highlighted paints coloured.
+let loadedHighlighter: typeof import('../../shikiCodePlugin') | undefined;
+const loadHighlighter = async () => (loadedHighlighter ??= await import('../../shikiCodePlugin'));
 
 /** The highlighter's language for a path: its extension, or a bare name such as `Dockerfile`. */
 export function languageOfPath(path: string): string {
@@ -21,15 +26,24 @@ interface Progress {
 
 /** One side's tokens by line, filled in from the top while the rest stays plain. */
 function useSideTokens(code: string, language: string, enabled: boolean): readonly TokenLine[] | undefined {
-  const cached = useMemo(() => (enabled ? cachedHighlight(code, language, THEMES)?.tokens : undefined), [code, language, enabled]);
+  const cached = useMemo(() => (enabled ? loadedHighlighter?.cachedHighlight(code, language, THEMES)?.tokens : undefined), [code, language, enabled]);
   const [progress, setProgress] = useState<Progress | null>(null);
   useEffect(() => {
     if (!enabled || cached || code === '') return undefined;
-    return highlightInSlices(code, language, THEMES, (lines) => {
-      setProgress((previous) => (previous?.code === code && previous.language === language
-        ? { code, language, lines: [...previous.lines, ...lines] }
-        : { code, language, lines: [...lines] }));
-    });
+    let cancel: (() => void) | undefined;
+    let cancelled = false;
+    void loadHighlighter().then((highlighter) => {
+      if (cancelled) return;
+      cancel = highlighter.highlightInSlices(code, language, THEMES, (lines) => {
+        setProgress((previous) => (previous?.code === code && previous.language === language
+          ? { code, language, lines: [...previous.lines, ...lines] }
+          : { code, language, lines: [...lines] }));
+      });
+    }, () => { /* The highlighter did not load: the lines stay plain. */ });
+    return () => {
+      cancelled = true;
+      cancel?.();
+    };
   }, [cached, code, language, enabled]);
   if (cached) return cached;
   return progress?.code === code && progress.language === language ? progress.lines : undefined;

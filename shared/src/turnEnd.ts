@@ -10,7 +10,6 @@
  * services/autoContinue.ts).
  */
 
-
 export type TurnEndMark = 'stopped' | 'max_tokens' | 'max_turn_requests' | 'refusal';
 
 const TURN_END_MARKS: readonly TurnEndMark[] = ['stopped', 'max_tokens', 'max_turn_requests', 'refusal'];
@@ -50,12 +49,6 @@ export type AutoContinueReason = 'max_tokens' | 'max_turn_requests' | 'transient
 
 const AUTO_CONTINUE_REASONS: readonly AutoContinueReason[] = ['max_tokens', 'max_turn_requests', 'transient', 'connection', 'quota', 'limited', 'throttled', 'restart', 'auth'];
 
-/** How the first line names a reason; the rest are named by their code. */
-const AUTO_CONTINUE_REASON_LABEL: Partial<Record<AutoContinueReason, string>> = {
-  restart: 'backend restarted',
-  auth: 'sign-in renewed',
-};
-
 /** On a user message Michi sent to continue the turn before it: which continuation in a row it is, and why. */
 export interface AutoContinueSource {
   /** 1 for the first continuation since the user last wrote. */
@@ -73,11 +66,6 @@ export function parseAutoContinueSource(value: unknown): AutoContinueSource | un
   if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || typeof of !== 'number' || !Number.isInteger(of) || of < n) return undefined;
   if (!(AUTO_CONTINUE_REASONS as readonly unknown[]).includes(reason) || typeof fromTurnId !== 'string' || !fromTurnId) return undefined;
   return { n, of, reason: reason as AutoContinueReason, fromTurnId };
-}
-
-/** The first line of an automatic continuation's message, e.g. `[auto-continue 1/3 · max_tokens]`, `[auto-continue 1/3 · backend restarted]`, `[auto-continue 1/3 · Auth renewed]`. */
-export function autoContinueLabel(source: Pick<AutoContinueSource, 'n' | 'of' | 'reason'>): string {
-  return `[auto-continue ${source.n}/${source.of} · ${AUTO_CONTINUE_REASON_LABEL[source.reason] ?? source.reason}]`;
 }
 
 /**

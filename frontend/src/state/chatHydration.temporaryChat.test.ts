@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { hydrateBackendWorkspaces, mapNodeRowScalars } from './chatHydration';
 import { reduceNodes } from './chatReducers';
 import { isVisibleConversationNode } from './conversationVisibility';
-import { serializeNodeRow } from './workspacePersistence';
+import { serializeNodeRow } from './workspacePersistenceRows';
 import type { ChatNodeState, Project } from './chatTypes';
 
 describe('a temporary chat in the renderer', () => {

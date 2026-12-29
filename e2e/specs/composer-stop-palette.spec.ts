@@ -29,12 +29,11 @@ for (const width of [390, 1440]) {
     await composer.fill('Keep this unsent draft');
     await expect(page.getByRole('button', { name: 'Send next (Enter). Sends after the current response', exact: true })).toBeVisible();
 
+    // Permissions wait for the reply; a model can be picked for the next message meanwhile.
     const permissions = page.getByRole('button', { name: /^Permissions:/ }).first();
     await expect(permissions).toHaveAttribute('aria-disabled', 'true');
     await expect(permissions).not.toHaveAttribute('disabled');
-    // The next message's model can be picked while this one is answered.
-    const model = page.getByRole('button', { name: /^Model settings:/ }).first();
-    await expect(model).toBeEnabled();
+    await expect(page.getByRole('button', { name: /^Model settings:/ }).first()).not.toHaveAttribute('aria-disabled', 'true');
     await page.keyboard.press('ControlOrMeta+k');
     const palette = page.getByRole('dialog', { name: 'Command palette' });
     const thisChat = palette.getByRole('list', { name: 'This chat' });

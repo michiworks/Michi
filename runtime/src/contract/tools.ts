@@ -120,7 +120,7 @@ export interface BridgeSaveContextArgs {
   /** Runtime chat id used to resolve the durable workspace owner. */
   chatId?: string;
   ownerUserId?: string | null;
-  /** Letters of any language, digits, _ and -, at most 200 UTF-8 bytes, in NFC (artifactNameProblem in michi-shared). The bridge enforces this. */
+  /** Letters of any language, digits, _ and -, at most 200 UTF-8 bytes, in NFC (artifactNameProblem in the shared package). The bridge enforces this. */
   name: string;
   body?: string;
   /** Existing regular file inside the workspace, of any type. Exclusive with body. */
@@ -145,7 +145,7 @@ export interface BridgeUpdateContextArgs {
   /** Runtime chat id used to resolve the durable workspace owner. */
   chatId?: string;
   ownerUserId?: string | null;
-  /** Letters of any language, digits, _ and -, at most 200 UTF-8 bytes, in NFC (artifactNameProblem in michi-shared). The bridge enforces this. */
+  /** Letters of any language, digits, _ and -, at most 200 UTF-8 bytes, in NFC (artifactNameProblem in the shared package). The bridge enforces this. */
   name: string;
   body: string;
 }

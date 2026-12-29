@@ -72,7 +72,7 @@ export interface MarkdownFeatureProfile {
   mentionButtons?: boolean;
   /**
    * true: raw HTML renders as the text written, so a user message shows
-   * `<Button>` as typed; only createMentionHighlighter's chips stay elements
+   * `<Button>` as typed; only createMentionHighlighter's mention chips stay elements
    * (remarkLiteralHtml). Default false.
    */
   literalHtml?: boolean;

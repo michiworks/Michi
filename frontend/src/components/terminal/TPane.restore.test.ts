@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { firstUnreadTurn, resolvePaneRestore, unreadBoundary, type PaneScrollEntry } from './TPane';
+import { firstUnreadTurn, resolvePaneRestore, unreadBoundary, type PaneScrollEntry } from './usePaneTranscriptScroll';
 import type { ChatMessage, ChatNodeState } from '../../state/chatTypes';
 
 const entry = (over: Partial<PaneScrollEntry> = {}): PaneScrollEntry => ({

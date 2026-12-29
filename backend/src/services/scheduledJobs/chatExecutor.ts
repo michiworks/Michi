@@ -86,7 +86,6 @@ interface TurnWatcher {
   turnId: string;
   hooks: ScheduledRunHooks;
   unattended: boolean;
-  routine?: boolean;
   session: AgentSession;
   refusalError?: string;
   errorCode?: string;
@@ -163,7 +162,6 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
               const result = event.event === CHAT_STREAM_EVENTS.permissionRequest
                 ? answerSessionPermission(watcher.session, { requestId: event.data.requestId, cancel: true }, this.deps.chatHub)
                 : skipSessionUserInput(watcher.session, event.data.requestId, event.data.interactionId, this.deps.chatHub);
-              if (watcher.routine) watcher.refusalError = 'The routine needs permission or input before it can read its source';
               if (!result.ok && result.status !== 409) throw new Error(result.error);
             } catch (error) {
               watcher.refusalError = `Could not refuse unattended request: ${error instanceof Error ? error.message : String(error)}`;
@@ -301,7 +299,7 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
     this.ensureWatcher();
     const chatId = session.id;
     const unattended = job.runMode === 'unattended' || !!job.botId;
-    const watcher: TurnWatcher = { turnId, hooks, unattended, session, routine: !!job.botId };
+    const watcher: TurnWatcher = { turnId, hooks, unattended, session };
     this.watchers.set(chatId, watcher);
     // Marked before the turn starts so its very first tool call already sees it.
     const releaseRunning = this.markRunning(nodeId);

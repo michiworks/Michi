@@ -64,7 +64,10 @@ test('remote gap recovery keeps the same-ID Local copy separate and never writes
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Local copy', exact: true }).first()).toBeVisible();
   const remoteRow = page.getByTestId('workspace-row-remote:remote-isolation:same-ws');
+  // The row only folds and unfolds; opening its thread puts the window on the remote workspace.
   await remoteRow.getByText('Remote original', { exact: true }).click();
+  await remoteRow.getByText('Remote chat', { exact: true }).click();
+  await expect(page.locator('.terminal-pane[data-node-id="remote:remote-isolation:same-node"]')).toBeVisible();
   sendGap = true;
   await expect.poll(() => snapshots).toBeGreaterThan(0);
   await expect(remoteRow.getByText('Remote recovered', { exact: true })).toBeVisible();

@@ -286,7 +286,9 @@ describe('workflow template routes', () => {
   test('the built-in compare roles leave runtime to the run', async () => {
     const listed = await call('GET', '/workflows');
     const compare = listed.body.templates.find((entry: WorkflowTemplateSummaryV1) => entry.name === 'compare');
-    assert.deepEqual(compare.shape?.roles, { t1: { writes: true }, t2: { writes: true }, t3: { writes: true }, t4: { writes: true }, t5: { writes: true }, synth: {} });
+    assert.deepEqual(compare.shape?.roles, {
+      t1: { writes: true }, t2: { writes: true }, t3: { writes: true }, t4: { writes: true }, t5: { writes: true }, synth: {},
+    });
   });
 
   test('lists the latest ended run per source and name in scope, with agents counted under their phases', async () => {

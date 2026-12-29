@@ -1,4 +1,3 @@
-import { RUN_EXTERNAL_TOOL_NAMES } from 'michi-runtime/internal/contract/tools';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -14,6 +13,7 @@ import { buildPiTools } from '../src/agents/pi/piTools';
 import { loadPiAi, loadPiTypebox } from '../src/agents/pi/piAi';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { AGENT_RUN_TOOL_NAMES } from '../src/agents/runToolBridge';
+import { RUN_EXTERNAL_TOOL_NAMES } from 'michi-runtime/internal/contract/tools';
 import { scriptWorkflowsFeature } from '../src/services/workflows/featureGate';
 import { stepsFeature } from '../src/agents/stepsTool';
 import { chatOwner, runOwner } from './helpers/owners';
@@ -64,14 +64,17 @@ test('real SDK catalogs and real TypeBox schemas share navigation, Agent Run and
   const pi: any = await loadPiAi();
   const owner = runOwner('run-fixture', 'attempt-fixture');
   const invoker = { invoke: async () => ({ ok: true }) } as any;
-  const runPermissionBroker = { decide: async () => 'deny' };
-  const profile = { allowedToolNames: ['submit_agent_result', ...RUN_EXTERNAL_TOOL_NAMES], runWorkerTools: { submitAgentResult: () => ({}) } };
-  const commonOpts = { bridge: { spawnBranches: callbacks.onSpawnBranches } as any, cwd: '/tmp', parentChatId: 'p', workspaceId: null, enableFollowUps: true,
+  // Both catalogs offer a Run the external tools it was granted, behind its permission broker.
+  const runPermissionBroker = { requestPermission: async () => 'allow_once' } as any;
+  const granted = ['submit_agent_result', ...RUN_EXTERNAL_TOOL_NAMES];
+  const profile = { allowedToolNames: granted, runWorkerTools: { submitAgentResult: () => ({}) } };
+  // As the MCP catalog's onSpawnBranches: spawn_agent offers surface "thread" where branches can be made.
+  const commonOpts = { bridge: { spawnBranches: async () => [] } as any, cwd: '/tmp', parentChatId: 'p', workspaceId: null, enableFollowUps: true,
     imageQuota: { usedBytes: 0, limitBytes: 1 } as any, seenPaths: new Set<string>(), Type: (await loadPiTypebox()).Type, agentRunTools: invoker,
     owner: chatOwner('node-fixture') };
-  const piTools = [...buildPiTools(commonOpts), ...buildPiTools({ ...commonOpts, owner, runPermissionBroker, toolProfile: profile } as any)];
+  const piTools = [...buildPiTools(commonOpts), ...buildPiTools({ ...commonOpts, owner, toolProfile: profile, runPermissionBroker } as any)];
   const mcpTools = await catalog(t, { agentRuns: invoker });
-  const runTools = await catalog(t, { owner, exposedToolNames: new Set(profile.allowedToolNames), runPermissionBroker, onSubmitAgentResult: () => ({}) });
+  const runTools = await catalog(t, { owner, onSubmitAgentResult: () => ({}), runPermissionBroker, exposedToolNames: new Set(granted) });
   for (const name of ['list_threads', 'search_messages', 'read_node', 'read_node_overview', 'read_conversation_updates', 'report_conversation_no_change', 'inspect_pane', 'read_pane_output', 'list_panes', 'wait_pane', 'send_to_thread', 'show_to_user', 'list_tasks', 'open_task_database', 'list_artifacts', 'search_artifacts', 'delete_artifact', ...AGENT_RUN_TOOL_NAMES, 'submit_agent_result']) {
     const mcp = [...mcpTools, ...runTools].find(tool => tool.name === name)!;
     const tool = piTools.find(tool => tool.name === name)!;

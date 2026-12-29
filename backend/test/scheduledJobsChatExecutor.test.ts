@@ -447,6 +447,32 @@ describe('ChatScheduledJobExecutor', () => {
     });
   }
 
+  test('a Bot\'s routine that was refused one thing succeeds with what it said', async () => {
+    getDb().prepare(`INSERT INTO bots(id,owner_user_id,name,name_key,default_workspace_id,runtime_profile,permission_tier,created_at,updated_at)
+      VALUES('bot','local-user','Travel','travel','ws-1','{}','yolo',1,1)`).run();
+    let release!: () => void;
+    const refused = new Promise<void>((resolve) => { release = resolve; });
+    const worker = new ChatScheduledJobExecutor({ chatHub: hub, getRuntime: fakeRuntime,
+      ensureSession: async (input) => ({
+        id: input.nodeId, runtimeId: 'kiro', getHistory: () => [], getPendingAssistant: () => undefined,
+        send: () => (async function* (): AsyncIterableIterator<NormalizedEvent> {
+          yield { kind: 'permission_request', requestId: 7, title: 'Publish?', options: [] };
+          await refused;
+          yield { kind: 'chunk', text: 'Made the page; publishing it was refused' };
+          yield { kind: 'turn_end', stopReason: 'end_turn' };
+        })(),
+        cancelPermission: () => { release(); },
+        cancel: () => { release(); },
+      }),
+    });
+    try {
+      const handle = await worker.start(job({ ownerUserId: 'local-user', botId: 'bot' }), run, { onAttention: () => {} });
+      const outcome = await handle.done;
+      assert.deepEqual([outcome.status, outcome.error ?? null], ['succeeded', null]);
+      assert.match(outcome.summary ?? '', /Made the page/);
+    } finally { release(); worker.dispose(); }
+  });
+
   test('an unattended run that cannot skip a question fails instead of waiting for the user', async () => {
     let release!: () => void;
     const stopped = new Promise<void>((resolve) => { release = resolve; });

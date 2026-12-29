@@ -107,7 +107,7 @@ for (const width of [390, 360]) {
     });
   }
 
-  test(`an agent at work on a ${width}px phone keeps its name and time on its row`, async ({ page }) => {
+  test(`an agent at work on a ${width}px phone keeps its name and time on its seat`, async ({ page }) => {
     await boot(page, width, { totalTokens: 1_200 }, running);
     const row = page.getByTestId('at-work-row');
     const time = row.locator('.seat__end');

@@ -38,7 +38,7 @@ export * from './contract/permissions';
 // Chat approvals: one-time, session and always-allow answers over the host permission port.
 // Named, not `export *`: the module also holds the adapters' permission_request
 // builder (permissionRequestEvent), which hosts never call; an adapter outside
-// this package reaches it as `core/approvals`.
+// this package reaches it as its `internal/core/approvals`.
 export {
   ApprovalCoordinator, approvalCoversTool, chatApprovalOptions, forcedApprovalOptions,
   type ApprovalCoordinatorOptions, type ToolNameCanonicalizer,

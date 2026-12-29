@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
+import type { Plugin } from 'vitest/config';
 import viteConfig from './vite.config.mts';
 // Behind Codex's network proxy (an Agent Run on Linux), requests to the tests' own loopback servers go direct.
 import '../scripts/loopbackNoProxy.cjs';
@@ -37,11 +38,23 @@ const nodeTests = [
 // No CI runs these, so a stray .only must fail the run instead of narrowing it.
 const commonTest = { globals: true, css: false, isolate: true, allowOnly: false };
 
+/**
+ * Leaves a module that globs out of fsModuleCache: its transform lists the files the glob matched, and the
+ * cache key holds only its own text, so after a file is added or removed it kept the old list. Vitest skips
+ * these itself, but only when they spell it `import.meta.glob(`, not `import.meta.glob<string>(`.
+ */
+const globsAreNotCached: Plugin = {
+  name: 'michi-globs-are-not-cached',
+  configureVitest({ experimental_defineCacheKeyGenerator }) {
+    experimental_defineCacheKeyGenerator(({ sourceCode }) => (sourceCode.includes('import.meta.glob') ? false : undefined));
+  },
+};
+
 export default mergeConfig(viteConfig, defineConfig({
   test: {
     ...commonTest,
     // Keep this limit only at the root so --maxWorkers can override it.
-    maxWorkers: Math.min(4, availableParallelism()),
+    maxWorkers: Math.min(8, availableParallelism()),
     // Transformed modules persist in <repo>/node_modules/.experimental-vitest-cache between runs, so a
     // run of one or a few files skips most of the transform. `vitest --clearCache` empties it.
     experimental: { fsModuleCache: true },
@@ -49,6 +62,7 @@ export default mergeConfig(viteConfig, defineConfig({
     projects: [
       {
         extends: './vite.config.mts',
+        plugins: [globsAreNotCached],
         test: {
           ...commonTest,
           name: 'node',
@@ -59,6 +73,7 @@ export default mergeConfig(viteConfig, defineConfig({
       },
       {
         extends: './vite.config.mts',
+        plugins: [globsAreNotCached],
         test: {
           ...commonTest,
           name: 'dom',

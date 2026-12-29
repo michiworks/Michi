@@ -50,7 +50,9 @@ async function selectPassage(page: Page) {
 test('wheel over the selection bar and composer scrolls the conversation, preserving textarea scrolling', async ({ page }) => {
   await bootSelectionConversation(page);
   await selectPassage(page);
-  const scroller = page.locator('[data-node-id="n0"] .terminal-pane__transcript');
+  // Earlier answers may still be mounting above, which moves scrollTop but not what is on screen: follow the passage.
+  const passageTop = () => page.locator('[data-node-id="n0"] [data-msg-id="a-n0-59"] .prose p').first()
+    .evaluate(el => Math.round(el.getBoundingClientRect().top));
   const wheelAt = async (selector: string) => {
     const target = page.locator(selector);
     const box = await target.boundingBox();
@@ -58,9 +60,9 @@ test('wheel over the selection bar and composer scrolls the conversation, preser
     await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
     await page.mouse.wheel(0, -140);
   };
-  const beforeBar = await scroller.evaluate(el => el.scrollTop);
+  const beforeBar = await passageTop();
   await wheelAt('.sel-actions-term-bar');
-  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeLessThan(beforeBar);
+  await expect.poll(passageTop).toBeGreaterThan(beforeBar);
 
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
   const textarea = page.locator('.sel-actions-term-composer textarea');
@@ -68,14 +70,14 @@ test('wheel over the selection bar and composer scrolls the conversation, preser
   await page.waitForTimeout(350);
   const composer = page.locator('.sel-actions-term-composer');
   const box = (await composer.boundingBox())!;
-  const beforeComposer = await scroller.evaluate(el => el.scrollTop);
+  const beforeComposer = await passageTop();
   await page.mouse.move(box.x + 5, box.y + box.height / 2);
   await page.mouse.wheel(0, -140);
-  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeLessThan(beforeComposer);
+  await expect.poll(passageTop).toBeGreaterThan(beforeComposer);
 
   await textarea.evaluate(el => { el.scrollTop = 100; });
-  const beforeInput = await scroller.evaluate(el => el.scrollTop);
+  const beforeInput = await passageTop();
   await wheelAt('.sel-actions-term-composer textarea');
   await expect.poll(() => textarea.evaluate(el => el.scrollTop)).toBe(0);
-  expect(await scroller.evaluate(el => el.scrollTop)).toBe(beforeInput);
+  expect(await passageTop()).toBe(beforeInput);
 });

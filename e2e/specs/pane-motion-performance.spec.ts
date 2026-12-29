@@ -134,8 +134,16 @@ async function frames(page: Page, act: { close?: string; closeFocused?: boolean;
       channel.port2.postMessage(null);
     });
     const moves = (animation: Animation) => !!animation.effect?.getKeyframes().some(frame => ['transform', 'translate', 'clipPath', 'opacity', 'width', 'left'].some(property => property in frame));
+    // The strip's scroll reads its progress from a clock. A sample every 22ms of that clock, however long a frame takes here.
+    const scrollClock = () => strip.getAnimations().find(animation => !(animation instanceof CSSTransition));
     const frames = [];
     for (let i = 0; i < 30; i++) {
+      const clock = scrollClock();
+      if (clock) {
+        clock.pause();
+        if (i * 22 < Number(clock.effect!.getTiming().duration)) clock.currentTime = i * 22;
+        else clock.finish();
+      }
       await new Promise(requestAnimationFrame);
       await painted();
       const panes = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
@@ -377,20 +385,23 @@ for (const mode of ['fixed', 'half', 'adaptive']) test(`${mode} sizing, immediat
   const panes = page.locator('.terminal-dashboard > [data-node-id]');
   // Fixed panes take the 800px default; half (and adaptive with two panes) split the strip.
   const available = () => page.locator('.terminal-dashboard').evaluate(el => el.clientWidth);
-  const half = await available() / 2;
+  const gap = await page.locator('.terminal-dashboard').evaluate(el => parseFloat(getComputedStyle(el).columnGap) || 0);
+  const half = (await available() - gap) / 2;
   await expect.poll(() => panes.first().evaluate(el => el.getBoundingClientRect().width)).toBe(mode === 'fixed' ? 800 : half);
   const handle = panes.first().getByTitle('Drag to resize · Double-click to reset');
   const box = (await handle.boundingBox())!;
   const before = await panes.first().evaluate(el => el.getBoundingClientRect().width);
+  // A width set by hand is a whole number of pixels.
+  const resized = Math.round(before - 80);
   await page.mouse.move(box.x + 4, box.y + 180);
   await page.mouse.down();
   await page.mouse.move(box.x - 76, box.y + 180, { steps: 4 });
-  await expect.poll(() => panes.first().evaluate(el => el.getBoundingClientRect().width)).toBe(before - 80);
+  await expect.poll(() => panes.first().evaluate(el => el.getBoundingClientRect().width)).toBe(resized);
   expect(await panes.first().evaluate(el => el.getAnimations().length)).toBe(0);
   await page.mouse.up();
   await page.getByRole('complementary').getByText('third conversation', { exact: true }).first().click();
   await expect(panes).toHaveCount(3);
-  await expect.poll(() => panes.first().evaluate(el => el.getBoundingClientRect().width)).toBe(before - 80);
+  await expect.poll(() => panes.first().evaluate(el => el.getBoundingClientRect().width)).toBe(resized);
   await expect.poll(() => panes.last().evaluate(el => el.getBoundingClientRect().width)).toBe(mode === 'half' ? half : 800);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 390, height: 844 });

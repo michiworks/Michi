@@ -1,32 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { cachedHighlight, createCodePlugin } from './shikiCodePlugin';
 import type { CodeHighlighterPlugin, HighlightResult } from './shikiCodePlugin';
+import { tokenStyle } from './codeTokenStyle';
 import CodeBlockPlainLines, { codeLineLinks, linkifyLine } from './CodeBlockPlainLines';
 
 type HighlightOptions = Parameters<CodeHighlighterPlugin['highlight']>[0];
 type HighlightToken = HighlightResult['tokens'][number][number];
-type CSSVars = React.CSSProperties & Record<`--${string}`, string | number | undefined>;
 
 const CODE_THEMES: HighlightOptions['themes'] = ['github-light', 'github-dark'];
 const codeHighlighter = createCodePlugin({ themes: CODE_THEMES });
-
-export function tokenStyle(token: HighlightToken): CSSVars | undefined {
-  const htmlStyle = token.htmlStyle;
-  if (!htmlStyle) return undefined;
-
-  const style: CSSVars = {};
-  for (const [key, value] of Object.entries(htmlStyle)) {
-    if (typeof value !== 'string' && typeof value !== 'number') continue;
-    if (key === 'color') {
-      style['--michi-code-token'] = value;
-    } else if (key === 'background-color') {
-      style['--michi-code-token-bg'] = value;
-    } else {
-      (style as Record<string, string | number | undefined>)[key] = value;
-    }
-  }
-  return Object.keys(style).length > 0 ? style : undefined;
-}
 
 export function cachedCode(source: string, language: string) {
   return cachedHighlight(source, language, CODE_THEMES);

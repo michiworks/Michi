@@ -2,7 +2,7 @@ import type { ToolCallState } from '../../../state/chatTypes';
 import type { BucketKey, PhraseKind } from './toolKind';
 import { KINDS, toolKind } from './toolKind';
 import { failedToolCount } from './toolStatus';
-import { toolDisplayTitle } from './toolTitle';
+import { toolPhrase } from './toolPhrase';
 
 function pluralize(noun: string, count: number): string {
   if (count === 1) return noun;
@@ -32,9 +32,9 @@ export function summarizeWork(visible: readonly ToolCallState[]): { text: string
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
 
-  // A lone tool we can't classify reads better by name than as "used 1 tool".
+  // A lone tool we can't classify says what it did, as everywhere else, not "used 1 tool".
   if (visible.length === 1 && counts.has('unknown')) {
-    return { text: toolDisplayTitle(visible[0]), failed };
+    return { text: toolPhrase(visible[0]).text, failed };
   }
 
   const phrases: string[] = [];

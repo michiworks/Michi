@@ -55,17 +55,17 @@ test('a blank branch has a sidebar row only once something is in it, and goes wi
   const listed = await rows.count();
 
   // ⇧⌘T, then ⌘W: nothing was in it, so nothing is kept.
-  await page.keyboard.press('Meta+Shift+T');
+  await page.keyboard.press('ControlOrMeta+Shift+T');
   await expect(panes).toHaveCount(2);
   const closed = (await panes.nth(1).getAttribute('data-node-id'))!;
   await expect(rows).toHaveCount(listed);
-  await page.keyboard.press('Meta+w');
+  await page.keyboard.press('ControlOrMeta+w');
   await expect(panes).toHaveCount(1);
   await expect.poll(() => discarded).toEqual([[closed]]);
   await expect(rows).toHaveCount(listed);
 
   // Typed into, it is a conversation the sidebar lists.
-  await page.keyboard.press('Meta+Shift+T');
+  await page.keyboard.press('ControlOrMeta+Shift+T');
   await expect(panes).toHaveCount(2);
   const typed = (await panes.nth(1).getAttribute('data-node-id'))!;
   expect(typed).not.toBe(closed);

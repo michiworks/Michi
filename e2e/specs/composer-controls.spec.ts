@@ -5,7 +5,9 @@ import { CONVERSATION_COMPOSER } from '../fixtures/shell';
 
 async function bootComposer(page: Page, palette: 'bone' | 'monokai' = 'bone') {
   const { status } = await installComposerModels(page);
+  // The agent chip follows the pane's own runtime, so each one lists modes.
   status.capabilities = { ...status.capabilities, modes: true };
+  status.availableRuntimes = status.availableRuntimes.map((runtime) => ({ ...runtime, modes: true }));
   await page.route(/\/api\/prefs$/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     await route.fulfill({ json: { prefs: { onboardingCompletedAt: 1, terminalPalette: palette } } });

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { isSystemWorkspaceSettings } from 'michi-shared';
 import type { Project } from '../chatTypes';
 import { hydrateBackendWorkspaces } from '../chatHydration';
-import { durableNodePrerequisite, serializeWorkspaceRow } from '../workspacePersistence';
+import { durableNodePrerequisite, serializeWorkspaceRow } from '../workspacePersistenceRows';
 import { sortLiveProjects } from '../sidebarSelectors';
 import {
   firstLiveUserWorkspaceId, isLiveUserWorkspace, isSystemWorkspace, systemWorkspaceIds, withoutSystemWorkspaces,

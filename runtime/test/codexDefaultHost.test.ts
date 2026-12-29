@@ -22,9 +22,12 @@ interface Request { method: string; params: Record<string, any> }
  * request: chat threads are thread-1, thread-2, …; ephemeral (title)
  * threads finish their turn at once. `userServers` are the MCP servers of
  * the user's Codex config, which a restricted thread reports disabled.
+ * `pluginServers` come from the user's plugins: config/read does not list
+ * them, and they run in every thread whose config leaves plugins on.
  */
-function fakeAppServer(userServers: string[] = []) {
+function fakeAppServer(userServers: string[] = [], pluginServers: string[] = []) {
   const requests: Request[] = [];
+  const configs = new Map<string, Record<string, any>>();
   const handlers = new Map<string, Set<(method: string, params: Record<string, unknown>) => void>>();
   let serverRequest: ServerRequestHandler | null = null;
   let threads = 0;
@@ -36,17 +39,23 @@ function fakeAppServer(userServers: string[] = []) {
     request: async (method: string, params: Record<string, any>) => {
       requests.push({ method, params });
       switch (method) {
-        case 'thread/start':
-          return { threadId: params.ephemeral ? `title-${++threads}` : `thread-${++threads}` };
+        case 'thread/start': {
+          const threadId = params.ephemeral ? `title-${++threads}` : `thread-${++threads}`;
+          configs.set(threadId, params.config ?? {});
+          return { threadId };
+        }
         case 'model/list':
           return { data: [] };
         case 'config/read':
           return { config: { mcp_servers: Object.fromEntries(userServers.map((name) => [name, { command: name }])) }, origins: {} };
-        case 'mcpServerStatus/list':
+        case 'mcpServerStatus/list': {
+          const config = configs.get(params.threadId);
           return { data: [
-            { name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'connected' },
+            ...(config?.mcp_servers?.[CODEX_HOST_MCP_SERVER] ? [{ name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'connected' }] : []),
             ...userServers.map((name) => ({ name, runtimeStatus: 'disabled' })),
+            ...(config?.features?.plugins === false ? [] : pluginServers.map((name) => ({ name, runtimeStatus: 'connected' }))),
           ] };
+        }
         case 'turn/start':
           if (String(params.threadId).startsWith('title-')) {
             queueMicrotask(() => emit(params.threadId, 'turn/completed', { threadId: params.threadId, turn: { id: 'title-turn', status: 'completed' } }));
@@ -101,8 +110,8 @@ function slotProvider(created: McpSlotCallbacks[]): McpSlotProvider {
 const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 
 /** A Codex runtime on the fake app-server, without Michi's host or host text unless given. */
-function codexRuntime(t: TestContext, options: { host?: RuntimeHost; hostText?: CodexHostText; userServers?: string[]; cwd?: string } = {}) {
-  const server = fakeAppServer(options.userServers);
+function codexRuntime(t: TestContext, options: { host?: RuntimeHost; hostText?: CodexHostText; userServers?: string[]; pluginServers?: string[]; cwd?: string } = {}) {
+  const server = fakeAppServer(options.userServers, options.pluginServers);
   const slots: McpSlotCallbacks[] = [];
   const runtime = new CodexRuntime(
     {
@@ -246,6 +255,16 @@ describe('CodexRuntime under createDefaultHost', () => {
     assert.equal((await titleStart({ titleInstructions: () => '<title>' }))?.params.developerInstructions, '<title>');
   });
 
+  it('titles a chat although the user\'s plugins bring MCP servers', async (t) => {
+    const host = createDefaultHost({ logLevel: 'silent', ports: { title: { enabled: () => true, prompt: () => '' } } });
+    const { server, chat } = codexRuntime(t, { host, userServers: ['mail'], pluginServers: ['plugin-mcp'] });
+    const { threadStart } = await chat('chat-title-plugins', 'hello');
+    const titleTurn = () => server.requests.find((r) => r.method === 'turn/start' && String(r.params.threadId).startsWith('title-'));
+    for (let i = 0; i < 200 && !titleTurn(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(titleTurn(), 'the title thread got its turn');
+    assert.equal(threadStart.params.config.features.plugins, undefined, 'the chat itself keeps the plugins');
+  });
+
   it('keeps Codex memories out of the chat and its title thread when the host keeps memory itself', async (t) => {
     const host = createDefaultHost({
       logLevel: 'silent',
@@ -259,7 +278,7 @@ describe('CodexRuntime under createDefaultHost', () => {
     const titleStart = server.requests.find((r) => r.method === 'thread/start' && r.params.ephemeral);
     assert.deepEqual(threadStart.params.config.memories, CODEX_MEMORIES_OFF);
     assert.deepEqual(titleStart?.params.config.memories, CODEX_MEMORIES_OFF);
-    assert.deepEqual(titleStart?.params.config.features, CODEX_THREAD_FEATURES_OFF);
+    assert.deepEqual(titleStart?.params.config.features, { goals: false, plugins: false, apps: false });
   });
 
   it('shows an image a chat generated before the turn ends, but not in the assistant', async (t) => {

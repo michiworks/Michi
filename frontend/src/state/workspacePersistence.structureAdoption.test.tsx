@@ -15,9 +15,8 @@ vi.mock('../services/api', () => ({
   applyWorkspaceCommands: apiMocks.applyWorkspaceCommands,
 }));
 
-import {
-  serializeEdgeRow, serializeNodeRow, serializeTreeRow, serializeWorkspaceRow, useWorkspacePersistence,
-} from './workspacePersistence';
+import { serializeEdgeRow, serializeNodeRow, serializeTreeRow, serializeWorkspaceRow } from './workspacePersistenceRows';
+import { useWorkspacePersistence } from './workspacePersistence';
 import { reduceNodes } from './chatReducers';
 import { reconcileWorkspaceStructure, type StructureMergeResult } from './structureMerge';
 

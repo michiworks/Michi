@@ -9,7 +9,7 @@ import { isSystemWorkspace } from './assistant/systemWorkspace';
 import { backendInstalledEntities, mergeWorkspaceSnapshot } from './assistant/workspaceSnapshot';
 import { NODE_ADOPTED_FIELDS, type StructureAdoption } from './structureAdoption';
 import { reconcileWorkspaceStructure, type StructureEditGuards } from './structureMerge';
-import type { BackendInstalledEntities } from './workspacePersistence';
+import type { BackendInstalledEntities } from './workspacePersistenceDelta';
 
 export interface BackgroundReplayGap {
   chatId: string;

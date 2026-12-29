@@ -55,8 +55,8 @@ export function LongTextSetting(props: LongTextSettingProps) {
   const opener = useRef<HTMLButtonElement>(null);
   const reopened = useRef(false);
   const close = () => { reopened.current = true; setOpen(false); };
-  // The in-place editor replaces Edit, so focus goes back to it once the editor closes.
-  useEffect(() => {
+  // The in-place editor replaces Edit, so focus goes back to it in the commit that closes the editor.
+  useLayoutEffect(() => {
     if (open || !reopened.current) return;
     reopened.current = false;
     opener.current?.focus({ preventScroll: true });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatNodeState, Project } from './chatTypes';
-import { durableNodePrerequisite, serializeEdgeRow, serializeNodeRow, serializeTreeRow, serializeWorkspaceRow } from './workspacePersistence';
+import { durableNodePrerequisite, serializeEdgeRow, serializeNodeRow, serializeTreeRow, serializeWorkspaceRow } from './workspacePersistenceRows';
 
 function chat(nodeId: string, extra: Partial<ChatNodeState> = {}): ChatNodeState {
   return { nodeId, projectId: 'w', kind: 'chat', messages: [], followUps: [], status: 'idle', ...extra } as ChatNodeState;

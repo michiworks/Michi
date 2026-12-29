@@ -32,7 +32,8 @@ test('native migration upgrades the previous schema and preserves existing data'
   // Reconstruct the pre-Pages fixture. Remove the complete feature schema so
   // adding another dependent maintenance/component table cannot leave a dangling
   // foreign key in this artificial downgrade. Discovery triggers also live on
-  // non-Pages tables and must go before the page tables they reference.
+  // non-Pages tables and must go before the page tables they reference, and the
+  // trigger on trees reads the page columns dropped from nodes.
   // Production migrations still run below with foreign-key enforcement enabled.
   const featureTables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
     AND (name GLOB 'page_*' OR name IN ('pages','home_summary_discovery'))`)
@@ -41,13 +42,12 @@ test('native migration upgrades the previous schema and preserves existing data'
     .all() as Array<{ name: string }>;
   db.exec('PRAGMA foreign_keys=OFF');
   try {
-    db.exec('DROP TRIGGER IF EXISTS trees_delete_repoint_active_tree');
     for (const { name } of discoveryTriggers) db.exec(`DROP TRIGGER "${name.replaceAll('"', '""')}"`);
     for (const { name } of featureTables) db.exec(`DROP TABLE "${name.replaceAll('"', '""')}"`);
   } finally {
     db.exec('PRAGMA foreign_keys=ON');
   }
-  db.exec(`DROP INDEX idx_nodes_active_page_helper; ALTER TABLE nodes DROP COLUMN page_id;
+  db.exec(`DROP TRIGGER trees_delete_repoint_active_tree; DROP INDEX idx_nodes_active_page_helper; ALTER TABLE nodes DROP COLUMN page_id;
     ALTER TABLE nodes DROP COLUMN maintenance_job_id;
     DELETE FROM schema_migrations WHERE version IN ('0034_pages','0035_page_maintenance','0036_page_components','0037_node_maintenance_identity','0039_spaces_home','0101_home_summary_discovery','0119_active_tree_follows_deleted_tree');`);
   closeDb(); initDb();
@@ -55,6 +55,7 @@ test('native migration upgrades the previous schema and preserves existing data'
   assert.ok(getDb().prepare("SELECT name FROM sqlite_master WHERE name='page_target_heads'").get());
   assert.ok(getDb().prepare("SELECT name FROM sqlite_master WHERE name='home_summary_discovery'").get());
   assert.ok(getDb().prepare("SELECT name FROM sqlite_master WHERE name='home_summary_manual_insert'").get());
+  assert.ok(getDb().prepare("SELECT name FROM sqlite_master WHERE name='trees_delete_repoint_active_tree'").get());
   assert.deepEqual(getDb().prepare('PRAGMA foreign_key_check').all(), []);
   closeDb(); initDb();
   assert.ok(requirePagesWorkspace('ws','alice'));

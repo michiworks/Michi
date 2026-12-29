@@ -83,11 +83,13 @@ for (const { streaming, width } of [{ streaming: false, width: 1440 }, { streami
       node.pending_model_change = JSON.stringify({ runtimeId: 'codex', modelId: 'gpt-5.3-codex', reasoning: 'high', source: 'agent' });
       changed();
       await expect(trigger).toHaveAttribute('aria-label', /gpt-5\.3[- ]codex/i);
-      // The next model shows without a clock (0a10ca59a).
-      await expect(trigger.locator('.lucide-clock')).toHaveCount(0);
+      // The chip shows the next message's model; its name tells it from the reply's.
+      await expect(trigger).toHaveAttribute('aria-label', /Next message: .*gpt-5\.3[- ]codex.*This reply: .*gpt-5\.4/i);
       if (streaming) await expect(trigger).not.toHaveAttribute('aria-disabled', 'true');
       await trigger.click();
       await expect(trigger).toHaveAttribute('aria-label', /High effort/);
+      // A phone's picker lists its models one tap further.
+      if (width === 390) await page.getByRole('button', { name: /Select model:/ }).click();
       await page.getByRole('menuitemradio', { name: /^GPT-5.4/ }).click();
       await expect.poll(() => picks).toEqual([{ modelId: 'gpt-5.4', defer: true }]);
       await expect(trigger).toHaveAttribute('aria-label', /gpt-5\.4/i);

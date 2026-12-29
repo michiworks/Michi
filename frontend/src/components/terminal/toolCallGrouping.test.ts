@@ -215,10 +215,11 @@ describe('summarizeWork — agent block header', () => {
     ).toEqual({ text: 'Ran 2 commands', failed: 1 });
   });
 
-  it('names a lone unrecognized tool instead of saying "used 1 tool"', () => {
-    expect(
-      summarizeWork([{ id: '1', title: 'mcp__michi-tools__list_threads', status: 'completed', kind: 'other' }]).text,
-    ).toBe('list_threads');
+  it('says what a lone tool did instead of "used 1 tool" or its internal name', () => {
+    const lone = (title: string) => summarizeWork([{ id: '1', title, status: 'completed', kind: 'other' }]).text;
+    expect(lone('REPL')).toBe('Ran a script');
+    expect(lone('mcp__michi-tools__list_threads')).toBe('Listed threads');
+    expect(lone('mcp__docs-server__search_docs')).toBe('Used search_docs');
   });
 
   it('gives SubAgents their own phrase in a mixed run', () => {

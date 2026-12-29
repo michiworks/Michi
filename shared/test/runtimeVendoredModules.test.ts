@@ -71,6 +71,12 @@ describe('the shared modules the runtime package vendors (runtime/scripts/build.
     assert.deepEqual(problems, []);
   });
 
+  // The build writes the package's own index by keeping lines of this one, and reads no other form.
+  test('are re-exported by an index of `export *` lines only', () => {
+    const lines = readFileSync(join(SRC, 'index.ts'), 'utf8').split('\n').filter((line) => line.trim());
+    assert.deepEqual(lines.filter((line) => !/^export \* from '\.\/[^']+';$/.test(line)), []);
+  });
+
   test("leave out Michi's product code: no excluded module, nor companion or companionStatus", () => {
     assert.deepEqual([...importedBy.keys()].filter((module) => MUST_NOT_SHIP.includes(module)).map(path), []);
   });

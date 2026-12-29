@@ -3,10 +3,10 @@ import {
   accumulateWorkspaceDirtyDelta,
   buildExplicitWorkspaceCommands,
   emptyWorkspaceDirtyDelta,
-  serializeEdgeRow,
-  serializedEdgeId,
   type WorkspaceDirtyDelta,
-} from './workspacePersistence';
+} from './workspacePersistenceDelta';
+import { serializeEdgeRow } from './workspacePersistenceRows';
+import { serializedEdgeId } from './edgeIds';
 import { backendEntityId, mapBackendPayload } from '../config/backendIdentity';
 import type { ChatNodeState, Project, ProjectEdge, Tree, ArtifactEntry } from './chatTypes';
 

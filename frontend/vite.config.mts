@@ -57,12 +57,16 @@ export default defineConfig({
   },
   optimizeDeps: {
     exclude: ['michi-shared', 'michi-review'],
-    // Pre-bundle motion so the first dev load doesn't trigger a re-optimise reload.
-    include: ['motion/react'],
+    // Pre-bundled so the first dev load doesn't trigger a re-optimise reload. rolldown-vite's scan
+    // misses zod-to-json-schema, which shared/src imports (read through the alias above).
+    include: ['motion/react', 'zod-to-json-schema'],
   },
   server: {
     port: 3001,
     strictPort: true,
+    // The E2E dev server: Fast Refresh sends every module through Babel, and no spec edits a file. An edited file
+    // is still served fresh on the next page load.
+    ...(process.env.E2E_SERVER === '1' ? { hmr: false as const } : {}),
     // A worktree can link individual font packages to the primary checkout.
     fs: { allow: [fileURLToPath(new URL('..', import.meta.url)), ...fontAssetDirectories] },
   },

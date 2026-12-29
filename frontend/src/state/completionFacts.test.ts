@@ -4,7 +4,7 @@ import { reduceNodes } from './chatReducers';
 import { isCountedReply, latestReplyIsSilentCollaboration, mergeCompletionFacts } from './completionFacts';
 import { isNodeUnread } from './sidebarSelectors';
 import { sameTreeMessageNode } from './treeMessageRequests';
-import { buildExplicitWorkspaceCommands, emptyWorkspaceDirtyDelta } from './workspacePersistence';
+import { buildExplicitWorkspaceCommands, emptyWorkspaceDirtyDelta } from './workspacePersistenceDelta';
 import { noteServerAttentionCapabilities } from '../services/serverAttentionStore';
 import type { ChatMessage, ChatNodeState, Project } from './chatTypes';
 

@@ -704,13 +704,15 @@ function mentionChip(matched: string, { kind, id }: MentionChip): string {
 }
 
 /**
- * Returns a function that wraps `@name` tokens in `<span class="mention-chip">` tags
+ * A function that wraps the `@name` tokens inside a text in `<span class="mention-chip">` tags
  * so they render as styled clickable chips. Matches known context names greedily
  * (longest first) so names with spaces resolve correctly.
  *
  * When `nodeMentions` are provided, also wraps `@title` tokens for node mentions
  * with an additional `data-node-id` attribute for click navigation; `pageMentions`
  * (unified pages) do the same with `data-page-id`. remarkLiteralHtml keeps these chips.
+ *
+ * @testonly exported for tests; the message bubble is its only caller.
  */
 export function createMentionHighlighter(
   contextNames: ReadonlySet<string>,

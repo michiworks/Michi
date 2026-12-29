@@ -71,8 +71,8 @@ export default defineConfig({
       : `npm --prefix frontend run dev:raw -- --host 127.0.0.1 --port ${e2ePort}`,
     cwd: '..',
     // Shells here can inherit NODE_ENV=production, which turns off Vite's dev
-    // mode (import.meta.env.DEV) for the dev server.
-    env: { NODE_ENV: production ? 'production' : 'development' },
+    // mode (import.meta.env.DEV) for the dev server. E2E_SERVER turns hot updates off (frontend/vite.config.mts).
+    env: { NODE_ENV: production ? 'production' : 'development', E2E_SERVER: '1' },
     url: e2eBaseUrl,
     reuseExistingServer: owner === 'own',
     timeout: production ? 120_000 : 60_000,

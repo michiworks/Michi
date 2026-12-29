@@ -4275,7 +4275,6 @@ ol.t-ctx-list,
   font-size: var(--fs-lg);
   line-height: 1.55;
 }
-.t-reply-card-field::placeholder { color: var(--term-muted); }
 .t-reply-card-actions {
   display: flex;
   align-items: center;

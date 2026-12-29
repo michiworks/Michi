@@ -37,7 +37,7 @@ vi.mock('../services/api', () => ({
 
 import { ChatProvider, useChatStore, useChatNodesSnapshot } from './chatStore';
 import { PrefsProvider } from './prefs';
-import { serializeNodeRow } from './workspacePersistence';
+import { serializeNodeRow } from './workspacePersistenceRows';
 
 function useStoreAndNodes() {
   const store = useChatStore();

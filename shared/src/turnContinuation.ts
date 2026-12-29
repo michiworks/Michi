@@ -15,7 +15,7 @@
 
 import type { TurnInterruptionCause } from './interruptedTurns';
 import { REMOTE_CREDENTIALS } from './remoteCredentials';
-import type { AutoContinueReason, TurnEndMark } from './turnEnd';
+import type { AutoContinueReason, AutoContinueSource, TurnEndMark } from './turnEnd';
 
 export type TurnContinuationCause = TurnInterruptionCause | TurnEndMark | Exclude<AutoContinueReason, 'max_tokens' | 'max_turn_requests'>;
 
@@ -32,6 +32,17 @@ export interface ContinuationMessage {
   /** Michi's automatic continuation: it carries the request before it on and is never the request. */
   autoContinue?: boolean;
   toolCalls?: ReadonlyArray<{ id: string; title?: string; kind?: string; status: string; inputJson?: string }>;
+}
+
+/** How the first line names a reason; the rest are named by their code. Not in turnEnd, which the runtime package vendors: it ships no sign-in names. */
+const AUTO_CONTINUE_REASON_LABEL: Partial<Record<AutoContinueReason, string>> = {
+  restart: 'backend restarted',
+  auth: 'sign-in renewed',
+};
+
+/** The first line of an automatic continuation's message, e.g. `[auto-continue 1/3 · max_tokens]`, `[auto-continue 1/3 · backend restarted]`, `[auto-continue 1/3 · sign-in renewed]`. */
+export function autoContinueLabel(source: Pick<AutoContinueSource, 'n' | 'of' | 'reason'>): string {
+  return `[auto-continue ${source.n}/${source.of} · ${AUTO_CONTINUE_REASON_LABEL[source.reason] ?? source.reason}]`;
 }
 
 const REQUEST_CAP = 8_000;

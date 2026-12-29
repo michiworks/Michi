@@ -14,6 +14,7 @@ export const tsOnlyNotifications: Record<string, string[]> = {
   '0.177.4': ['rawResponse/completed', 'rawResponseItem/completed'],
   '0.178.0': ['rawResponse/completed', 'rawResponseItem/completed'],
   '0.179.0': ['rawResponse/completed', 'rawResponseItem/completed'],
+  '0.180.0': ['rawResponse/completed', 'rawResponseItem/completed'],
 };
 
 export const notifications: DispositionGroup[] = [

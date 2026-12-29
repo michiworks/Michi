@@ -21,7 +21,7 @@ import { Button, Checkbox } from '../../ui/controls';
 import { Radio } from '../pages/settings/controls';
 import { createScheduledJob, previewScheduledJobSchedule, updateScheduledJob } from '../../../services/api/scheduledJobs';
 import { applyWorkspaceCommands, fetchPersistenceCapabilities, supportsWorkspaceWrites } from '../../../services/api/persistence';
-import { serializeWorkspaceRow } from '../../../state/workspacePersistence';
+import { serializeWorkspaceRow } from '../../../state/workspacePersistenceRows';
 import type { Project } from '../../../state/chatTypes';
 import { PERMISSION_CHOICES } from '../ComposerPermissionControl';
 import { catalogKey, useRuntimeProfileChoices } from '../agents/AgentRuntimeProfileFields';

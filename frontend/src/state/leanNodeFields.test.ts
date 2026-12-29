@@ -5,11 +5,8 @@ import { reduceNodes } from './chatReducers';
 import { installBackendWorkspaceNode } from './backgroundGapReconcile';
 import { quietStructureRead } from '../test/structureGuardsStub';
 import { installMatchingPage, mergeFreshOverCached, pageShowable } from './remoteCacheMerge';
-import {
-  buildExplicitWorkspaceCommands,
-  emptyWorkspaceDirtyDelta,
-  serializeNodeRow,
-} from './workspacePersistence';
+import { buildExplicitWorkspaceCommands, emptyWorkspaceDirtyDelta } from './workspacePersistenceDelta';
+import { serializeNodeRow } from './workspacePersistenceRows';
 import type { ChatNodeState, Project } from './chatTypes';
 
 const OVERVIEW = JSON.stringify([{ at: 1, text: 'Looked at the flaky test.' }, { at: 2, text: 'Fixed the race.' }]);

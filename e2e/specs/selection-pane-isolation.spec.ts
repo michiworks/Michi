@@ -55,7 +55,8 @@ async function pointIn(page: Page, answer: string) {
 test('a double click in a pane marks nothing; a drag still keeps the selection in its pane', async ({ page }) => {
   await boot(page);
 
-  // Every attribute write on the strip or a pane wrapper during the click.
+  // Every attribute write on the strip, a pane wrapper or anything else around messages during the click.
+  // The composer's own editor drops its focus class as it loses the caret; no message is under it.
   await page.evaluate(() => {
     const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
     const seen: string[] = [];
@@ -63,6 +64,7 @@ test('a double click in a pane marks nothing; a drag still keeps the selection i
     new MutationObserver((records) => {
       for (const record of records) {
         const el = record.target as HTMLElement;
+        if (!el.querySelector('.prose')) continue;
         seen.push(`${el.dataset.nodeId ?? 'strip'}:${record.attributeName}`);
       }
     }).observe(strip, { attributes: true, attributeFilter: ['class', 'data-sel-blocked'], subtree: true });

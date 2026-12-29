@@ -62,6 +62,8 @@ const STATUSES: ReadonlySet<unknown> = new Set<StepStatus>(['pending', 'in_progr
 type ListedStep = Pick<ReplyStep, 'text' | 'status' | 'note'>;
 
 const isSteps = (tool: ToolCallState) => michiToolName(tool.title) === 'steps';
+/** A Code Mode script's row: it stands right before the first call the script made (runtime claudeCodeMode.ts). */
+const isScript = (tool: ToolCallState | undefined) => !!tool && michiToolName(tool.title) === 'REPL';
 
 /** The list a steps call wrote; null for a call that failed or whose input is not whole yet. */
 function listOf(tool: ToolCallState): ListedStep[] | null {
@@ -119,18 +121,19 @@ export function splitSteps(
   if (own.size === 0) return null;
   const byId = new Map(toolCalls.map((tool) => [tool.id, tool]));
   const toolAt = (i: number) => { const block = blocks[i]; return block.kind === 'tool' ? byId.get(block.toolCallId) : undefined; };
-  const lists = new Map<number, ListedStep[]>();
+  // Each list by the block it counts from: its call, or the script that opened with it, whose other calls follow the list.
+  const lists = new Map<number, { list: ListedStep[]; call: ToolCallState }>();
   let lastWork = -1;
   for (let i = 0; i < blocks.length; i++) {
     const tool = toolAt(i);
     if (!tool) continue;
     const list = own.has(tool.id) ? listOf(tool) : null;
-    if (list) lists.set(i, list);
+    if (list) lists.set(i > 0 && isScript(toolAt(i - 1)) ? i - 1 : i, { list, call: tool });
     if (didReplyWork(tool)) lastWork = i;
   }
   if (lists.size === 0) return null;
-  const [firstList] = lists.keys();
-  const [lastList, latest] = [...lists].pop()!;
+  const [[firstList, { call: firstCall }]] = lists;
+  const [lastList, { list: latest }] = [...lists].pop()!;
 
   // Where the answer starts: text after the last work and the last list, once nothing is left to do, or text too
   // long to be a remark. A short one while steps remain belongs to the step under way.
@@ -172,9 +175,9 @@ export function splitSteps(
   };
 
   for (let i = 0; i < blocks.length; i++) {
-    const list = lists.get(i);
+    const written = lists.get(i);
     const tool = toolAt(i);
-    if (list) apply(list, tool?.startedAt, i === firstList);
+    if (written) apply(written.list, written.call.startedAt, i === firstList);
     // A refused list says nothing.
     if (i >= answerAt || (tool && own.has(tool.id))) continue;
     if (isLiftedBlock(blocks[i])) { lifted.push(liftedRun(blocks[i])); continue; }
@@ -202,7 +205,7 @@ export function splitSteps(
 
   const plain = outside.findLastIndex((block) => (steered ? answerBlockShowsText(block) : isLong(block))) + 1;
   return {
-    id: (blocks[firstList] as Extract<AssistantBlock, { kind: 'tool' }>).toolCallId,
+    id: firstCall.id,
     above: outside.slice(0, plain),
     before: outside.slice(plain),
     rows: rows.map(({ part: _part, ...row }) => row),

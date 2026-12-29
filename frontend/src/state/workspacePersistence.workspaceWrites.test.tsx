@@ -27,7 +27,8 @@ vi.mock('../services/api', () => ({
 
 import { backendEntityId } from '../config/backendIdentity';
 import { markBackendConnectionReady } from '../config/backendConnectionState';
-import { LEGACY_STATE_KEY, serializeEdgeRow, serializeNodeRow, serializeTreeRow, serializeWorkspaceRow, useWorkspacePersistence } from './workspacePersistence';
+import { LEGACY_STATE_KEY, useWorkspacePersistence } from './workspacePersistence';
+import { serializeEdgeRow, serializeNodeRow, serializeTreeRow, serializeWorkspaceRow } from './workspacePersistenceRows';
 import { reconcileWorkspaceStructure } from './structureMerge';
 import { WORKSPACE_STRUCTURE_READ_EVENT, type WorkspaceStructureReadRequest } from './workspaceSyncNotices';
 

@@ -112,8 +112,8 @@ function ReplyCardItem({ reply, edit, editing, onEdit, onDone }: {
   const editable = !!edit && !!reply.draft && !editing;
   const editRef = useRef<HTMLButtonElement>(null);
   const wasEditing = useRef(editing);
-  useEffect(() => {
-    // Back from the editor, the keyboard stays on the row.
+  useLayoutEffect(() => {
+    // Back from the editor, the keyboard stays on the row, in the commit that removes the field (ST-10).
     if (wasEditing.current && !editing) editRef.current?.focus();
     wasEditing.current = editing;
   }, [editing]);

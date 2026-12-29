@@ -502,12 +502,13 @@ export class AgentRunsRepository {
     return rows.map((row) => this.getInteraction(ownerUserId, row.id)).filter((value): value is AgentRunInteractionDtoV1 => value !== null);
   }
 
+  /** Its Runs are in the order they joined (rowid settles a tie: ids are random), which is the order the Parent reads their results in. */
   getWatch(ownerUserId: string, watchId: string): AgentRunWatchDtoV1 | null {
     requireOwner(ownerUserId);
     const row = getDb().prepare('SELECT * FROM agent_run_watches WHERE id = ? AND owner_user_id = ?')
       .get(watchId, ownerUserId) as Record<string, any> | undefined;
     if (!row || !['active', 'fired', 'cancelled'].includes(row.status)) return null;
-    const runIds = (getDb().prepare('SELECT run_id FROM agent_run_watch_members WHERE watch_id = ? ORDER BY added_at, run_id')
+    const runIds = (getDb().prepare('SELECT run_id FROM agent_run_watch_members WHERE watch_id = ? ORDER BY added_at, rowid')
       .all(watchId) as Array<{ run_id: string }>).map((member) => member.run_id);
     return parseAgentRunWatchDtoV1({
       version: 1, id: row.id, ownerUserId: row.owner_user_id, workspaceId: row.workspace_id,
@@ -523,7 +524,8 @@ export class AgentRunsRepository {
     return getDb().prepare(`SELECT id, owner_user_id AS ownerUserId FROM agent_runs
       WHERE parent_node_id = ? AND parent_turn_id = ? AND parent_run_id IS NULL
         AND invocation_mode = 'delegated' AND completion_mode = 'wait'
-        AND status IN ('queued','preparing','running','waiting','recovering')`)
+        AND status IN ('queued','preparing','running','waiting','recovering')
+      ORDER BY created_at, rowid`)
       .all(parentNodeId, parentTurnId) as Array<{ id: string; ownerUserId: string }>;
   }
 
@@ -538,7 +540,7 @@ export class AgentRunsRepository {
       WHERE r.parent_run_id IS NULL AND r.invocation_mode = 'delegated' AND r.completion_mode = 'wait'
         AND r.status IN ('queued','preparing','running','waiting','recovering')
         AND t.status IN ('completed','error') AND (t.stop_reason IS NULL OR t.stop_reason <> 'cancelled')
-      ORDER BY r.created_at, r.id`)
+      ORDER BY r.created_at, r.rowid`)
       .all() as Array<{ id: string; ownerUserId: string }>;
   }
 

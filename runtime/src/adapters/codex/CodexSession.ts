@@ -45,7 +45,7 @@ import { fitImagesForModel } from '../../core/imageFit';
 import { formElicitationContent, formElicitationFields } from '../../core/formElicitation';
 import { askUserAnswers } from '../../mcp-host/askUser';
 import { codexChatTurnPolicy, codexRunTurnPolicy } from './codexTurnPolicy';
-import { CODEX_RESTRICTED_TURN_POLICY, codexRestrictedMcpCheck } from './codexRestrictedProfile';
+import { CODEX_PLUGIN_FEATURES_OFF, CODEX_RESTRICTED_TURN_POLICY, codexRestrictedMcpCheck } from './codexRestrictedProfile';
 import {
   CODEX_MEMORIES_OFF, CODEX_THREAD_FEATURES_OFF, codexDisableMcpServers, codexTextInput, isCodexModeKind, threadMcpServers,
   type CodexMcpStatus, CODEX_HOST_MCP_SERVER, type NotificationParamsOf, type ParamsOf, type ServerNotification, type v2,
@@ -605,7 +605,7 @@ export class CodexSession implements AgentSession {
           ...(source && this.hostText?.titleInput ? { input: this.hostText.titleInput(source.text, source.context) } : {}),
           timeoutMs: this.titleTimeoutMs?.(),
           config: codexDisableMcpServers({
-            features: { ...CODEX_THREAD_FEATURES_OFF }, ...(this.keepsNativeMemory() ? {} : { memories: { ...CODEX_MEMORIES_OFF } }),
+            features: { ...CODEX_THREAD_FEATURES_OFF, ...CODEX_PLUGIN_FEATURES_OFF }, ...(this.keepsNativeMemory() ? {} : { memories: { ...CODEX_MEMORIES_OFF } }),
           }, this.userMcpServers),
           onThreadStarted: (threadId) => {
             titleThreadId = threadId;

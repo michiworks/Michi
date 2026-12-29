@@ -1,4 +1,4 @@
-// Public entry of ACP Registry agents (`adapters/acpRegistry/index`):
+// Public entry of ACP Registry agents (`internal/adapters/acpRegistry/index` of this package):
 // the registry index and its cache, installability per platform, the
 // installer and receipts, the update check, and the runtime an installed
 // agent runs as.

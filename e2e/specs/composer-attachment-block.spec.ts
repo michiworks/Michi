@@ -109,9 +109,16 @@ for (const phone of [false, true]) {
     await line.getByRole('button', { name: 'Switch model' }).click();
     const picker = page.getByRole('dialog', { name: 'Model settings', exact: true });
     await expect(picker).toBeVisible();
-    await expect(picker.getByRole('menuitemradio', { name: 'GPT-5 Codex', exact: true })).toHaveAccessibleDescription('No images');
-    // The row marks it with an icon; the words are its tooltip and description.
-    await expect(picker.locator('.composer-picker-no-images')).toHaveCount(1);
+    if (phone) {
+      // A phone's own picker opens on the runtime and the model; its models are one tap further, and say it in words.
+      await picker.getByRole('button', { name: /Select model:/ }).tap();
+      await expect(picker.getByRole('menuitemradio', { name: 'GPT-5 Codex No images', exact: true })).toBeVisible();
+      await expect(picker.getByRole('menuitemradio', { name: /No images/ })).toHaveCount(1);
+    } else {
+      await expect(picker.getByRole('menuitemradio', { name: 'GPT-5 Codex', exact: true })).toHaveAccessibleDescription('No images');
+      // The row marks it with an icon; the words are its tooltip and description.
+      await expect(picker.locator('.composer-picker-no-images')).toHaveCount(1);
+    }
     await page.evaluate(() => document.fonts.ready);
     if (process.env.E2E_SHOTS_DIR) await page.screenshot({ path: `${process.env.E2E_SHOTS_DIR}/composer-${phone ? 390 : 1440}-switch-model.png` });
     await page.keyboard.press('Escape');

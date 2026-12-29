@@ -24,12 +24,15 @@ export function botProfile(row: BotRow): BotProfile {
   };
 }
 
+/** The conversations a task is worked in: its own, and the one whose turn works a step. No other can make a task busy. */
 function liveNodes(owner: string) {
   return getDb().prepare(`SELECT n.id,n.acp_session_id,n.external_session_id,
     t.turn_id,t.status FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
     LEFT JOIN turns t ON t.turn_id=(SELECT lt.turn_id FROM turns lt WHERE lt.node_id=n.id ORDER BY lt.started_at DESC,lt.rowid DESC LIMIT 1)
-    WHERE ${liveWorkspaceSql} AND n.deleted_at IS NULL AND n.purged_at IS NULL`)
-    .all(...ownerMatchParams(owner)) as unknown as Array<{ id: string; acp_session_id: string | null; external_session_id: string | null; turn_id: string | null; status: string | null }>;
+    WHERE ${liveWorkspaceSql} AND n.deleted_at IS NULL AND n.purged_at IS NULL
+    AND n.id IN (SELECT node_id FROM tasks WHERE owner_user_id=? UNION
+      SELECT s.node_id FROM tasks k JOIN turns s ON s.turn_id=k.turn_id WHERE k.owner_user_id=?)`)
+    .all(...ownerMatchParams(owner), owner, owner) as unknown as Array<{ id: string; acp_session_id: string | null; external_session_id: string | null; turn_id: string | null; status: string | null }>;
 }
 
 export const workLiveFacts: WorkLiveFacts = {

@@ -48,10 +48,11 @@ function opened(height: number, ease: typeof EASE.out, opacity: { duration: numb
 /**
  * A click in the transcript records its height for two frames; a follow-mode
  * pin that finds it changed leaves follow mode instead of throwing the view to
- * the tail (TPane `userClickLayoutRef`). A tween's first frame samples t=0, so
- * a body opening from 0px or closing from its own height would first move a
- * frame too late. Bodies the user toggles therefore change height in the
- * click's own commit: they open from 1px and close from 1px under their height.
+ * the tail (usePaneTranscriptScroll `userClickLayoutRef`). A tween's first
+ * frame samples t=0, so a body opening from 0px or closing from its own height
+ * would first move a frame too late. Bodies the user toggles therefore change
+ * height in the click's own commit: they open from 1px and close from 1px
+ * under their height.
  */
 const HIDDEN_BY_HAND = { ...HIDDEN, height: 1 } as const;
 

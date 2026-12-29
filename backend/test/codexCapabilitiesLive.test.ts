@@ -14,6 +14,8 @@ import type { NormalizedEvent } from '../src/services/chatEvents';
 // model turns. Checks the capabilities probed in .probe/codex on codex 0.165:
 // the auth gate without auth.json, collaboration modes (Plan blocks writes,
 // survives a native resume, Default writes), goals off, steer and cancel.
+// MICHI_CODEX_LIVE_MODEL picks the model; without it the turns run on the
+// catalog's default, which the account may have no quota for.
 const enabled = process.env.MICHI_CODEX_LIVE === '1';
 
 test('real Codex: auth gate, collaboration modes, goals off, steer and cancel through the Michi adapter', {
@@ -48,7 +50,8 @@ test('real Codex: auth gate, collaboration modes, goals off, steer and cancel th
   const runtime = new CodexRuntime({ ...codexAdapterOptions({ host: michiTestHost() }), bridge, mcpSlots: registry });
   const timer = setTimeout(() => { void runtime.shutdown(); }, 400_000);
   const nodeId = `codex-live-${randomUUID()}`;
-  const options = { cwd: directory, workspaceId: 'live', enableFollowUps: false, reasoning: 'low' as const };
+  const model = process.env.MICHI_CODEX_LIVE_MODEL;
+  const options = { cwd: directory, workspaceId: 'live', enableFollowUps: false, reasoning: 'low' as const, ...(model ? { model } : {}) };
   const target = path.join(directory, 'mode-probe.txt');
 
   /** One turn; answers any question by skipping it, runs `onTool` at the first tool call. */

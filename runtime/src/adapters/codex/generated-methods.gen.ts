@@ -80,6 +80,8 @@ import type { ConsumeAccountRateLimitResetCreditParams } from './generated/v2/Co
 import type { ConsumeAccountRateLimitResetCreditResponse } from './generated/v2/ConsumeAccountRateLimitResetCreditResponse';
 import type { ContextCompactedNotification } from './generated/v2/ContextCompactedNotification';
 import type { DeprecationNoticeNotification } from './generated/v2/DeprecationNoticeNotification';
+import type { DismissOrganizationMessageParams } from './generated/v2/DismissOrganizationMessageParams';
+import type { DismissOrganizationMessageResponse } from './generated/v2/DismissOrganizationMessageResponse';
 import type { DynamicToolCallParams } from './generated/v2/DynamicToolCallParams';
 import type { DynamicToolCallResponse } from './generated/v2/DynamicToolCallResponse';
 import type { EnvironmentAddParams } from './generated/v2/EnvironmentAddParams';
@@ -653,6 +655,7 @@ export interface CodexClientRequestMap {
   'account/voiceSettings/read': { params: AccountVoiceSettingsReadParams; result: AccountVoiceSettingsReadResponse };
   'account/voiceSettings/write': { params: AccountVoiceSettingsWriteParams; result: AccountVoiceSettingsWriteResponse };
   'account/workspaceMessages/read': { params: undefined; result: unknown };
+  'account/organizationMessages/dismiss': { params: DismissOrganizationMessageParams; result: DismissOrganizationMessageResponse };
   'account/sendAddCreditsNudgeEmail': { params: SendAddCreditsNudgeEmailParams; result: SendAddCreditsNudgeEmailResponse };
   'feedback/upload': { params: FeedbackUploadParams; result: FeedbackUploadResponse };
   'feedback/save': { params: FeedbackSaveParams; result: FeedbackSaveResponse };

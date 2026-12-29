@@ -17,7 +17,8 @@ test('cold shell and Appearance do not request optional rendering engines', asyn
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
-    if (request.resourceType() === 'script' && /\/MentionEditor[.-]|LegacyHighlightedCode|shiki|mermaid|elk[._-]|katex|editor-tiptap|markdown-code|markdown-streamdown/.test(request.url())) optional.push(request.url());
+    // lib/mermaidDiagram is Michi's own module: it imports Mermaid with the first diagram.
+    if (request.resourceType() === 'script' && /\/MentionEditor[.-]|LegacyHighlightedCode|shiki|mermaid(?!Diagram\.ts)|elk[._-]|katex|editor-tiptap|markdown-code|markdown-streamdown/.test(request.url())) optional.push(request.url());
   });
   await installMockApi(page, { workspaces: [workspace], custom: async route => {
     if (new URL(route.request().url()).pathname === '/api/workspaces/all') await pending;
@@ -72,10 +73,23 @@ test('Map stays usable while its optional layout engine is stalled', async ({ pa
     await page.goto('/');
     await page.locator('.terminal-sidebar [data-sidebar-row="loading-node"]').click();
     await page.keyboard.press('ControlOrMeta+m');
-    await expect(page.locator('[data-map-node="loading-node"]').first()).toBeVisible();
     await expect.poll(() => requested).toBe(true);
+    // The cards wait for their layout, so a tree does not jump as it opens; everything around them works meanwhile.
+    const card = page.locator('[data-map-node="loading-node"]').first();
+    await expect(card).toBeHidden();
+    const views = page.getByRole('tablist', { name: 'Map views' });
+    for (const name of ['Timeline', 'Graph']) {
+      await views.getByRole('tab', { name, exact: true }).click();
+      await expect(views.getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true');
+    }
     await openSettings(page, 'Appearance');
-    await expect(page.getByRole('dialog', { name: 'Settings' }).getByText('Palette', { exact: true })).toBeVisible();
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await expect(settings.getByText('Palette', { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+    await expect(card).toBeHidden();
+    release();
+    await expect(card).toBeVisible();
   } finally { release(); await page.unrouteAll({ behavior: 'wait' }); }
 });
 

@@ -80,13 +80,13 @@ import { prependToDraft } from './composerDraft';
 import {
   LEGACY_STATE_KEY,
   buildStateKey,
-  durableNodePrerequisite,
   readActiveProjectId,
   readInitialHydrated,
   useWorkspacePersistence,
   writeActiveProjectId,
-  type BackendInstalledEntities,
 } from './workspacePersistence';
+import { durableNodePrerequisite } from './workspacePersistenceRows';
+import type { BackendInstalledEntities } from './workspacePersistenceDelta';
 import type { StructureAdoption } from './structureAdoption';
 import { useLazyTreeMessages } from './useLazyTreeMessages';
 import { TreeMessageRequests } from './treeMessageRequests';

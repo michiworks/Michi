@@ -32,8 +32,8 @@
   },
   "scripts": {
     "typecheck": "npm --prefix .. run shared:build && node ../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json",
-    "test": "npm run typecheck && node --require ts-node/register/transpile-only --require ./test/helpers/goldenWriteGuard.cjs --test --test-timeout=30000 --test-concurrency=8 test/*.test.ts",
-    "test:file": "npm --prefix .. run -s shared:build && node --require ts-node/register/transpile-only --require ./test/helpers/goldenWriteGuard.cjs --test --test-timeout=30000 --test-concurrency=4",
+    "test": "npm run typecheck && node --require ../scripts/tsTranspileCached.cjs --require ./test/helpers/goldenWriteGuard.cjs --test --test-timeout=30000 --test-concurrency=8 test/*.test.ts",
+    "test:file": "npm --prefix .. run -s shared:build && node --require ../scripts/tsTranspileCached.cjs --require ./test/helpers/goldenWriteGuard.cjs --test --test-timeout=30000 --test-concurrency=4",
     "build": "npm --prefix .. run shared:build && node scripts/build.mjs",
     "pack:check": "npm run build && node scripts/pack.mjs"
   },

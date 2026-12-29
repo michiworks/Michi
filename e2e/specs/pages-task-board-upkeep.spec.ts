@@ -25,7 +25,7 @@ const suggestion: PageChangeDto = {
   proposalState: 'pending', applicationState: null, createdAt: now - 120_000, resolvedAt: null,
 };
 
-/** The board after an update that added a task, changed one and suggested a change to a third; Undo puts back the board before it. */
+/** The board after an update that added a task, changed one and suggested a change to a third. */
 function seedUpkeep(mock: PagesMockController) {
   mock.databases.set('tasks-seeded', tasks('tasks-seeded', WORKSPACE_ID, [
     row('ship', { task: 'Ship the release', status: 'done' }, 0),
@@ -33,10 +33,6 @@ function seedUpkeep(mock: PagesMockController) {
     row('docs', { task: 'Review the docs', status: 'doing' }, 2),
   ]));
   mock.taskDatabases.set(WORKSPACE_ID, 'tasks-seeded');
-  mock.batchSnapshots.set('batch-upkeep', { databaseId: 'tasks-seeded', before: tasks('tasks-seeded', WORKSPACE_ID, [
-    row('ship', { task: 'Ship the release', status: 'doing' }, 0),
-    row('docs', { task: 'Review the docs', status: 'doing' }, 2),
-  ]) });
   mock.taskActivity.set('tasks-seeded', {
     suggestions: [suggestion],
     marks: [{ rowId: 'notes', kind: 'new', at: now - 120_000 }, { rowId: 'ship', kind: 'updated', at: now - 120_000 }],
@@ -94,8 +90,8 @@ async function drag(page: Page, from: Locator, to: Locator) {
   await page.mouse.up();
 }
 
-test("notes <name> · Pages upkeep's latest update above the board, marks its cards, and undoes it", async ({ page }) => {
-  const { mock, errors } = await openTaskBoard(page);
+test("notes <name> · Pages upkeep's latest update above the board, and marks its cards", async ({ page }) => {
+  const { errors } = await openTaskBoard(page);
   const line = page.locator('.michi-task-upkeep');
   await expect(line).toContainText('Michi · Pages upkeep added 1 task, updated 1 and suggested 1 change');
   await expect(line).toContainText('from “Release check”');
@@ -106,15 +102,8 @@ test("notes <name> · Pages upkeep's latest update above the board, marks its ca
   await expect(taskCard(page, 'Ship the release').locator('[data-mark="updated"]')).toHaveText('Updated');
   await expect(taskCard(page, 'Review the docs').locator('[data-mark="suggestion"]')).toHaveText('Suggestion');
 
-  await line.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(page.getByText('Undid the Pages upkeep update')).toBeVisible();
-  await expect(taskCard(page, 'Write the release notes')).toHaveCount(0);
-  await expect(taskCard(column(page, 'In progress'), 'Ship the release')).toBeVisible();
-  await expect(line).toHaveCount(0);
-  await expect(page.locator('[data-mark="new"], [data-mark="updated"]')).toHaveCount(0);
-  // The suggestion is not part of what Undo puts back: it still waits on its card.
-  await expect(taskCard(page, 'Review the docs').locator('[data-mark="suggestion"]')).toHaveText('Suggestion');
-  expect(mock.writes.some((write) => write.path === '/page-batches/batch-upkeep/revert')).toBe(true);
+  // An upkeep change is kept without its bodies, so nothing offers to undo it (UX-AG-09).
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

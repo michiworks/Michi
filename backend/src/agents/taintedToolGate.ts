@@ -241,7 +241,10 @@ export function taintedMichiToolGate(nodeId: string | null | undefined, toolName
   }
   if (bot && callConsequence({ toolName, input, hostTool: true }).consequence === 'egress') {
     // This must precede mode, session grants, and the ordinary guarded-turn
-    // exception for egress. The host dispatch also runs on Codex.
+    // exception for egress. The host dispatch also runs on Codex, where no
+    // runtime gate asked first; where one did, that one approval answers.
+    const egress = gatedName(toolName);
+    if (egress && nodeId && takeRuntimeToolApproval(nodeId, egress)) return RUN;
     return { kind: 'ask', reason: 'Bot outbound actions require your approval.' };
   }
   const bare = gatedName(toolName);

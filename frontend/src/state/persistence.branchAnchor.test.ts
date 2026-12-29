@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { serializeEdgeRow } from './workspacePersistence';
+import { serializeEdgeRow } from './workspacePersistenceRows';
 import { hydrateBackendWorkspaces } from './chatHydration';
 import type { Project } from './chatTypes';
 

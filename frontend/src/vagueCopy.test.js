@@ -194,7 +194,6 @@ const CODE_COPY = {
   'services/serverAttention.ts': [':node:'],
   'services/attention/policy.ts': ['node:'],
   'state/chatStore.tsx': ['/nodes/'],
-  'state/workspacePersistence.ts': ['node:'],
 };
 
 /** Protocol discriminants, selectors, paths and metric keys keep their stored names. */
@@ -220,8 +219,11 @@ function isTechnicalTerm(node, text, fileName) {
   if (ts.isBinaryExpression(parent) && [
     ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
     ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken,
-    ts.SyntaxKind.InKeyword,
   ].includes(parent.operatorToken.kind)) return true;
+  // A property asked for ('node' in row), and a stored key looked up (held.has of node: and an id).
+  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.InKeyword && parent.left === node) return true;
+  if (ts.isTemplateHead(node) && text === 'node:' && ts.isCallExpression(parent)
+    && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === 'has') return true;
   if (ts.isCaseClause(parent)) return true;
   if (!/^nodes?$/.test(text)) return false;
   if (ts.isArrayLiteralExpression(parent)) {
@@ -368,15 +370,16 @@ describe('the frontend’s button names and failure words', () => {
       "plural(count, 'node'); const title = 'Archived nodes';",
       "<button title='By project'>By project</button>;",
       'const waiting = `${count} waiting on you`; <h3>Nothing is waiting on you</h3>;',
-      "const item = { kind: 'node', id: `node-${id}` }; if (kind === 'node' || 'node' in row) {}",
+      "const item = { kind: 'node', id: `node-${id}` }; if (kind === 'node') {}",
       '<div className="workflow-node" data-kind="node">Node.js setup</div>;',
       "type Kind = 'node'; console.warn('unknown node'); // Archived nodes",
       "const labels = ['nodes']; const label = 'nodes' as const;",
       '<Widget caption="nodes" /><span>node-details</span>;',
       'const query = `&nodes=${ids}`;',
+      "const rows = 'node' in row && held.has(`node:${id}`); toast(`node:${id}`);",
     ].join('\n');
     expect(copyFindings(probe, 'probe.tsx')).toEqual({
-      'call it a chat': ['1: Merge selected nodes', '2: node ·', '3: node', '3: Archived nodes', '9: nodes', '9: nodes', '10: nodes', '10: node-details'],
+      'call it a chat': ['1: Merge selected nodes', '2: node ·', '3: node', '3: Archived nodes', '9: nodes', '9: nodes', '10: nodes', '10: node-details', '12: node:'],
       'call it a workspace': ['4: By project', '4: By project'],
       'say Needs you': ['5: waiting on you', '5: Nothing is waiting on you'],
     });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { jobRowJob, jobRowsShownBy, newestJobRuns, recentKindOf, type JobListing } from './conversationOrigin';
 import { mapNodeRowScalars } from './chatHydration';
-import { serializeNodeRow } from './workspacePersistence';
+import { serializeNodeRow } from './workspacePersistenceRows';
 import { backendEntityId } from '../config/backendIdentity';
 import type { ChatNodeState, Project, Tree } from './chatTypes';
 

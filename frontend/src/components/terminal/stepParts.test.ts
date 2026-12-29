@@ -7,8 +7,8 @@ const MARK: Record<string, StepStatus> = { '-': 'pending', '>': 'in_progress', '
 
 /**
  * A reply from a script: `steps:> a|- b` is a steps call, `run x` and `ask`
- * calls and questions, `think x` a thought, anything else text. Each entry
- * starts a second after the one before.
+ * calls and questions, `script x` a Code Mode script's row, `think x` a thought,
+ * anything else text. Each entry starts a second after the one before.
  */
 function reply(script: string[], over: Partial<Record<number, Partial<ToolCallState>>> = {}) {
   const blocks: AssistantBlock[] = [];
@@ -26,6 +26,7 @@ function reply(script: string[], over: Partial<Record<number, Partial<ToolCallSt
         return { text, status: MARK[step[0]], ...(note ? { note } : {}) };
       }) });
     } else if (line.startsWith('run ')) call('Bash', { command: line.slice(4) });
+    else if (line.startsWith('script ')) call('REPL', { code: line.slice(7), command: line });
     else if (line === 'ask') blocks.push({ id: `b${k}`, kind: 'user-input', requestId: k, section: 'answer', rawOffset: run });
     else if (line.startsWith('think ')) { blocks.push({ id: `b${k}`, kind: 'thinking', rawText: line.slice(6), startedAt: at }); run = 0; }
     else { blocks.push({ id: `b${k}`, kind: 'answer', rawText: line, startedAt: at }); run += line.length; }
@@ -67,6 +68,16 @@ describe('splitSteps', () => {
     expect(before).toEqual(['Let me look.', 'read']);
     expect(rows).toEqual([['a', 'a1', 'A note.', 'a2'], ['b', 'b1']]);
     expect(rest).toEqual(['All done.']);
+  });
+
+  it('puts a script that opened by writing the list with the calls it made after it', () => {
+    const { split, before, rows } = cut(['script 1', 'steps:> a|- b', 'run a1', 'script 2', 'steps:+ a|> b', 'run b1', 'script 3', 'run b2', 'steps:+ a|+ b', 'Done.'])!;
+    expect(before).toEqual([]);
+    expect(rows).toEqual([['a', 'script 1', 'a1'], ['b', 'script 2', 'b1', 'script 3', 'b2']]);
+    expect(split.id, 'the card is named by its steps call').toBe('t1');
+    expect(split.rows[0].steps[0].ms, 'timed from the list').toBe(3000);
+    expect(cut(['script 0', 'run read', 'steps:> a', 'run a1', 'Done.']), 'a script that looked around first stays above')
+      .toMatchObject({ before: ['script 0', 'read'], rows: [['a', 'a1']] });
   });
 
   it('gives steps done together one part: started in one call, or ended without a start', () => {

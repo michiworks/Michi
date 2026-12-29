@@ -710,6 +710,32 @@ describe('AgentRunsRepository', () => {
     assert.deepEqual(runs.listTtlCandidates('owner-a', 'ws-a', 10).map((run) => run.id).sort(), [member.id, parentRun.id].sort());
   });
 
+  test('a Watch keeps its Runs in the order they were delegated, also within one millisecond', () => {
+    getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, minimized, spawned_by_agent, created_at)
+      VALUES ('chat', 'ws-a', 'chat', 'idle', 0, 0, 1);
+      INSERT INTO messages (id, node_id, role, content, seq, created_at) VALUES ('reply', 'chat', 'assistant', '', 0, 1);
+      INSERT INTO turns (turn_id, node_id, assistant_message_id, status, last_seq, started_at, updated_at)
+      VALUES ('turn', 'chat', 'reply', 'active', 0, 1, 1)`);
+    // One clock reading for all, and ids that sort against the order they are made in, as random ones can.
+    let made = 9;
+    const runs = new AgentRunsRepository({ now: () => 1000, createId: (kind) => `${kind}-${made--}` });
+    const delegated = ['first', 'second', 'third'].map((operationId) => runs.createRun({ ...createInput(operationId),
+      invocationMode: AgentRunInvocationMode.Delegated, completionMode: AgentRunCompletionMode.Wait,
+      parentNodeId: 'chat', parentTurnId: 'turn', parentMessageId: 'reply' }).id);
+    assert.deepEqual([...delegated].sort(), [...delegated].reverse());
+
+    assert.deepEqual(runs.listActiveWaitRunsForParentTurn('chat', 'turn').map((run) => run.id), delegated);
+    const parent = { parentRunId: null, parentNodeId: 'chat', parentTurnId: 'turn' };
+    const together = runs.createWatch('owner-a', 'ws-a', delegated, { version: 1, kind: 'all' }, 'wake', parent, 'together');
+    assert.deepEqual(runs.getWatch('owner-a', together.id)?.runIds, delegated);
+    const oneByOne = runs.createWatch('owner-a', 'ws-a', [delegated[0]], { version: 1, kind: 'all' }, 'wake', parent, 'one-by-one');
+    for (const id of delegated.slice(1)) runs.addWatchMembers('owner-a', oneByOne.id, [id]);
+    assert.deepEqual(runs.getWatch('owner-a', oneByOne.id)?.runIds, delegated);
+
+    getDb().exec("UPDATE turns SET status = 'completed', completed_at = 2 WHERE turn_id = 'turn'");
+    assert.deepEqual(runs.listWaitRunsLeftBehindEndedTurns().map((run) => run.id), delegated);
+  });
+
   test('interactions and Watches are durable, unique, owner-scoped, and fire once', () => {
     const runs = repo();
     const created = runs.createRun(createInput());

@@ -84,9 +84,9 @@ async function selectPara(page: Page, index: number) {
 async function addComment(page: Page, index: number, body: string) {
   await selectPara(page, index);
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
-  await page.getByPlaceholder('your reply to this passage…').fill(body);
+  await page.getByRole('textbox', { name: 'Comment', exact: true }).fill(body);
   await page.getByRole('button', { name: 'Save comment' }).click();
-  await expect(page.getByPlaceholder('your reply to this passage…')).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Comment', exact: true })).toHaveCount(0);
 }
 
 const tray = (page: Page) => page.getByRole('group', { name: 'Sent with your message' });
@@ -211,7 +211,7 @@ test('on its way to the bar the pointer crosses a commented line above without o
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 40 });
   expect(await page.evaluate(() => (window as unknown as { cardSeen: boolean }).cardSeen)).toBe(false);
   await comment.click();
-  await expect(page.getByPlaceholder('your reply to this passage…')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Comment', exact: true })).toBeVisible();
 
   // Once the bar is gone the commented line hovers as before.
   await page.keyboard.press('Escape');

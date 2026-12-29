@@ -274,7 +274,7 @@ describe('Agent Run Apply', () => {
     });
   }
 
-  test('assembled retention inspects its configured worktrees and cleans a discarded Run at the next hourly check', async () => {
+  test('assembled retention inspects its configured worktrees and archives a discarded Run at the next hourly check', async () => {
     write(repo, 'draft.txt', 'inherited draft');
     const dirty = await worktreeRun((cwd) => write(cwd, 'output.txt', 'worker output'));
     const untouched = await worktreeRun(() => {});
@@ -285,12 +285,13 @@ describe('Agent Run Apply', () => {
       clock: { now: () => now, setTimeout, clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout) } });
     await assembly.runMaintenance();
     assert.equal(fs.existsSync(untouched.cwd), false);
-    assert.equal(repository.getRun('owner-a', untouched.runId)?.archivedAt, now);
+    assert.equal(repository.getRun('owner-a', untouched.runId)?.archivedAt, 2);
     assert.equal(repository.getRun('owner-a', dirty.runId)?.archivedAt, null);
     assert.equal(fs.readFileSync(path.join(dirty.cwd, 'output.txt'), 'utf8'), 'worker output');
     await actions.discard('owner-a', dirty.runId, request);
     now += 3_600_000;
     await assembly.runMaintenance();
+    assert.equal(fs.existsSync(dirty.cwd), false);
     assert.equal(repository.getRun('owner-a', dirty.runId)?.archivedAt, now);
   });
 
@@ -412,7 +413,8 @@ describe('Agent Run Apply', () => {
     assert.equal(fs.existsSync(cwd), true);
   });
 
-  test('14 worktrees apply into one checkout in effect order; the conflicting one stops and is listed, the rest still apply', async () => {
+  // Some 470 git processes, one after another: 12 s on an idle Mac, past the suite's 30 s limit beside seven other files.
+  test('14 worktrees apply into one checkout in effect order; the conflicting one stops and is listed, the rest still apply', { timeout: 90_000 }, async () => {
     const runs: Array<{ runId: string; cwd: string }> = [];
     for (let index = 0; index < 14; index += 1) {
       runs.push(await worktreeRun((worktree) => {

@@ -37,11 +37,6 @@ function remove(edit: ReplyQuoteEdit, reply: ReplyQuote): void {
   else if (reply.commentId) edit.removeComment(reply.commentId);
 }
 
-const PLACEHOLDER = {
-  comment: 'your reply to this passage…',
-  quote: 'add a note to make it a comment…',
-} as const;
-
 function useFocusAtEnd(ref: React.RefObject<HTMLTextAreaElement | null>) {
   useLayoutEffect(() => {
     const field = ref.current;
@@ -77,7 +72,6 @@ export function ReplyCardEditor({ reply, edit, onDone }: {
         className="t-reply-card-field"
         aria-label={quote ? 'Note on the quote' : 'Comment'}
         value={body}
-        placeholder={PLACEHOLDER[reply.kind]}
         rows={3}
         onChange={(event) => setBody(event.target.value)}
         onKeyDown={(event) => {
@@ -203,7 +197,6 @@ export function ReplyEditSheet({ reply, edit, onClose }: {
           className="sel-actions-term-textarea"
           aria-label={quote ? 'Note on the quote' : 'Comment'}
           value={body}
-          placeholder={PLACEHOLDER[reply.kind]}
           rows={1}
           enterKeyHint="done"
           onChange={(event) => setBody(event.target.value)}

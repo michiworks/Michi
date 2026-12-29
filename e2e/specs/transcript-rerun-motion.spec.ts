@@ -152,7 +152,7 @@ test.describe('a rerun keeps the user bubble', () => {
     const scroller = page.locator('.terminal-pane__transcript');
     await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(800);
     // The pane's own landing counts as its scrolling for 800 ms
-    // (PROGRAMMATIC_SCROLL_WINDOW_MS in TPane.tsx); the reader's wheel comes after it.
+    // (PROGRAMMATIC_SCROLL_WINDOW_MS in usePaneTranscriptScroll.ts); the reader's wheel comes after it.
     await page.waitForTimeout(900);
     await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await scroller.hover();

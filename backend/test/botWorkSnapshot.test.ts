@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { botFixtures } from './helpers/botFixtures';
 import { workTasks } from '../src/services/bots/work/tasks';
 import { workDecisions } from '../src/services/bots/work/decisions';
-import { createWorkSnapshots, setWorkNow } from '../src/services/bots/work/snapshot';
+import { createWorkSnapshots, setWorkNow, workLiveFacts } from '../src/services/bots/work/snapshot';
 import { getDb } from '../src/services/db';
 import { madeFile } from './helpers/workEditFixtures';
 
@@ -53,6 +53,23 @@ test('200 tasks read with a constant number of prepared statements and computed 
     assert.equal(snapshot.tasks.find(t => t.id === root.id)!.state, 'working');
     assert.ok(count <= 8, `prepared ${count} statements for one snapshot`);
   } finally { db.prepare = prepare; }
+});
+
+test('live facts come from the conversations tasks are worked in, not from every conversation', async () => {
+  const own = await open('own'), idle = await open('idle'), talked = await open('talked');
+  const [step] = workTasks.addSteps('alice', talked.id, ['Work']);
+  workTasks.step('alice', talked.id, step.id, { state: 'working' }, 'main-turn');
+  const active = (turn: string, node: string) => getDb().prepare(`INSERT INTO turns(turn_id,node_id,assistant_message_id,status,started_at,updated_at)
+    VALUES(?,?,?,'active',1,1)`).run(turn, node, `a-${turn}`);
+  active('own-turn', own.nodeId!);
+  // A step worked by a turn of another conversation than its task's own.
+  active('main-turn', 'builder-main');
+  const state = new Map(createWorkSnapshots().read('alice').tasks.map(task => [task.id, task.state]));
+  assert.deepEqual([own.id, idle.id, step.id].map(id => state.get(id)), ['working', 'waiting', 'working']);
+  getDb().prepare(`INSERT INTO nodes(id,workspace_id,kind,title,status,minimized,spawned_by_agent,created_at) VALUES('chat','ws','chat','Chat','idle',0,0,1)`).run();
+  active('chat-turn', 'chat');
+  assert.deepEqual([...workLiveFacts.activeTurns('alice')].sort(), ['main-turn', 'own-turn']);
+  assert.equal(workLiveFacts.busyNodes('bob').size, 0);
 });
 
 test('what a task made names its conversation, and the file of an Artifact', async () => {

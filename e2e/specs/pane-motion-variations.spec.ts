@@ -152,6 +152,13 @@ test('closing supports reopen, the last pane, reduced motion and narrow windows'
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',[/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true,bubbles:true,cancelable:true})));
   await settled(page,1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // A phone is never left without a pane: closing the last one opens the tree's root (usePhonePaneLifecycle).
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',[/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true,bubbles:true,cancelable:true})));
+  await settled(page,1);
+  await expect(page.locator('.terminal-dashboard > [data-node-id="root"]')).toHaveCount(1);
+  // On a desktop the last pane closes too.
+  await page.setViewportSize({width:1480,height:1000});
+  await settled(page,1);
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',[/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true,bubbles:true,cancelable:true})));
   await expect(page.locator('.terminal-dashboard')).toHaveCount(0);
 });

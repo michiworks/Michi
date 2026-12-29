@@ -1,6 +1,5 @@
-/* A run's status chip, on the chat's workflow, multi-model and delegation cards
-   and on their Background work cards; each gives it the status's colour and
-   fill. Its time is the UI font's tabular figures (mono is for code and ids). */
+/* The Needs you chip of an approval card, in the chat and on an Agent Run; each
+   gives it the status's colour and fill. */
 .run-chip {
   margin-left: auto;
   display: inline-flex;
@@ -18,17 +17,3 @@
   background: currentColor;
   opacity: 1;
 }
-.run-chip__time {
-  font-size: var(--fs-xs);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-
-.run-chip[data-chip] {
-  box-sizing: border-box;
-  overflow: clip;
-  transition: background-color var(--t-brief) var(--t-ease), color var(--t-brief) var(--t-ease);
-}
-.run-chip__glyph { display: inline-grid; place-items: center; width: var(--fs-sm); flex: none; }
-.run-chip[data-chip] > span { position: relative; }
-.run-chip [data-leaving] { position: absolute; inset-inline-start: 0; }

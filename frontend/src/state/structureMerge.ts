@@ -19,7 +19,7 @@ import {
   type TreeGuardField,
   type WorkspaceGuardField,
 } from './structureAdoption';
-import type { PendingBackendDeletes } from './workspacePersistence';
+import type { PendingBackendDeletes } from './workspacePersistenceDelta';
 
 /**
  * Reconcile re-read workspaces (after a workspace_structure_changed frame)

@@ -2,7 +2,8 @@ import { hydrateBackendWorkspaces } from '../chatHydration';
 import type { ChatNodeState, Project, ProjectEdge } from '../chatTypes';
 import { pickLandingTreeId } from '../conversationVisibility';
 import { SERVER_OWNED_NODE_FIELDS } from '../structureMerge';
-import { serializedEdgeId, type BackendInstalledEntities, type PendingBackendDeletes } from '../workspacePersistence';
+import { serializedEdgeId } from '../edgeIds';
+import type { BackendInstalledEntities, PendingBackendDeletes } from '../workspacePersistenceDelta';
 
 export interface WorkspaceSnapshotMerge {
   projects: Project[];

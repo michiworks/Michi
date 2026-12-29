@@ -987,7 +987,7 @@
 /* ── Runtime & model (ModelPane.tsx) ────────────────────────────── */
 /* API key: whether one is saved, in words beside the buttons. */
 .settings-key-status {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
   margin-right: 8px;
@@ -995,7 +995,6 @@
   font-family: var(--ui-font);
   font-size: var(--fs-md);
   line-height: 1.2;
-  vertical-align: middle;
   white-space: nowrap;
 }
 .settings-key-status[data-tone='ok'] { color: var(--term-digest); }
@@ -1003,7 +1002,7 @@
 .settings-key-status__dot { flex: none; width: 6px; height: 6px; border-radius: var(--ui-radius-pill); background: currentColor; }
 /* The field for a new key, at the buttons' height. */
 .settings-key-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.settings-key-editor > .ui-input { flex: 1 1 220px; width: auto; min-width: 0; min-height: 32px; padding-block: 6px; line-height: 1.2; }
+.settings-key-editor > .ui-input { flex: 1 1 220px; align-self: stretch; width: auto; min-width: 0; padding-block: 6px; line-height: 1.2; }
 .settings-row__note[data-tone='ok'] { color: var(--term-digest); }
 a.settings-row__link { text-decoration: none; }
 /* Narrow: the key's status and actions move under its name. */

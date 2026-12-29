@@ -1,5 +1,5 @@
 {
-  "cliVersion": "0.179.0",
+  "cliVersion": "0.180.0",
   "experimental": true,
   "initializeCapabilities": {
     "experimentalApi": true
@@ -10,9 +10,9 @@
     "codex app-server generate-json-schema --experimental --out <json>"
   ],
   "sha256": {
-    "protocol.schema.json": "895d72fb172077ddbc34df6d64b662844b59ca22e1e7440978e83d53958cbf5b",
+    "protocol.schema.json": "361f85af12e3e9bc0f4246f1cc59ce05f2fad11f6b37f0c232eeb77f485ca4a0",
     "ServerNotification.ts.txt": "9a287c93b6c4a5be09623c936ead8a36fa0cb787256172517befc6cd735f6a68",
     "ServerRequest.ts.txt": "6274decabc5c0e9b09f144efb1795ca8fc1fe52d8afa42ee5988de2d890f935e",
-    "ThreadItem.ts.txt": "c9f5a0230b945c0e3507bc2e8d62dc3d4780fcfdcb079cad5adb10df4e575997"
+    "ThreadItem.ts.txt": "90281f41cc5ea27984279b382dc2ae808dbb2210e67e0a529ea9c237bb2ae0ac"
   }
 }

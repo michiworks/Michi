@@ -756,10 +756,6 @@ export default function SelectionActions({
 
   const composerHeaderLabel = composerMode === 'branch' ? branchWords.header : 'Comment';
   const sourceLabel = getSelectionSourceLabel?.(anchor.context);
-  const composerPlaceholder =
-    composerMode === 'branch'
-      ? 'ask something about this selection…'
-      : 'your reply to this passage…';
 
   const sheet = sheetOpen;
   // Grows from the edge that faces the selection (a dock or sheet: the bottom).
@@ -810,7 +806,6 @@ export default function SelectionActions({
       ref={composerInputRef}
       value={prompt}
       onChange={(e) => setPrompt(e.target.value)}
-      placeholder={composerPlaceholder}
       aria-label={composerHeaderLabel}
       className={styles.textarea}
       rows={1}
@@ -1665,7 +1660,6 @@ const TERMINAL_CSS = `
   font-family: var(--ui-font); font-size: var(--fs-lg);
   color: var(--sel-bar-fg); line-height: 1.5;
 }
-.sel-actions-term-textarea::placeholder { color: var(--sel-bar-muted); }
 .sel-actions-term-bar button:focus-visible, .sel-actions-term-composer button:focus-visible, .file-selection-picker select:focus-visible {
   outline: 2px solid var(--sel-bar-fg); outline-offset: -2px;
 }

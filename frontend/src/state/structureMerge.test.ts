@@ -5,7 +5,7 @@ import type { ChatNodeState, Project } from './chatTypes';
 import { reconcileWorkspaceStructure, type StructureEditGuards, type StructureMergeInput } from './structureMerge';
 import { applyTrashOperation } from './trashOperations';
 import { backendEntityId } from '../config/backendIdentity';
-import { serializedEdgeId } from './workspacePersistence';
+import { serializedEdgeId } from './edgeIds';
 import { outlined } from '../test/structureGuardsStub';
 
 interface RawNode {

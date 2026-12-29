@@ -56,8 +56,10 @@ async function boot(page: Page, palette = 'slate', open = ['target', 'other', 'f
 // Browser mouse selection exercises the real selectionchange/range/portal path.
 async function selectPassage(page: Page, compose = true) {
   const paragraph = page.locator('[data-pane-kind="file"] .prose p').first();
+  // The whole pane, not only the paragraph: with the text against the strip's edge, a press there makes the
+  // browser scroll the strip while the mouse drags, and the last character falls out of the selection.
+  await page.locator('[data-pane-kind="file"]').evaluate((pane) => pane.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   await paragraph.click();
-  await paragraph.scrollIntoViewIfNeeded();
   await paragraph.evaluate(async el => {
     let previous = el.getBoundingClientRect().left;
     let stable = 0;
@@ -102,7 +104,7 @@ test.use({ viewport: { width: 1900, height: 1000 } });
 test('selection keeps its destination and read version through focus drift and reload', async ({ page }) => {
   const sent = await boot(page);
   await selectPassage(page);
-  const input = page.getByPlaceholder('your reply to this passage…');
+  const input = page.getByRole('textbox', { name: 'Comment', exact: true });
   await input.fill('Please tighten this original passage.');
   // The passage stays lit in the comment's tone and stands for the quote.
   await expect(page.locator('.sel-actions-term-highlight-layer[data-tone="comment"]')).toHaveCount(1);
@@ -143,7 +145,7 @@ test('selection keeps its destination and read version through focus drift and r
 for (const action of ['Delete subtree', 'Archive']) test(`${action} destination retains the comment until an explicit same-tree choice`, async ({ page }) => {
   await boot(page);
   await selectPassage(page);
-  const input = page.getByPlaceholder('your reply to this passage…');
+  const input = page.getByRole('textbox', { name: 'Comment', exact: true });
   await input.fill('Keep this comment if its destination disappears.');
   const row = page.locator('[data-sidebar-row="target"]');
   await row.dispatchEvent('contextmenu', { clientX: 160, clientY: 300 });
@@ -168,7 +170,7 @@ for (const action of ['Delete subtree', 'Archive']) test(`${action} destination 
 test('selection comment restores its original identity after Home navigation unmounts the file', async ({ page }) => {
   await boot(page);
   await selectPassage(page);
-  const input = page.getByPlaceholder('your reply to this passage…');
+  const input = page.getByRole('textbox', { name: 'Comment', exact: true });
   await input.fill('Keep this draft while I visit Home.');
   // A real outside mouse down must save/hide the draft before Dashboard unmounts.
   // New chat opens Home (the sidebar has no Home row).

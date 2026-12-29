@@ -407,16 +407,14 @@ test('each first-run block cites the messages it came from, only ones the run re
     }
     assert.fail(`unexpected run: ${run.job.prompt.slice(0, 60)}`);
   };
-  // Maintenance keeps the change's source and target after it drops its undo body.
-  const changeRows = (pageId: string) => getDb().prepare(`
-    SELECT json_extract(block.value, '$.text') AS text, change.source, change.source_node_id AS nodeId
-    FROM page_changes AS change JOIN pages ON pages.id = change.page_id, json_each(pages.blocks) AS block
-    WHERE change.page_id = ? AND json_extract(change.target, '$.blockId') = json_extract(block.value, '$.id')
-    ORDER BY change.seq
-  `).all(pageId) as Array<{ text: string; source: string; nodeId: string | null }>;
-  const sources = (pageId: string): Record<string, any> => Object.fromEntries(
-    changeRows(pageId).map((row) => [row.text, JSON.parse(row.source)]),
-  );
+  // An upkeep change is stored without its bodies (UX-AG-09): the page says what the block it wrote reads.
+  const changes = (pageId: string) => {
+    const texts = new Map(getPage(pageId, OWNER).blocks.map((block) => [block.id, (block as { text?: string }).text]));
+    return (getDb().prepare("SELECT source,source_node_id,json_extract(target,'$.blockId') block_id FROM page_changes WHERE page_id=? ORDER BY seq")
+      .all(pageId) as Array<{ source: string; source_node_id: string | null; block_id: string }>)
+      .map((row) => ({ text: texts.get(row.block_id)!, source: JSON.parse(row.source), nodeId: row.source_node_id }));
+  };
+  const sources = (pageId: string): Record<string, any> => Object.fromEntries(changes(pageId).map((change) => [change.text, change.source]));
   try {
     startSpacesFirstRun(sched, OWNER, now);
     // Completion wakes the owner summary immediately; the model may already
@@ -429,7 +427,7 @@ test('each first-run block cites the messages it came from, only ones the run re
     for (const text of ['no sources', 'fake', 'listed only']) assert.deepEqual([cited[text].evidence, cited[text].read], [[], read], text);
     assert.deepEqual(cited.shipped.read, read);
     // The conversation column names a cited conversation, never the run that only wrote the block.
-    const nodeOf = (text: string) => changeRows(homeOf('ws-a')).find((row) => row.text === text)!.nodeId;
+    const nodeOf = (text: string) => changes(homeOf('ws-a')).find((change) => change.text === text)?.nodeId;
     assert.deepEqual([nodeOf('shipped'), nodeOf('no sources')], [release, null]);
     assert.equal(firstRun!.sourceNotes?.length, 3);
     assert.match(firstRun!.sourceNotes!.join('\n'), /Operation 1: message assistant-404 was not cited \(not a message read_node showed/);

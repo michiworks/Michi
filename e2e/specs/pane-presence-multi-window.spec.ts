@@ -166,7 +166,7 @@ test.describe('pane presence — two windows on one workspace', () => {
     // driven by local React `onMouseEnter` state), which makes a synthetic Playwright hover
     // ordering-sensitive. ⌘W is an equally real, user-reachable close path with none of that
     // hover-timing fragility, and it drives the exact same `closePane` callback either way.
-    await page1.keyboard.press('Meta+w');
+    await page1.keyboard.press('ControlOrMeta+w');
     await expect.poll(() => controller.removeCalls.length).toBeGreaterThanOrEqual(1);
 
     // Real backend semantics (backend/src/services/panePresence.ts's `removePresence`): a

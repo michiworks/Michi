@@ -42,11 +42,19 @@ describe('LongTextSetting in the window', () => {
     expect(saveButton.disabled).toBe(true);
     fireEvent.change(field(), { target: { value: 'Be brief.' } });
     expect(saveButton.disabled).toBe(false);
+    // Focus is on Edit in the commit that takes the field away, not a task later: the observer runs right after that commit.
+    let focusedOnClose: Element | null = null;
+    const closed = new MutationObserver(() => {
+      if (!screen.queryByRole('textbox')) focusedOnClose ??= document.activeElement;
+    });
+    closed.observe(document.body, { childList: true, subtree: true });
     fireEvent.click(saveButton);
     await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    closed.disconnect();
     expect(save).toHaveBeenCalledWith('Be brief.');
     expect(document.querySelector('.settings-row__desc')?.textContent).toBe('Be brief.');
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit your instructions' }));
+    expect(focusedOnClose).toBe(screen.getByRole('button', { name: 'Edit your instructions' }));
+    expect(document.activeElement).toBe(focusedOnClose);
   });
 
   it('Cancel drops what was typed; saving no text clears it, with no Clear button', async () => {

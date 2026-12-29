@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useMemo, useState } from 'react';
 import { cachedHighlight, highlightInSlices, type HighlightResult, type ThemePair } from '../shikiCodePlugin';
-import { tokenStyle } from '../LegacyHighlightedCode';
+import { tokenStyle } from '../codeTokenStyle';
 
 type TokenLine = HighlightResult['tokens'][number];
 

@@ -8,7 +8,7 @@ import {
   MIN_COMMANDS_PER_BATCH,
   smallerCommandLimit,
 } from './workspaceCommandBatches';
-import { buildExplicitWorkspaceCommands, accumulateWorkspaceDirtyDelta, emptyWorkspaceDirtyDelta } from './workspacePersistence';
+import { buildExplicitWorkspaceCommands, accumulateWorkspaceDirtyDelta, emptyWorkspaceDirtyDelta } from './workspacePersistenceDelta';
 import type { ChatNodeState, Project } from './chatTypes';
 
 const WS = 'ws-big';

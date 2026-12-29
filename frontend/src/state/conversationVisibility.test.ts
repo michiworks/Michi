@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mapNodeRowScalars } from './chatHydration';
 import { isBlankBranch, isListedThread, isVisibleConversationNode, pickLandingTreeId } from './conversationVisibility';
 import landingCases from '../../../backend/test/fixtures/landingTree/cases.json';
-import { serializeNodeRow } from './workspacePersistence';
+import { serializeNodeRow } from './workspacePersistenceRows';
 import type { ChatNodeState, Project } from './chatTypes';
 
 describe('page helper visibility metadata', () => {

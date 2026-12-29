@@ -600,7 +600,7 @@ describe('SelectionActions', () => {
     expect(composer).toBe(bar);
     expect(composer?.classList.contains('sel-actions-term-composer')).toBe(true);
 
-    const textarea = screen.getByPlaceholderText(/your reply/i) as HTMLTextAreaElement;
+    const textarea = screen.getByRole('textbox', { name: 'Comment' }) as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'my reply body' } });
     fireEvent.keyDown(textarea, { key: 'Enter' });
 
@@ -707,7 +707,7 @@ describe('SelectionActions', () => {
     fireEvent.mouseDown(branchOpenButton);
     fireEvent.click(branchOpenButton);
 
-    const textarea = screen.getByPlaceholderText(/ask something/i) as HTMLTextAreaElement;
+    const textarea = screen.getByRole('textbox', { name: 'Branch from selection' }) as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'why does this work?' } });
 
     const branchSubmitBtn = screen.getByRole('button', { name: /^Branch/ });

@@ -382,7 +382,7 @@ describe('Codex MCP isolation in ordinary threads', () => {
     for (let i = 0; i < 100 && !server.find('thread/start', (p) => p.ephemeral); i += 1) await tick();
     const title = server.find('thread/start', (p) => p.ephemeral);
     assert.ok(title, 'title thread started');
-    assert.deepEqual(title.params.config, { features: { goals: false }, mcp_servers: { 'docs-server': { enabled: false } } });
+    assert.deepEqual(title.params.config, { features: { goals: false, plugins: false, apps: false }, mcp_servers: { 'docs-server': { enabled: false } } });
     server.emit(chat.threadId, 'turn/completed', { turn: { id: server.turnId(chat.threadId), status: 'completed' } });
     await turn.done;
   });

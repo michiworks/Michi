@@ -14,10 +14,10 @@
     "typecheck:scripts": "npm --prefix .. run shared:build && node ../node_modules/typescript/bin/tsc -p scripts/tsconfig.json",
     "typecheck:tests": "npm --prefix .. run shared:build && node ../node_modules/typescript/bin/tsc -p tsconfig.test.json",
     "test": "npm run typecheck:tests && npm run test:raw --",
-    "test:raw": "node --require ts-node/register/transpile-only --require ./test/helpers/isolateUserDirs.cjs --test --test-timeout=30000 --test-concurrency=8 test/*.test.ts",
+    "test:raw": "node --require ../scripts/tsTranspileCached.cjs --require ./test/helpers/isolateUserDirs.cjs --test --test-timeout=30000 --test-concurrency=8 test/*.test.ts",
     "test:codex-contract": "npm --prefix .. run shared:build && node --require ts-node/register --require ./test/helpers/isolateUserDirs.cjs --test --test-timeout=30000 test/codexContract.test.ts",
     "test:codex-contract:mutations": "npm --prefix .. run shared:build && node scripts/codex-contract-mutations.mjs",
-    "test:file": "node --require ts-node/register/transpile-only --require ./test/helpers/isolateUserDirs.cjs --test --test-timeout=30000 --test-concurrency=4",
+    "test:file": "node --require ../scripts/tsTranspileCached.cjs --require ./test/helpers/isolateUserDirs.cjs --test --test-timeout=30000 --test-concurrency=4",
     "codex:contract:generate": "node scripts/codex-contract-baseline.mjs",
     "codex:contract:check": "node scripts/codex-contract-baseline.mjs --check"
   },

@@ -581,8 +581,9 @@ export default function TerminalShell() {
   }, []);
 
   // Capture commands survive widgets that stop bubbling, including the
-  // desktop bridge's replay of keys from browser panes and iframes.
-  useEffect(() => {
+  // desktop bridge's replay of keys from browser panes and iframes. A layout
+  // effect, as the other key listener below: once the shell is on screen, its keys work.
+  React.useLayoutEffect(() => {
     const onChord = (e: KeyboardEvent) => {
       if (remoteAuthenticationOpen || remoteRecoveryOpen) return;
       dispatchShellCommand(e, keymap, document.activeElement, 'capture', {
@@ -597,11 +598,11 @@ export default function TerminalShell() {
     window.addEventListener('keydown', onChord, true);
     return () => window.removeEventListener('keydown', onChord, true);
   }, [hydrated, keymap, remoteAuthenticationOpen, remoteRecoveryOpen, settingsOpen]);
-  useEffect(() => getElectron()?.onShellShortcut?.(replayShellChord), []);
+  React.useLayoutEffect(() => getElectron()?.onShellShortcut?.(replayShellChord), []);
 
   // ⌘T's New pane lands in the active workspace; the assistant's is hidden.
   const newPaneOpens = !!activeProject && !isSystemWorkspace(activeProject);
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (remoteAuthenticationOpen || remoteRecoveryOpen || settingsOpen) return;
       const focus = document.activeElement;
