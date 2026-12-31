@@ -23,6 +23,14 @@ test('each role is told of the tools it has, and of no other', () => {
   assert.doesNotMatch(botInstructions({ name: 'Builder', charter: ' ' }, 'main'), /What you look after/);
 });
 
+test('a role that makes files is told to save them, and may; the main conversation makes none', () => {
+  for (const role of ['main', 'task', 'routine'] as const) {
+    const told = /\bsave_artifact\b/.test(botInstructions({ name: 'Builder', charter: '' }, role));
+    assert.equal(told, role !== 'main', role);
+    assert.equal(botToolAllowed('save_artifact', { role } as WorkCaller), told, role);
+  }
+});
+
 test('a Bot seeds its conversations with its runtime, permission, instructions and a closed catalog for the main one', async () => {
   getDb().prepare("UPDATE bots SET permission_tier='yolo',role_text='Build small changes' WHERE id='builder'").run();
   const main = botSessionBinding('builder-main', 'alice')!;

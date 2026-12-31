@@ -1,29 +1,23 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { WORK_LIMITS, suggestionsOf, taskGroups, taskMap, topTask, type BotsSnapshot, type WorkSuggestion, type WorkTaskDto } from 'michi-shared';
 import { toast } from 'sonner';
-import { entityConnectionId } from '../../../../config/backendIdentity';
 import { useNow } from '../../../../hooks/useNow';
 import { isImeComposing } from '../../../../lib/ime';
-import { botRouteZoomed, dispatchBotRoute, useBotRoute } from '../../../../state/bots/botRoute';
-import { useBotRoutines, useWorkStatus } from '../../../../state/bots/workHooks';
-import { reloadWork, workActions } from '../../../../state/bots/workStore';
+import { botRouteZoomed, dispatchBotRoute, useBotRoute, type BotSidePage } from '../../../../state/bots/botRoute';
+import { useRoutinesOf } from '../../../../state/bots/workHooks';
+import { workActions } from '../../../../state/bots/workStore';
 import { recordUndo } from '../../../../state/undoStack';
 import { Button } from '../../../ui/controls';
-import { SkeletonList } from '../../../ui/Loading';
 import { HoverTip } from '../../../ui/Popover';
 import { ArrowUpIcon, ChevronRightIcon, ClockIcon, CloseIcon, IdeaIcon, ListChecksIcon, PlusIcon, TurningChevronRightIcon } from '../../icons';
-import { SideCaption } from '../SideCaption';
-import { routineForCard, runsLine } from './BotRoutineCard';
 import { BotFace } from './BotFace';
-import { MadeRow } from './MadeRow';
+import { RoutineRow } from './RoutineRow';
 import { TaskListRow } from './TaskListRow';
 import { questionsOf, subtree, botOf, type DecisionAnswer } from './taskStepsView';
 import { answerQuestion, reasonOf } from './taskTalk';
 import { useWorkSnapshot } from './useWorkSnapshot';
 import './botSurface.css';
 import './botTasks.css';
-
-type Tab = 'all' | 'scheduled';
 
 const flip = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => {
   const next = new Set(set);
@@ -33,22 +27,32 @@ const flip = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => {
 const openQuestions = (snapshot: BotsSnapshot, task: WorkTaskDto) =>
   (task.outcome ? [] : questionsOf(snapshot, subtree(snapshot.tasks, task.id)).filter((one) => one.status === 'open'));
 
+/** The page that shows a task: its top task's; a part another Bot handed over opens it at that part. */
+export function taskPageOf(tasks: readonly WorkTaskDto[], id: string, stepId: string | null = null): BotSidePage & { kind: 'task' } {
+  const top = topTask(taskMap(tasks), id)?.id ?? id;
+  return { kind: 'task', taskId: top, stepId: stepId ?? (top === id ? null : id) };
+}
+
+/** Whether a list in a Bot's details shows every Bot's. */
+export function EveryBot({ every, onEvery }: { every: boolean; onEvery: (every: boolean) => void }) {
+  return <button type="button" className="bot-tasks__every" aria-pressed={every} onClick={() => onEvery(!every)}>Every Bot</button>;
+}
+
 /**
  * Every task of a Bot in one list (owner 2026-12-24): what needs its person
- * first, answered here; what goes on; what the Bot suggests; what it made and
- * finished. A row opens the task in this same column, with Back to the list.
+ * first, answered here; what goes on; what the Bot suggests; what runs on a
+ * schedule; what is finished. A row opens the task in this same column, with
+ * Back to the list.
  */
-export function BotTasksView({ botId }: { botId: string }) {
+export function BotTasksView({ botId, every, onEvery }: { botId: string; every: boolean; onEvery: (every: boolean) => void }) {
   const live = useWorkSnapshot();
-  const status = useWorkStatus(botId);
   const at = useNow(60_000);
   const route = useBotRoute();
   const root = useRef<HTMLElement>(null);
-  const [tab, setTab] = useState<Tab>('all');
-  const [every, setEvery] = useState(false);
   const [done, setDone] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [ideaId, setIdeaId] = useState<string | null>(null);
+  const [routineIds, setRoutineIds] = useState<ReadonlySet<string>>(new Set());
   const [questionId, setQuestionId] = useState<string | null>(null);
   // The store shows an answer at once (workOptimistic.ts). Here the list stays until it is taken, to say so when it was not.
   const [held, setHeld] = useState<BotsSnapshot | null>(null);
@@ -57,7 +61,9 @@ export function BotTasksView({ botId }: { botId: string }) {
   const scope = every ? null : botId;
   const groups = taskGroups(snapshot, scope);
   const ideas = suggestionsOf(snapshot, scope, at);
-  const made = snapshot.made.filter((page) => every || page.botId === botId);
+  const scheduled = useRoutinesOf(every ? snapshot.bots.map((bot) => bot.id) : [botId]);
+  const routines = scheduled.flatMap((one) => one.routines.map((routine) => ({ botId: one.botId, routine })));
+  const unread = scheduled.some((one) => one.status === 'error' && !one.routines.length);
   const beside = botRouteZoomed(route) ? route.side.find((page) => page.kind === 'task') : undefined;
 
   // What was pressed went away with its row: the keyboard goes on from the question now open, or from the list.
@@ -79,9 +85,11 @@ export function BotTasksView({ botId }: { botId: string }) {
     setQuestionId((now) => (now === decisionId ? waiting[0]?.id ?? null : now));
   };
   const openTask = (id: string, stepId: string | null = null) => {
-    // The page is a top task's; a part another Bot handed over opens it at that part.
-    const top = topTask(taskMap(snapshot.tasks), id)?.id ?? id;
-    dispatchBotRoute({ type: 'pick', page: { kind: 'task', taskId: top, stepId: stepId ?? (top === id ? null : id) } });
+    dispatchBotRoute({ type: 'pick', page: taskPageOf(snapshot.tasks, id, stepId) });
+  };
+  const showRoutine = (id: string) => {
+    setRoutineIds((was) => new Set(was).add(id));
+    root.current?.querySelector(`[data-routine="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
   };
   const start = async (id: string) => {
     acted.current = true;
@@ -97,18 +105,6 @@ export function BotTasksView({ botId }: { botId: string }) {
       if (kept) throw new Error(kept);
     } });
   };
-  const zoom = (on: boolean) => {
-    dispatchBotRoute({ type: 'zoom', on });
-    if (!on) { dispatchBotRoute({ type: 'tasks' }); return; }
-    // Beside the list there is room for a task: the first one that needs its person, or goes on.
-    const first = [...groups.needs_you, ...groups.working, ...groups.waiting][0];
-    if (route.side.length === 1 && first) openTask(first.id);
-  };
-  const close = () => {
-    dispatchBotRoute({ type: 'zoom', on: false });
-    dispatchBotRoute({ type: 'close' });
-  };
-
   const face = (id: string) => {
     const bot = botOf(snapshot.bots, id);
     return every && <span className="bot-tasks__face"><BotFace seed={bot.seed} hue={bot.hue} builtin={bot.builtin} size={17} /><span className="sr-only">, {bot.name}</span></span>;
@@ -121,49 +117,38 @@ export function BotTasksView({ botId }: { botId: string }) {
       onOpenConversation={(nodeId) => dispatchBotRoute({ type: 'pick', page: { kind: 'conversation', nodeId } })} />
   );
   const list = (name: string, tasks: readonly WorkTaskDto[]) => tasks.length > 0 && <Group name={name} count={tasks.length}>{tasks.map(row)}</Group>;
-  const empty = every && !Object.values(groups).some((tasks) => tasks.length) && !ideas.length && !made.length;
+  const empty = every && !Object.values(groups).some((tasks) => tasks.length) && !ideas.length && !routines.length && !unread;
 
   return (
-    <section ref={root} tabIndex={-1} className="bot-tasks" aria-label="Tasks">
-      <SideCaption title="Tasks" onZoom={zoom} onClose={close} />
-      <div className="bot-tasks__tabs">
-        {(['all', 'scheduled'] as const).map((id) => (
-          <button key={id} type="button" className="bot-tasks__tab" aria-pressed={tab === id} onClick={() => setTab(id)}>{id === 'all' ? 'All' : 'Scheduled'}</button>
-        ))}
-        <button type="button" className="bot-tasks__tab bot-tasks__every" aria-pressed={every} onClick={() => setEvery(!every)}>Every Bot</button>
+    <section ref={root} tabIndex={-1} className="bot-tasks">
+      <div className="bot-tasks__top">
+        {!every && <AddTask botId={botId} />}
+        <EveryBot every={every} onEvery={onEvery} />
       </div>
       <div className="bot-tasks__scroll term-scrollbar">
-        {!snapshot.bots.some((bot) => entityConnectionId(bot.id) === entityConnectionId(botId)) ? (
-          status === 'error' ? <p className="bot-tasks__empty" role="alert">Couldn’t load tasks. <Button size="sm" onClick={() => { void reloadWork(); }}>Retry</Button></p>
-            : <SkeletonList label="Loading tasks…" onRetry={() => { void reloadWork(); }} />
-        ) : tab === 'scheduled' ? <Scheduled key={scope ?? ''} botIds={every ? snapshot.bots.map((bot) => bot.id) : [botId]} face={face} /> : (
-          <>
-            {!every && <AddTask botId={botId} />}
-            {list('Needs you', groups.needs_you)}
-            {list('Working', groups.working)}
-            {list('Waiting', groups.waiting)}
-            {ideas.length > 0 && (
-              <Group name="Suggested" count={ideas.length}>
-                {ideas.map((idea) => (
-                  <Suggestion key={idea.id} idea={idea} face={face(idea.botId)} open={ideaId === idea.id} onToggle={() => setIdeaId(ideaId === idea.id ? null : idea.id)}
-                    onStart={() => void start(idea.id)} onDismiss={() => void dismiss(idea.id)}
-                    onOpenSource={() => (idea.from.kind === 'task' ? openTask(idea.from.id) : setTab('scheduled'))} />
-                ))}
-              </Group>
-            )}
-            {made.length > 0 && (
-              <Group name="Made" count={made.length}>
-                <div className="bot-tasks__made">
-                  {made.map(({ id, title, botId: by }) => (
-                    <MadeRow key={id} item={{ id, title, ...(every && { line: botOf(snapshot.bots, by).name }) }} onOpen={() => dispatchBotRoute({ type: 'pick', page: { kind: 'made', pageId: id } })} />
-                  ))}
-                </div>
-              </Group>
-            )}
-            {groups.done.length > 0 && <Group name="Done" count={groups.done.length} open={done} onToggle={() => setDone(!done)}>{groups.done.map(row)}</Group>}
-            {empty && <p className="bot-tasks__empty">No tasks yet.</p>}
-          </>
+        {list('Needs you', groups.needs_you)}
+        {list('Working', groups.working)}
+        {list('Waiting', groups.waiting)}
+        {ideas.length > 0 && (
+          <Group name="Suggested" count={ideas.length}>
+            {ideas.map((idea) => (
+              <Suggestion key={idea.id} idea={idea} face={face(idea.botId)} open={ideaId === idea.id} onToggle={() => setIdeaId(ideaId === idea.id ? null : idea.id)}
+                onStart={() => void start(idea.id)} onDismiss={() => void dismiss(idea.id)}
+                onOpenSource={() => (idea.from.kind === 'task' ? openTask(idea.from.id) : showRoutine(idea.from.id))} />
+            ))}
+          </Group>
         )}
+        {(routines.length > 0 || unread) && (
+          <Group name="Scheduled" count={routines.length}>
+            {routines.map(({ botId: by, routine }) => (
+              <RoutineRow key={`${by}/${routine.jobId}`} botId={by} routine={routine} face={face(by)} open={routineIds.has(routine.jobId)}
+                onToggle={() => setRoutineIds((was) => flip(was, routine.jobId))} />
+            ))}
+            {unread && <p className="bot-tasks__note" role="alert">Couldn’t load what is scheduled.</p>}
+          </Group>
+        )}
+        {groups.done.length > 0 && <Group name="Done" count={groups.done.length} open={done} onToggle={() => setDone(!done)}>{groups.done.map(row)}</Group>}
+        {empty && <p className="bot-tasks__empty">No tasks yet.</p>}
       </div>
     </section>
   );
@@ -236,27 +221,4 @@ function Suggestion({ idea, face, open, onToggle, onStart, onDismiss, onOpenSour
       )}
     </div>
   );
-}
-
-/** The routines, a row each: when it runs, what it last said and how its runs went. They are changed on their Bot's page. */
-function Scheduled({ botIds, face }: { botIds: readonly string[]; face: (botId: string) => ReactNode }) {
-  return <div className="bot-tasks__routines">{botIds.map((id) => <Routines key={id} botId={id} face={face(id)} alone={botIds.length === 1} />)}<p className="bot-tasks__empty">Nothing scheduled.</p></div>;
-}
-
-function Routines({ botId, face, alone }: { botId: string; face: ReactNode; alone: boolean }) {
-  const { status, routines } = useBotRoutines(botId);
-  if (!routines.length && status === 'error') return <p className="bot-tasks__note" role="alert">Couldn’t load what is scheduled.</p>;
-  if (!routines.length && status === 'loading') return alone ? <SkeletonList label="Loading…" /> : <span hidden />;
-  return routines.map((one) => {
-    const { runs } = routineForCard(one);
-    return (
-      <article key={one.jobId} className="bot-tasks__routine" aria-label={one.name}>
-        <ClockIcon size="lg" />
-        <h3 className="bot-tasks__name"><span>{one.name}</span>{face}</h3>
-        <span className="bot-tasks__runs" role="img" aria-label={runsLine(runs)}>{runs.map((run) => <i key={run.id} data-outcome={run.outcome} />)}</span>
-        <p className="bot-tasks__line">{one.enabled ? one.schedule : `Paused · ${one.schedule}`}</p>
-        {one.said && <p className="bot-tasks__line" data-said="">{one.said}</p>}
-      </article>
-    );
-  });
 }

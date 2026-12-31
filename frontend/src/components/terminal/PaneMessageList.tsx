@@ -138,11 +138,15 @@ export function isFreshMessage(createdAt: number | undefined, listMountedAt: num
   return createdAt !== undefined && createdAt >= listMountedAt && isFresh(createdAt, now);
 }
 
-/** The usage line a finished reply shows, from its own or the node's summary. */
-function replyUsageInfo(node: ChatNodeState, i: number): TurnUsageInfo | undefined {
+/**
+ * The usage line a finished reply shows, from its own or the node's summary.
+ * `hidden` keeps only the duration, which times the reply's end and its Work.
+ */
+function replyUsageInfo(node: ChatNodeState, i: number, hidden = false): TurnUsageInfo | undefined {
   const m = node.messages[i];
   const usage = m.usageSummary ?? (i === node.messages.length - 1 ? node.usageSummary : undefined);
   if (m.role === 'user' || m.streaming || !usage) return undefined;
+  if (hidden) return { durationMs: usage.turnDurationMs };
   if (usage.source === 'unverifiable' || (!usage.charge && usageIsUnverifiable(usage.source, usage.totalCredits))) {
     return { durationMs: usage.turnDurationMs, unverifiable: true };
   }
@@ -192,6 +196,7 @@ function sameEntries(merged: readonly SubagentInfo[], base: readonly SubagentInf
 interface PaneMessageListProps {
   node: ChatNodeState;
   messageTimes?: PaneCapabilities['messageTimes'];
+  usage?: PaneCapabilities['usage'];
   /** 'shown': no turn folds into "Talked with …". */
   threadTurns?: PaneCapabilities['threadTurns'];
   /** How a reply is made is left out (PaneCapabilities `process`). */
@@ -287,6 +292,7 @@ function MessageTimeDivider({ createdAt }: { createdAt: number }) {
 function PaneMessageListInner({
   node: liveNode,
   messageTimes = 'actions',
+  usage = 'shown',
   threadTurns = 'folded',
   quiet = false,
   mountFrom = 0,
@@ -383,7 +389,7 @@ function PaneMessageListInner({
     () => sameChatQuoteOrigins(node.nodeId, messages, replyQuotes),
     [node.nodeId, messages, replyQuotes],
   );
-  // Background agents, the Runs the turn did not wait for among them, as one card under the newest reply that reports them.
+  // The agents at work, waited for or not, as one card under the newest reply that reports any.
   const inlineSubagents = React.useMemo(() => inlineSubagentRoster(node, runRoster), [node, runRoster]);
   // Workflow runs this chat launched, attached to the message whose tool
   // call launched them. A run without a known launcher goes to the last
@@ -790,8 +796,8 @@ function PaneMessageListInner({
             showSteps={prefs.enableSteps}
             density={messageDensity(prefs.sidebarDensity)}
             usageInfo={endsRun
-              ? mergeRunUsage(runParts!.map((_, k) => replyUsageInfo(node, run.start + k)))
-              : replyUsageInfo(node, i)}
+              ? mergeRunUsage(runParts!.map((_, k) => replyUsageInfo(node, run.start + k, usage === 'hidden')))
+              : replyUsageInfo(node, i, usage === 'hidden')}
             retries={endsRun && !isErrorTail ? throttledRetriesIn(node.messages, run.start, i) : 0}
             subagents={quiet ? undefined : roster}
             runtimeId={node.runtimeId}
@@ -1032,6 +1038,7 @@ function sameNodeToList(prev: ChatNodeState, next: ChatNodeState): boolean {
 export const PaneMessageList = React.memo(PaneMessageListInner, (prev, next) =>
   sameNodeToList(prev.node, next.node) &&
   (prev.messageTimes ?? 'actions') === (next.messageTimes ?? 'actions') &&
+  prev.usage === next.usage &&
   prev.threadTurns === next.threadTurns &&
   prev.unreadFrom === next.unreadFrom &&
   (prev.mountFrom ?? 0) === (next.mountFrom ?? 0) &&

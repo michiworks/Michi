@@ -53,6 +53,7 @@ import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { log } from '../logger';
 import type { ScheduledJobEventBus } from './events';
 import type { ScheduledRunPolicy } from './runPolicy';
+import { continuedRun } from './runContinuation';
 import { isSkipNote, lateNote, skipNote, SKIP_REASONS, stopIsNotJobFailure } from './runNotes';
 import {
   toJobDto,
@@ -241,7 +242,7 @@ function readablePlanTurns(plan: MaintenancePlan, feed: ConversationUpdates, unr
 
 /** A run as the API gives it; `schedule` (its job's) gives a late run its lateNote. */
 function summaryOf(record: ScheduledJobRunRecord, schedule?: ScheduledJobSchedule): ScheduledJobRunDto {
-  const dto = toRunDto(record);
+  const dto = continuedRun(toRunDto(record), record.continuedByTurnId);
   const late = schedule ? lateNote(record, schedule) : null;
   return late ? { ...dto, lateNote: late } : dto;
 }

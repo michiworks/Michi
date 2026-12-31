@@ -4,29 +4,37 @@
    under way, and one that waits, is filled as a seat is (Seat.css). Every
    step's words start under that line's own. */
 
-.steps-card { position: relative; isolation: isolate; }
-.steps-card[data-open] { margin-block: 20px 24px; }
-/* The ground, around the line and the steps. Opaque, as a stuck head must be (below). */
-.steps-card[data-open] > .steps-card__run::before {
+.steps-card { position: relative; isolation: isolate; margin-top: 20px; }
+.steps-card[data-open] { margin-bottom: 24px; }
+/* The title keeps the same inset when the ground opens beneath it. */
+.steps-card > .steps-card__run { --agent-line-hang: 0px; margin-inline: 8px; }
+/* The ground. Opaque, as a stuck head must be (below). It fades as the card shuts, while its edge rides up with the
+   work (useLineDrawer). */
+.steps-card > .steps-card__run::before {
   content: '';
   position: absolute;
-  inset: -4px -8px -8px calc(-1 * var(--agent-line-hang) - 8px);
+  inset: -4px -8px -8px;
   z-index: -1;
   border-radius: var(--ui-radius);
   background: var(--term-alt);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-collapse) linear;
 }
-/* The rows measure the card, so they and its line move their mark inline at the same width. */
+.steps-card[data-open] > .steps-card__run::before { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .steps-card > .steps-card__run::before { transition: none; }
+}
+/* Nothing under the line hangs, also while the card shuts; the rows measure the card. */
+.steps-card__run > .agent-line-body, .steps-card__run .agent-line-run { --agent-line-hang: 0px; }
 .steps-card__run .agent-line-run { container-type: normal; }
-@container (max-width: 560px) {
-  .steps-card__cover, .steps-card__heads, .steps-card__work, .steps-card__remark { --agent-line-hang: 0px; }
-}
 
 /* An opened step's rows stay in view while its work is read, right under the
    pane's top fade (a sticky offset counts from inside the pane's padding).
    They are as wide as the ground and painted like it, so the work that scrolls
    under them shows on neither side of a filled step. */
 .steps-card__heads {
-  margin: 0 -8px 0 calc(-1 * var(--agent-line-hang) - 8px);
+  margin: 0 -8px;
   padding: 0 12px;
   background: var(--term-alt);
 }
@@ -36,7 +44,7 @@
 .steps-card__part { position: relative; }
 .steps-card__cover {
   position: absolute;
-  inset: 0 -8px 0 calc(-1 * var(--agent-line-hang) - 8px);
+  inset: 0 -8px;
   z-index: 1;
   pointer-events: none;
 }
@@ -54,30 +62,37 @@
 .work-row.steps-card__step:is([data-mark='running'], [data-mark='waiting']) { margin-block: 3px 5px; padding-block: 9px; background: var(--term-field); }
 .work-row.steps-card__step[data-mark='waiting'] { background: var(--term-waiting-f); }
 .work-row.steps-card__step:is([data-mark='running'], [data-mark='waiting']) .work-row__text { font-weight: 500; }
+/* Opening a row moves none of it: its words keep their weight, so they wrap the same, and on touch, where a lone
+   line is centred in the row's height, the first line stands as high with a second one under it. */
+.work-row.steps-card__step:not([data-mark='running'], [data-mark='waiting']) .work-row__text { font-weight: 400; }
+@media (pointer: coarse) {
+  .work-row.steps-card__step:is([data-mark='running'], [data-mark='waiting']) { padding-block: 12px; }
+}
 @media (hover: hover) {
   button.work-row.steps-card__step[data-mark='running']:hover { background: color-mix(in srgb, var(--term-fg) 4%, var(--term-field)); }
   button.work-row.steps-card__step[data-mark='waiting']:hover { background: color-mix(in srgb, var(--term-waiting) 8%, var(--term-waiting-f)); }
 }
-/* What came before the steps: its glyph under the line's, its words under the line's words. */
-.work-row.steps-card__step--before {
-  grid-template-columns: 16px minmax(0, 1fr) auto 12px;
-  width: calc(100% + 8px);
-  margin-left: -8px;
-  padding-inline: 4px 0;
-  color: var(--term-muted);
-  font-size: var(--fs-lg);
-}
-@media (hover: hover) and (pointer: fine) {
-  .steps-card__step--before .work-row__chev { opacity: 0; transition: opacity var(--t-soft) ease-out; }
-  .steps-card__step--before:is(:hover, :focus-visible) .work-row__chev { opacity: 1; }
-}
+/* What came before the steps: a row as theirs, quieter and with no mark. */
+.work-row.steps-card__step--before { color: var(--term-muted); }
+/* What failed in a step, before its time. */
+.steps-card__frag:not(:last-child) { margin-right: 10px; }
 
 /* The work of an opened step: under its words, and ending under its mark. */
 .steps-card__work { padding: 0 16px 8px 24px; }
+/* Its list hangs from no line and shows five rows, three on a phone, also with a call open; the rest scrolls
+   inside. A scrollbar that takes room has it from the start, so no row gets narrower as the list outgrows its box. */
+.steps-card__work > .agent-line-stepbox {
+  --agent-line-steps-cap: min(calc(5 * var(--agent-line-step-pitch)), 26dvh);
+  padding: 0;
+}
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .steps-card__work > .agent-line-stepbox { --agent-line-steps-cap: min(calc(3 * var(--agent-line-step-pitch)), 23dvh); }
+}
+.steps-card__work > .agent-line-stepbox::before { content: none; }
+.steps-card__work > .agent-line-stepbox > .agent-line-steps-scroll { scrollbar-gutter: stable; }
 .steps-card__remark {
   --message-body-size: max(12px, calc(var(--message-body-size-base, 16px) * 0.875));
   --message-body-leading: 1.57;
-  margin-left: calc(-1 * var(--agent-line-hang));
   padding: 4px 0 6px;
   color: var(--term-fg);
 }

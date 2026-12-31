@@ -98,7 +98,7 @@ describe('TaskPage', () => {
     ];
     const { onOpenMade, show } = page(snapshot(), { made });
     // While it works, what it made is there and the steps stay.
-    expect(row(/New Year plan/).textContent).toBe('New Year planHTML');
+    expect(within(screen.getByRole('group', { name: 'Artifacts' })).getByText('HTML · Updated just now')).toBeTruthy();
     expect(screen.getByRole('list', { name: 'Steps' })).toBeTruthy();
 
     const done = { outcome: 'done' as const, result: 'Everything is booked.', answer: '**All booked.** See [the fare](https://fares.example/1).' };
@@ -118,6 +118,19 @@ describe('TaskPage', () => {
     show(snapshot({ home: { ...done, outcome: null } }));
     expect(screen.queryByText('All booked.')).toBeNull();
     expect(screen.getByRole('list', { name: 'Steps' })).toBeTruthy();
+  });
+
+  it('shows the newest thing it made that can be shown, large, then two rows and how many more', () => {
+    const made = ['deck.pdf', 'plan.html', 'a.png', 'b.png', 'c.csv', 'd.md'].map((file, i) => (
+      { id: file, botId: 'travel', workspaceId: 'w-michi', title: file, nodeId: 'n-home', file, updatedAt: NOW - i }));
+    const { container, onOpenMade } = page(snapshot({ home: { outcome: 'done', result: 'Booked.' } }), { made });
+    const names = () => within(screen.getByRole('group', { name: 'Artifacts' })).getAllByRole('button').map((one) => one.textContent);
+    expect(container.querySelector('.made-preview button')?.textContent).toBe('plan.html');
+    expect(names()).toEqual(['plan.html', 'deck.pdf', 'a.png', '3 more']);
+    fireEvent.click(row(/3 more/));
+    expect(names()).toEqual(['plan.html', 'deck.pdf', 'a.png', 'b.png', 'c.csv', 'd.md']);
+    fireEvent.click(row(/plan.html/));
+    expect(onOpenMade).toHaveBeenCalledWith('plan.html');
   });
 
   it('keeps the last thing said and its reply over the answer', () => {

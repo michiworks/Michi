@@ -1,6 +1,6 @@
 # 步骤卡
 
-更新：2026-12-23 · 阶段：已合入，默认关闭
+更新：2026-12-28 · 阶段：已合入，默认关闭
 
 实现位置：`refactor(terminal)` 拆出共用部分，`feat(agents)` 加工具、规则和开关，`feat(terminal)` 画卡片；三个提交都在本地 dev（`git log --grep "Steps for longer work"`）。
 
@@ -10,6 +10,7 @@
 
 - 一个开关管三件事：工具、提示词里的规则、卡片（`enableSteps`，Settings › Experimental › Steps for longer work，默认关）。
 - 不新增事件类型：卡片全从回复自己的 blocks 和工具调用算出来（`stepParts.ts`），所以实时、断线重连和重新打开走同一条路。
+- 打开时标题行只写时间，失败数写在出错的那一步；折起时标题行写整轮的总数和失败数（owner 2026-12-28）。
 - 某个调用归哪一步，按它发生时哪一步在进行。agent 提前做了后面的活时会归在前一步里，步骤名和状态不受影响。
 
 ## 状态

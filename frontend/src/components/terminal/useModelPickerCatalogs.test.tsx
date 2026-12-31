@@ -1,10 +1,10 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { useModelPickerCatalogs } from './useModelPickerCatalogs';
-import { fetchRuntimeCatalog } from '../../services/api/agentRuntime';
+import { fetchRuntimeCatalog, peekRuntimeCatalog } from '../../services/api/agentRuntime';
 import type { ComposerModelPickerProps } from './ComposerModelPicker';
 
-vi.mock('../../services/api/agentRuntime', () => ({ fetchRuntimeCatalog: vi.fn() }));
+vi.mock('../../services/api/agentRuntime', () => ({ fetchRuntimeCatalog: vi.fn(), peekRuntimeCatalog: vi.fn() }));
 vi.mock('../../services/auth', () => ({ useAuthSession: () => ({ user: { id: 'alice' } }) }));
 vi.mock('../../hooks/useBackendScope', () => ({ useBackendScope: () => ({ base: '/remote/api', key: 'remote', connectionId: 'remote' }) }));
 const caps = { modes: false, permissions: true, models: true, providerModels: true, reasoning: true,
@@ -18,7 +18,7 @@ const props = (): ComposerModelPickerProps => ({ connectionId: undefined, anchor
   providerModels: [{ id: 'm', label: 'Current model' }], modelsLoading: false, modelsError: null,
   onClose: vi.fn(), onSwitchRuntime: vi.fn(), onSaveProvider: vi.fn(), onSaveModel: vi.fn(), onSaveReasoning: vi.fn(), onRetryModels: vi.fn(),
 });
-beforeEach(() => { vi.mocked(fetchRuntimeCatalog).mockReset().mockImplementation(async () => ({ capabilities: caps, providers: [], models: [{ id: 'b' }, { id: 'a' }] })); });
+beforeEach(() => { vi.mocked(peekRuntimeCatalog).mockReset(); vi.mocked(fetchRuntimeCatalog).mockReset().mockImplementation(async () => ({ capabilities: caps, providers: [], models: [{ id: 'b' }, { id: 'a' }] })); });
 it('loads only configured Pi providers, through the owner/backend catalog scope', async () => {
   const { result } = renderHook(() => useModelPickerCatalogs(props()));
   await waitFor(() => expect(result.current.groups.every(g => !g.loading)).toBe(true));
@@ -42,4 +42,28 @@ it('keeps model order when refreshed catalogs arrive in a different order', asyn
   result.current.groups[0].retry();
   await waitFor(() => expect(result.current.groups[0].loading).toBe(false));
   expect(result.current.groups[0].models.map(m => m.id)).toEqual(['b', 'a']);
+});
+it('reopens on the catalogs this window holds while their refresh is still running', async () => {
+  const onCodex = (): ComposerModelPickerProps => ({ ...props(), providers: [], resolvedBinding: { runtime: 'codex', provider: undefined, model: 'm', reasoning: 'high', source: 'node' },
+    agentStatus: { ...props().agentStatus!, runtime: 'codex', availableRuntimes: ['codex', 'claude', 'pi'].map(id => ({ id, label: id, available: true })) } });
+  vi.mocked(fetchRuntimeCatalog).mockImplementation(async (runtime, id) => ({ capabilities: caps,
+    providers: runtime === 'pi' && !id ? [provider('deepseek', true)] : [], models: [{ id: `${id ?? runtime}-model` }] }));
+  const first = renderHook(() => useModelPickerCatalogs(onCodex()));
+  await waitFor(() => expect(first.result.current.groups.map(g => [g.label, g.loading])).toEqual([['claude', false], ['codex', false], ['deepseek · Pi', false]]));
+  first.unmount();
+
+  // The shared cache keeps every answer but Pi's provider list.
+  vi.mocked(peekRuntimeCatalog).mockImplementation((_base, runtime, id) => runtime === 'pi' && !id ? undefined
+    : { capabilities: caps, providers: [], models: [{ id: `${id ?? runtime}-model` }] });
+  let finish!: () => void;
+  vi.mocked(fetchRuntimeCatalog).mockReset().mockImplementation((runtime) => runtime === 'claude'
+    ? new Promise(resolve => { finish = () => resolve({ capabilities: caps, providers: [], models: [{ id: 'claude-new' }] }); })
+    : new Promise(() => {}));
+  const { result } = renderHook(() => useModelPickerCatalogs(onCodex()));
+  expect(result.current.groups.map(g => [g.label, g.loading, g.models.map(m => m.id)])).toEqual([
+    ['claude', false, ['claude-model']], ['codex', false, ['m']], ['deepseek · Pi', false, ['deepseek-model']]]);
+  expect(peekRuntimeCatalog).toHaveBeenCalledWith('/remote/api', 'claude', undefined, 'alice');
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
+  finish();
+  await waitFor(() => expect(result.current.groups[0].models.map(m => m.id)).toEqual(['claude-new']));
 });

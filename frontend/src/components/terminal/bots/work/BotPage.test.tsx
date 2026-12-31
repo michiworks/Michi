@@ -2,8 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOT_AGENT_STATUS } from '../botTestFixtures';
 import { BotPage, type BotPageProps } from './BotPage';
-import { routineForCard, runsLine, type BotRunOutcome } from './BotRoutineCard';
-import { NOW, bot, fixtureSnapshot } from './workFixtures';
+import { bot, fixtureSnapshot } from './workFixtures';
 
 vi.mock('../../../../state/chatStore', async (original) => ({
   ...(await original<object>()),
@@ -16,14 +15,12 @@ vi.mock('../../../../hooks/useRuntimeCatalog', async () => {
 vi.mock('../../../../services/api/modelPicker', async () => (await import('../../modelPickerTestUtils')).modelPickerApiMock());
 
 const travel = bot('travel', 'Travel', 0, { charter: 'Plans trips.', scope: [{ workspaceId: null }], runtime: { runtimeId: 'claude', modelId: 'opus-5.5' } });
-const runs = (...outcomes: BotRunOutcome[]) => outcomes.map((outcome, i) => ({ id: `${i}`, at: NOW + i * 86_400_000, outcome }));
 const onSave = vi.fn<NonNullable<BotPageProps['onSave']>>();
 const onEsc = vi.fn();
 beforeEach(() => { onSave.mockReset().mockResolvedValue(undefined); onEsc.mockReset(); });
 
 const props = (patch: Partial<BotPageProps> = {}): BotPageProps => ({
-  bot: travel, bots: fixtureSnapshot().bots, places: [{ id: 'w-michi', name: 'michi', folders: ['frontend'] }], routines: [], made: [], onSave,
-  onToggleRoutine: vi.fn(), onRunRoutine: vi.fn(), onOpenMade: vi.fn(), onArchive: vi.fn(), onClose: vi.fn(), ...patch,
+  bot: travel, bots: fixtureSnapshot().bots, places: [{ id: 'w-michi', name: 'michi', folders: ['frontend'] }], onSave, onArchive: vi.fn(), ...patch,
 });
 const page = (patch?: Partial<BotPageProps>) => (
   <div onKeyDown={(event) => { if (event.key === 'Escape') onEsc(); }}><BotPage {...props(patch)} /></div>
@@ -141,17 +138,6 @@ describe('BotPage', () => {
     expect(mode()).toBe('yolo');
   });
 
-  it('moves along the runs with the arrows and says what each was', () => {
-    render(page({ routines: [{ id: 'r', name: 'Fares', schedule: 'Every morning, 8:00', on: true, runs: runs('quiet', 'spoke', 'missed') }] }));
-    expect(screen.getByText('2 runs, spoke once, missed once')).toBeTruthy();
-    const cells = screen.getAllByRole('button', { name: /^Dec \d+: / });
-    expect(cells.map((cell) => cell.tabIndex)).toEqual([-1, -1, 0]);
-    act(() => cells[2].focus());
-    fireEvent.keyDown(cells[2], { key: 'ArrowLeft' });
-    expect(document.activeElement).toBe(cells[1]);
-    expect(screen.getByText('Dec 24: Spoke', { selector: '.bot-routine__line' })).toBeTruthy();
-  });
-
   it('says why it was not archived', async () => {
     render(page({ onArchive: () => Promise.reject(new Error('Not now.')) }));
     fireEvent.click(screen.getByRole('button', { name: 'Archive Travel' }));
@@ -168,17 +154,4 @@ describe('BotPage', () => {
 it('says a Bot nobody put anywhere works in every project', () => {
   render(page({ bot: { ...travel, scope: [] } }));
   expect(screen.getByText('Every project')).toBeTruthy();
-});
-
-it('draws a routine’s runs oldest first, whatever card they are on', () => {
-  const card = routineForCard({ jobId: 'r', name: 'Tests', schedule: 'Weekdays at 09:00', enabled: true, nextRunAt: null,
-    runs: [{ at: 4, outcome: 'running' }, { at: 3, outcome: 'spoke' }, { at: 2, outcome: 'nothing' }, { at: 1, outcome: 'failed' }] });
-  expect(card.runs.map((run) => run.outcome)).toEqual(['missed', 'quiet', 'spoke']);
-  expect(card.running).toBe(true);
-});
-
-it('runsLine', () => {
-  expect(runsLine([])).toBe('No runs yet');
-  expect(runsLine(runs('quiet'))).toBe('1 run, nothing new');
-  expect(runsLine(runs('spoke', 'recovered', 'spoke', 'spoke'))).toBe('4 runs, spoke 3 times');
 });

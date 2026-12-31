@@ -9,14 +9,10 @@
  * same frame.
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { PageDirectoryEntry, PageDto } from 'michi-shared';
-import { pageBlockName } from 'michi-shared';
+import type { PageDirectoryEntry } from 'michi-shared';
 import { useChatActions, useChatProjects } from '../../../state/chatStore';
 import { projectConnectionId } from '../../../config/backendConnections';
-import { fetchPage } from '../../../services/api/pages';
 import { directoryEntrySource, PAGE_KIND_LABEL, pageMatchesQuery, pageWhere, usePageDirectory } from '../../../state/pages/pageDirectory';
-import { loadResource, useResource } from '../../../state/pages/resourceCache';
-import { pageResourceKey } from '../../../state/pages/usePage';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { isImeComposing } from '../../../lib/ime';
 import { relativeTime } from '../../../lib/relativeTime';
@@ -25,14 +21,13 @@ import { MenuItem } from '../../ui/Popover';
 import { Button } from '../../ui/controls';
 import { foundRange, Marked, usePaletteList } from '../../ui/paletteList';
 import { PagesIcon } from '../icons';
+import { NativePreview } from './NativePreview';
 import { ResourceBody } from './ResourceBody';
 import './pageEntries.css';
 import { SkeletonList } from '../../ui/Loading';
 
 /** The highlight has to rest this long before its preview loads, so arrowing down a list reads nothing on the way. */
 const PREVIEW_SETTLE_MS = 120;
-/** Lines of a native page the preview shows. */
-const PREVIEW_LINES = 5;
 
 export interface PagePickerProps {
   onClose: () => void;
@@ -59,33 +54,6 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 function previewMeta(entry: PageDirectoryEntry): string {
   return [pageWhere(entry) || PAGE_KIND_LABEL[entry.kind], entry.notesCount ? plural(entry.notesCount, 'note') : null, relativeTime(entry.updatedAt)]
     .filter(Boolean).join(' · ');
-}
-
-/** A native page's first lines, read once into the page cache the viewer shares. */
-function NativePreview({ entry, backendConnectionId }: { entry: PageDirectoryEntry; backendConnectionId: string }) {
-  const key = pageResourceKey(backendConnectionId, entry.workspaceId, entry.id);
-  const snapshot = useResource<PageDto>(key);
-  // Once per page shown (this component is keyed by page): a failed read stays failed until it shows again.
-  const asked = useRef(false);
-  const held = snapshot.data !== null;
-  useEffect(() => {
-    if (asked.current || held) return;
-    asked.current = true;
-    void loadResource(key, () => fetchPage(entry.id, { backendConnectionId, workspaceId: entry.workspaceId }));
-  }, [backendConnectionId, entry.id, entry.workspaceId, held, key]);
-  const lines = useMemo(() => (snapshot.data?.blocks ?? []).flatMap((block) => {
-    const name = pageBlockName(block, 120);
-    return name ? [name] : [];
-  }).slice(0, PREVIEW_LINES), [snapshot.data]);
-  if (!snapshot.data) {
-    if (snapshot.status === 'error') return <div className="pg-preview__lines" role="status">No preview</div>;
-    return <SkeletonList rows={PREVIEW_LINES} label="Loading preview…" slowAfterMs={false} />;
-  }
-  return (
-    <div className="pg-preview__lines">
-      {lines.length ? lines.map((line, index) => <p key={index}>{line}</p>) : <p className="pg-preview__empty">This page is empty.</p>}
-    </div>
-  );
 }
 
 function Preview({ entry, backendConnectionId }: { entry: PageDirectoryEntry; backendConnectionId: string }) {

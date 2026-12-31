@@ -28,6 +28,8 @@ export interface PaneCapabilities {
   branch?: 'all' | 'selection';
   /** 'between': time groups in the transcript, with no time in message actions. */
   messageTimes?: 'actions' | 'between';
+  /** 'hidden': no tokens, cost or context share under a reply. */
+  usage?: 'shown' | 'hidden';
   /**
    * 'hidden': how a reply was made (thoughts, tool calls, what it is doing
    * now) is left out, live and finished; its words, cards, questions and
@@ -51,9 +53,10 @@ export interface PaneCapabilities {
  * are changed in the Bot's settings, never in the chat (owner decision D1),
  * and Branch appears only from a text selection (D7). Times separate message
  * groups instead of appearing in action rows (owner 2026-12-18). What is said
- * while it replies joins the reply (owner 2026-12-24).
+ * while it replies joins the reply (owner 2026-12-24). No reply shows its
+ * tokens (owner 2026-12-28).
  */
-export const BOT_PANE_CAPABILITIES: PaneCapabilities = { model: false, agent: false, permission: false, branch: 'selection', messageTimes: 'between', midReply: 'steer' };
+export const BOT_PANE_CAPABILITIES: PaneCapabilities = { model: false, agent: false, permission: false, branch: 'selection', messageTimes: 'between', usage: 'hidden', midReply: 'steer' };
 
 /**
  * How a task was worked, step by step. Its Bot starts it with a message from

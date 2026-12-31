@@ -50,6 +50,15 @@
 .wf-ended .work-row__end { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 10px; }
 .wf-head__name { min-width: 0; overflow-wrap: anywhere; }
 .wf-head__end { margin-left: auto; color: var(--term-muted); font-size: var(--fs-md); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* A running card's head folds it (FoldLine's ›). The space under it goes with what it folds. */
+.seat-ground__head.wf-run__head { margin-bottom: 0; }
+.wf-run__head .wf-head__end { display: flex; gap: 10px; }
+.wf-run__fold { position: relative; }
+.wf-run__body { padding-top: 8px; }
+.wf-run__fold ~ .wf-seat { margin-top: 8px; }
+@media (hover: none) and (pointer: coarse) {
+  .seat-ground__head.wf-run__head { margin-block: -8px; }
+}
 .seat-ground__head > .ui-icon, .seat-ground__head > svg { flex-shrink: 0; }
 
 /* One stage under another, its name at the left of its seats; side by side from 600px. */
@@ -146,7 +155,7 @@
 .seat-panel > .wf-open { padding: 0; }
 .wf-ended__list .wf-chat-rows { margin-inline: 0; }
 
-/* A small text button: View script, Open in Background work. */
+/* A small text button: View script, View details. */
 .wf-text-btn {
   position: relative;
   align-self: flex-start;

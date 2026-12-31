@@ -1,6 +1,6 @@
 # Bots
 
-更新：2026-12-26 · 阶段：实现中
+更新：2026-12-28 · 阶段：实现中
 
 实现位置：分支 `bots/model`。开关：Settings › Experimental › Bots，默认关。
 
@@ -14,7 +14,7 @@
 
 每台机器一份快照，各读各的，在 `frontend/src/state/bots/workStore.ts` 合成一份；远程的请求走连接的代理，id 在 `botWork.ts` 进出时换成窗口里的写法（`botIdentity.ts`）。
 
-窗口读一次 `GET /bots/snapshot` 就画得出来：Bot、没关的任务和刚关的、决定、它提议的（`suggestions`）、正在做什么，外加两样查出来的：Bot 做的页面（`made`，看页面第 1 版是谁写的）和 Bot 之间说的话（`talk`）。`GET /bots/conversations/:nodeId` 说一个对话属于哪个 Bot、哪件任务，通知和链接靠它落到对的地方。
+窗口读一次 `GET /bots/snapshot` 就画得出来：Bot、没关的任务和刚关的、决定、它提议的（`suggestions`）、正在做什么，外加两样查出来的：Bot 做的页面（`made`，看页面第 1 版是谁写的；在任务里做的带上那件顶层任务的 id 和名字）和 Bot 之间说的话（`talk`）。`GET /bots/conversations/:nodeId` 说一个对话属于哪个 Bot、哪件任务，通知和链接靠它落到对的地方。
 
 ## 规则
 
@@ -107,15 +107,17 @@
 长相和位置按 2026-12-23 定稿的 Mock。界面文字英文，尽量少字。
 
 - **左栏**：上面 Needs you，下面 Bots。Needs you 一条：Bot 的脸、问题（最多两行）、任务名、期限（今天是强调色）。点开的是那个 Bot 的对话，问题在任务卡那一步上原地打开；对话里没有这张卡时才打开任务页。眼睛图标 = 只看 Needs you。Bots 下面只有 Bot，一个两行（owner 2026-12-26，mock `mocks/bots-sidebar/` A）：名字和时间，下面一句话。这句话先后是：`Waiting for you`、做完或没做成还没看过的结果、正在做的动作（只写动作，不写任务名和次数，至少停 5 秒再换）、在等谁、`Stopped`；闲着时是最近一件任务的结果，7 天里没有就写它的职责（`botLine.ts`）。脸跟着变，右下角的记号说还有什么开着：实心点、转圈、虚线圈。6 个以内脸 40px、那句话最多两行；多于 6 个脸 34px、一行，闲着的只剩名字。位置不变。只有 Michi 一个时下面留一行 New Bot。**不放任务，不放进度，不放竖条，不放未读点**。
-- **和 Bot 的对话**：最上面 Since you left（做完的、失败的、它替你定的，后者右边有 Change）；任务卡：名字、`2 of 6`、每一步一行：状态图形、名字、右边一句话；做完以后只剩名字，和名字下面完整的一句结论（owner 2026-12-24）。运行中的回合也不显示 working、thinking 和工具行。有问题的那一步右边写的是问题本身，按下去在卡里打开（原因、选项、按钮），不去别的页。输入框只有一行：`Message Travel` 和发送，图和文件直接拖进来，没有模型和权限。回复还在跑时发的话默认 Steer 进去（owner 2026-12-24），runtime 不收就留在队列里。
+- **和 Bot 的对话**：最上面 Since you left（做完的、失败的、它替你定的，后者右边有 Change）；任务卡：名字、`2 of 6`、每一步一行：状态图形、名字、右边一句话；做完以后只剩名字，和名字下面完整的一句结论（owner 2026-12-24）；最下面是这件任务做的东西，图标加名字，最多 3 个，再多就 2 个和 `+N`（打开任务页）（owner 2026-12-28）。运行中的回合也不显示 working、thinking 和工具行。有问题的那一步右边写的是问题本身，按下去在卡里打开（原因、选项、按钮），不去别的页。输入框只有一行：`Message Travel` 和发送，图和文件直接拖进来，没有模型和权限。回复还在跑时发的话默认 Steer 进去（owner 2026-12-24），runtime 不收就留在队列里。
 - **在对话里回答**：一次只打开一个问题；开着时输入框是 `Or say it your way`，写的字回答它。答完，这个对话里下一个问题自己打开；输入框里有没发的字时不自动打开。看不到任何一个在问的步骤，或者打开的那个滚出去了，输入框上面浮一行：黄点、问题、不止一个时的个数、箭头；按下去滚回去并打开。审批不能在这里答，卡里只有 Open conversation。
-- **右边一栏**：文件、任务、Bot 的一页共用一个宽度，记在 `panelWidths` 的 `bot-side`；没拖过时占一半。拖左边的线，它至少 360、对话至少 400，拖到头就停住；单击在最宽和最窄之间换，双击回到一半。放不下 360 + 400 时这一栏盖住对话，关掉就回来。文件、对话和 Tasks 可以 Zoom（⤢ 或 ⇧⌘↵）：在 Bots 里占满，再按一次或 Esc 回到原来的宽度。文件顶上只有一行：标题还看得见时写它放在哪，滚过去以后写标题；去 Pages 在 ⋯ 里。手机铺满。
-- **Tasks**：Bot 顶上 Settings 左边的按钮，在右边一栏打开；换一个 Bot 时跟着换。All：Needs you（问题一条一行，点开就在这里答，答完下一个自己打开）、Working、Waiting（停住的也在）、Suggested、Made、Done（收着），没有东西的组不出现。一件任务：名字、现在的一步和它在做什么、`1 of 5`，按数字在原地展开步骤，按名字在同一栏打开任务页，Back 回来。Scheduled：什么时候跑、最近几次、最后说了什么。Every Bot 列所有 Bot 的，名字后面是脸。Add a task 直接开一件任务，写的字就是目标，不经过对话。Zoom 时左边是列表（460），右边是打开的那一件。手机是单独一页。
-- **任务页**：名字、目标那一段（点开看原话）、步骤一条一条，点开看做了什么；有问题的那一步自动打开，选项是单选卡，最后一个主按钮用 `act` 的字，右边 Open conversation。底下输入框 `Or say it your way`。右上：停、开分支、关。做完以后（owner 2026-12-24，mock `mocks/bots-task-result/`）换成：完整回答（`answer`，没有就用 `result`）、这件任务做的页面和 Artifacts（点了在右边原地打开，Back 回来）、`N steps` 一行，任务原文和步骤都收在里面。做的东西在进行中也列在步骤下面。重新打开时回到步骤，回答留着，下次收工不给新的就还是它。
+- **右边一栏**：文件、任务、Bot 详情共用一个宽度，记在 `panelWidths` 的 `bot-side`；没拖过时占一半。拖左边的线，它至少 360、对话至少 400，拖到头就停住；单击在最宽和最窄之间换，双击回到一半。放不下 360 + 400 时这一栏盖住对话，关掉就回来。文件、对话、Tasks 和 Artifacts 可以 Zoom（⤢ 或 ⇧⌘↵）：在 Bots 里占满，再按一次或 Esc 回到原来的宽度。文件顶上只有一行：标题还看得见时写它放在哪，滚过去以后写标题；去 Pages 在 ⋯ 里。手机铺满。
+- **Bot 详情**（owner 2026-12-28，mock `mocks/bots-task-artifacts/`，`BotDetails.tsx`）：Bot 顶上只有一个按钮，在右边一栏打开它，再按关掉；三个标签 Tasks、Artifacts、Settings，打开时是上次看的那个；换一个 Bot 时跟着换。Every Bot 是两个列表共用的：列所有 Bot 的。Zoom 时左边是列表（460），右边是打开的那一件，那一件自己不再有 Zoom 和 Close。手机是单独一页。
+- **Tasks**：Needs you（问题一条一行，点开就在这里答，答完下一个自己打开）、Working、Waiting（停住的也在）、Suggested、Scheduled、Done（收着），没有东西的组不出现。一件任务：名字、现在的一步和它在做什么、`1 of 5`，按数字在原地展开步骤，按名字在同一栏打开任务页，Back 回来；Every Bot 时名字后面是脸。Scheduled 的一条在原地展开：最后说了什么、最近几次、Run now 和开关。Add a task 直接开一件任务，写的字就是目标，不经过对话。
+- **Artifacts**：Bot 做的所有页面和文件，按日期分组：缩略图、名字、类型和来源任务、时间。搜名字、任务名和类型。点开在同一栏，Back 回来；名字下面是来源任务，按下去打开它。只列存成 Artifact 的，没存的文件不在这里；任务和定时运行的说明里要它做完就存（`botInstructions.ts`）。
+- **任务页**：名字、目标那一段（点开看原话）、步骤一条一条，点开看做了什么；有问题的那一步自动打开，选项是单选卡，最后一个主按钮用 `act` 的字，右边 Open conversation。底下输入框 `Or say it your way`。右上：停、开分支、关（手机没有关，用外壳的 Back）。做完以后（owner 2026-12-24，mock `mocks/bots-task-result/`）换成：完整回答（`answer`，没有就用 `result`）、这件任务做的东西、`N steps` 一行，任务原文和步骤都收在里面。做的东西（owner 2026-12-28）：能预览的里面最新的一个是大图，其余一行一个；另外的多于 3 个时先列 2 个和 `N more`。点了在右边原地打开，Back 回来，标题右边 `‹ 2 / 3 ›` 换到这件任务的下一个。在进行中列在步骤下面，写着多久前更新。重新打开时回到步骤，回答留着，下次收工不给新的就还是它。
 - **几个 Bot**：步骤画成图，下面是它们之间的话，输入框右边是收件人的脸。
-- **Bot 的一页**：脸、名字、职责，都在原处改，改了就生效，没有 Save；Where、Routines（一格一次运行，亮的是它开过口的，空心的是没跑成又试成的）、Made、Settings（Model、Permissions、Archive）。
-- **记忆一页**：Bot 的一页 Settings › Memory 打开，右边是主题名，一条都没有就没有这一行。脸、`What Travel remembers`、每个主题一段话；点一句：Open conversation、Correct、Forget。Forget 先从页面上拿掉，Undo 的提示过去以后才真的删（删了的笔记接口还原不了），这段时间里关窗口就马上删。
-- **Where 怎么选**：Every project 和最近用的 4 个项目直接点，其余和文件夹在 `N more` 里搜，可以连着选几个；建的时候和 Bot 的一页是同一个（`BotPlaces.tsx`）。
+- **Settings**：脸、名字、职责，都在原处改，改了就生效，没有 Save；Where、Model、Permissions、Memory、Archive。定时的在 Tasks 里，做的东西在 Artifacts 里。
+- **记忆一页**：Settings › Memory 打开，右边是主题名，一条都没有就没有这一行。脸、`What Travel remembers`、每个主题一段话；点一句：Open conversation、Correct、Forget。Forget 先从页面上拿掉，Undo 的提示过去以后才真的删（删了的笔记接口还原不了），这段时间里关窗口就马上删。
+- **Where 怎么选**：Every project 和最近用的 4 个项目直接点，其余和文件夹在 `N more` 里搜，可以连着选几个；建的时候和 Settings 里是同一个（`BotPlaces.tsx`）。
 - **建一个**：只要名字。脸由名字算出来，避开已有的。连着别的机器时多一行 Runs on，Where 和 Model 跟着换成那台机器的。
 - **别的机器上的 Bot**（owner 2026-12-26）：一个 Bot 只在一台机器上，不复制。窗口里有哪台远程机器的 workspace，就读那台的 Bot。左栏一台机器一组，Needs you 合在上面；对话顶上名字后面写机器名。断线满 5 分钟才说（和 Pages 一样）：组名右边 Offline，脸闭眼、只剩名字（断线前在做什么已经不作数），输入框换成一行「Build box is offline」和 Reconnect；还没读到过那台的 Bot 时马上说。
 - **状态图形**：`needs_you` 黄色实心点；`working` 转圈；`waiting` 虚线圈，字淡；`done` 灰勾；`failed` 灰叉，不用红；`stopped` 两竖；`dropped` 名字划掉。

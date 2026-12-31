@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fireEvent, render, within } from '@testing-library/react';
+import { fireEvent, render, waitFor, within } from '@testing-library/react';
 import { PaneReadingContext, type PaneReading } from './PaneReadingContext';
 import { AwaitingApprovalContext } from './AgentLineBlocks';
 import { MessageBlock } from './MessageBlock';
@@ -65,7 +65,7 @@ describe('MessageBlock — steps', () => {
   it('shows the steps while the reply works, and opens one in place, under its own row', () => {
     const { container, getByRole } = render(turn(message(NEXT, true)));
     expect(words(header(container))).toMatch(/^Working/);
-    expect(words(header(container))).toContain('ran 3 commands');
+    expect(words(header(container)), 'open, the parts say what they did').not.toContain('ran 3 commands');
     const [first, second, third] = steps(container);
     expect([first, second, third].map((el) => el.tagName)).toEqual(['BUTTON', 'BUTTON', 'DIV']);
     expect(words(second)).toContain('Edit the readme');
@@ -94,8 +94,42 @@ describe('MessageBlock — steps', () => {
     expect(steps(container).map((el) => [el.dataset.mark, words(el.querySelector('.work-row__text'))])).toEqual([
       ['done', 'Done: Add the discount'], ['running', 'In progress: Update the docs'], ['pending', 'To do: Release check'],
     ]);
-    // What came before the steps is none of them: it keeps its glyph in front.
-    expect(card(container).querySelector('.steps-card__step--before')!.firstElementChild!.className).toBe('work-row__glyph');
+    // What came before the steps is a row as theirs, with no mark.
+    const before = card(container).querySelector<HTMLElement>('.steps-card__step--before')!;
+    expect([before.firstElementChild!.className, before.dataset.mark, before.querySelector('svg:not(.work-row__chev)')]).toEqual(['work-row__text', undefined, null]);
+  });
+
+  it('counts what failed on its line while shut, and on the part it happened in once open', async () => {
+    const list = (...status: string[]): Listed[] => ['Reproduce it', 'Fix it', 'Merge it'].map((text, k) => [text, status[k]]);
+    const { container } = render(turn(message([
+      { run: 'Look around', status: 'failed' }, { run: 'Read the rules' },
+      list('in_progress', 'pending', 'pending'), { run: 'Try which node', status: 'failed' }, { run: 'Try which rg', status: 'failed' }, { run: 'Try command' },
+      list('completed', 'in_progress', 'pending'), { run: 'Edit the rule' },
+      // Done together: they share their work, which is counted once.
+      list('completed', 'completed', 'completed'), ANSWER,
+    ])));
+    expect(words(header(container))).toMatch(/ran 6 commands.*3 failed/);
+    fireEvent.click(header(container));
+    // The counts fade out of the line.
+    await waitFor(() => expect(words(header(container))).not.toMatch(/commands|failed/));
+    expect(words(header(container))).toContain('Worked for 1m 5s');
+    const ends = () => [...card(container).querySelectorAll('.steps-card__step')].map((row) => words(row.querySelector('.steps-card__frag')));
+    expect(ends()).toEqual(['1 failed', '2 failed', '', '']);
+    fireEvent.click(header(container));
+    expect(words(header(container))).toMatch(/ran 6 commands.*3 failed/);
+  });
+
+  it('counts a failure once for steps done together, and says when a later step made it good', () => {
+    const m = message([
+      [['Test it', 'in_progress'], ['Fix it', 'pending'], ['Merge it', 'pending']], { run: 'Run the tests', status: 'failed' },
+      [['Test it', 'completed'], ['Fix it', 'in_progress'], ['Merge it', 'pending']], { run: 'Run the tests' }, { run: 'Push it', status: 'failed' },
+      [['Test it', 'completed'], ['Fix it', 'completed'], ['Merge it', 'completed']], ANSWER,
+    ]);
+    // The same command: the second run made the first one good.
+    m.toolCalls!.filter((call) => call.inputJson?.includes('Run the tests')).forEach((call) => { call.inputJson = JSON.stringify({ command: 'npm test', description: 'Run the tests' }); });
+    const { container } = render(turn(m));
+    fireEvent.click(header(container));
+    expect(steps(container).map((row) => words(row.querySelector('.steps-card__frag')))).toEqual(['1 failed, rerun passed', '', '1 failed']);
   });
 
   it('keeps an opened step open as the reply goes on', () => {

@@ -1,18 +1,20 @@
 import { expect, test, type Page } from '@playwright/test';
-import { BOTS_WORKSPACE, bootBots, botRow, createBotsMock, openBots, openFromTasks, suggestionFixture, tasksList } from '../fixtures/botsFixtures';
+import { artifactsList, BOTS_WORKSPACE, bootBots, botRow, createBotsMock, openBots, openDetails, openFromArtifacts, openFromTasks, suggestionFixture, tasksList } from '../fixtures/botsFixtures';
 
-/** Every task of a Bot in one list (docs/features/bots.md): answered, started and refused in it, and beside the task when zoomed. */
+/** A Bot's details (docs/features/bots.md): its tasks answered, started and refused in their list, what it made in the other, and each beside what it opens when zoomed. */
 
 const mocked = () => createBotsMock({
+  routines: { travel: [{ jobId: 'fares', name: 'Morning fares', schedule: 'Every day at 8', enabled: true, nextRunAt: null, runs: Array.from({ length: 9 }, (_, i) => ({ at: Date.now() - (i + 1) * 86_400_000, outcome: (['spoke', 'nothing', 'failed'] as const)[i % 3] })), said: 'Tokyo fell to ¥48,000.' }] },
   change: (data) => {
     data.suggestions.push(suggestionFixture('s-seats', 'travel', 'Pick seats for the flight home', {
       why: 'Seats open tomorrow, and this flight fills up.', detail: 'Two seats together, near the front, before they are gone.', until: Date.now() + 86_400_000,
     }));
-    data.made.push({ id: 'pg-norway', botId: 'travel', title: 'Norway in ten days', workspaceId: BOTS_WORKSPACE, nodeId: 'n-norway', file: null, updatedAt: 1 });
+    data.made.push({ id: 'pg-norway', botId: 'travel', title: 'Norway in ten days', workspaceId: BOTS_WORKSPACE, nodeId: 'n-norway', file: null, task: { id: 'norway', title: 'Norway, next summer' }, updatedAt: 1 });
+    data.made.unshift({ id: 'pg-fares', botId: 'travel', title: 'Fare table', workspaceId: BOTS_WORKSPACE, nodeId: 'n-travel', file: 'fares.csv', updatedAt: 2 });
   },
 });
 const group = (page: Page, name: string) => tasksList(page).getByRole('region', { name: new RegExp(`^${name}`) });
-const showTasks = (page: Page) => page.getByRole('button', { name: 'Travel tasks', exact: true }).click();
+const showTasks = (page: Page) => openDetails(page, 'Tasks');
 const main = (page: Page) => page.locator('[data-bot-pane="main"]');
 
 test.describe('desktop', () => {
@@ -62,8 +64,8 @@ test.describe('desktop', () => {
     await bootBots(page, mocked());
     await openBots(page);
     await showTasks(page);
-    await tasksList(page).getByRole('button', { name: 'Zoom', exact: true }).click();
     const details = page.getByRole('complementary', { name: 'Details' });
+    await details.getByRole('button', { name: 'Zoom', exact: true }).click();
     await expect(details.getByRole('heading', { name: 'Home for New Year', exact: true })).toBeVisible();
     await expect(main(page)).toBeHidden();
     await openFromTasks(page, 'Norway, next summer');
@@ -76,30 +78,69 @@ test.describe('desktop', () => {
     await expect(main(page)).toBeVisible();
     await task.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(tasksList(page)).toBeVisible();
-    await tasksList(page).getByRole('button', { name: 'Close', exact: true }).click();
+    await details.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(details).toHaveCount(0);
+  });
+
+  test('what it made is found by its task, opens with a way to that task, and zoomed stands beside the list', async ({ page }) => {
+    await bootBots(page, mocked());
+    await openBots(page);
+    await openDetails(page, 'Artifacts');
+    const details = page.getByRole('complementary', { name: 'Details' });
+    await artifactsList(page).getByRole('searchbox', { name: 'Search artifacts' }).fill('next summer');
+    await expect(artifactsList(page).locator('.made-row')).toHaveCount(1);
+    await openFromArtifacts(page, 'Norway in ten days');
+    await details.getByRole('button', { name: 'Made for Norway, next summer', exact: true }).click();
+    await expect(details.getByRole('heading', { name: 'Norway, next summer', exact: true })).toBeVisible();
+    await details.getByRole('button', { name: 'Back', exact: true }).click();
+    await details.getByRole('button', { name: 'Back', exact: true }).click();
+    await details.getByRole('button', { name: 'Zoom', exact: true }).click();
+    await expect(details.getByRole('heading', { name: 'Fare table', exact: true })).toBeVisible();
+    expect((await artifactsList(page).boundingBox())!.width).toBe(460);
+    await openFromArtifacts(page, 'Norway in ten days');
+    await expect(details.getByRole('heading', { name: 'Norway in ten days', exact: true })).toBeVisible();
+    await expect(artifactsList(page)).toBeVisible();
+    // One of each for the two of them, and what is open stays open.
+    await expect(details.getByRole('button', { name: 'Close', exact: true })).toHaveCount(1);
+    await details.getByRole('button', { name: 'Exit zoom', exact: true }).click();
+    await expect(main(page)).toBeVisible();
+    await expect(details.getByRole('heading', { name: 'Norway in ten days', exact: true })).toBeVisible();
   });
 });
 
 test.describe('phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('the list is a page of its own with full-size targets, and Back returns to it', async ({ page }) => {
+  test('the details are a page of their own with full-size targets, and Back returns to them', async ({ page }) => {
     await bootBots(page, mocked());
     await openBots(page);
-    await page.getByRole('button', { name: 'Travel tasks', exact: true }).tap();
-    const list = tasksList(page);
-    await expect(group(page, 'Suggested')).toBeVisible();
-    const small = await list.evaluate((root) => [...root.querySelectorAll('button')].filter((button) => {
+    await openDetails(page, 'Artifacts');
+    const list = page.locator('[data-bot-page="details"]');
+    // What a finger reaches, whatever is drawn there: 44px across and down through its middle.
+    const small = () => list.evaluate((root) => [...root.querySelectorAll('button')].filter((button) => {
+      button.scrollIntoView({ block: 'center' });
       const box = button.getBoundingClientRect();
-      return box.width > 0 && (box.height < 44 || box.width < 44);
+      if (!box.width) return false;
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      const reach = (dx: number, dy: number) => { let n = 0; while (n < 44 && button.contains(document.elementFromPoint(x + dx * (n + 1), y + dy * (n + 1)))) n++; return n; };
+      return reach(-1, 0) + reach(1, 0) < 43 || reach(0, -1) + reach(0, 1) < 43;
     }).map((button) => `${button.getAttribute('aria-label') ?? button.textContent} ${button.getBoundingClientRect().width}x${button.getBoundingClientRect().height}`));
-    expect(small).toEqual([]);
+    await expect(artifactsList(page).locator('.made-row')).toHaveCount(2);
+    expect(await small()).toEqual([]);
+    expect(await list.evaluate((root) => root.scrollWidth - root.clientWidth)).toBe(0);
+    await openDetails(page, 'Tasks');
+    await group(page, 'Scheduled').getByRole('button', { name: /^Morning fares/ }).tap();
+    await expect(group(page, 'Scheduled').getByRole('button', { name: 'Run now' })).toBeVisible();
+    expect(await small()).toEqual([]);
     expect(await list.evaluate((root) => root.scrollWidth - root.clientWidth)).toBe(0);
     await openFromTasks(page, 'Norway, next summer');
-    await expect(page.locator('[data-bot-page="task"]')).toHaveAttribute('data-shown', 'true');
+    const task = page.locator('[data-bot-page="task"]');
+    await expect(task).toHaveAttribute('data-shown', 'true');
+    // The shell's Back is the one way out.
+    await expect(task.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await expect(task.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Go back', exact: true }).tap();
-    await expect(page.locator('[data-bot-page="tasks"]')).toHaveAttribute('data-shown', 'true');
+    await expect(page.locator('[data-bot-page="details"]')).toHaveAttribute('data-shown', 'true');
     await page.getByRole('button', { name: 'Go back', exact: true }).tap();
     await expect(page.locator('[data-bot-page="chat"]')).toHaveAttribute('data-shown', 'true');
     await expect(botRow(page, 'Travel')).toBeHidden();

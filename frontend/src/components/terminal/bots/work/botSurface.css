@@ -156,7 +156,6 @@ button.bot-place:focus-visible { outline: var(--focus-ring); outline-offset: 1px
 .bot-surface__rows > .settings-row:has(.bot-page__topics) { grid-template-columns: max-content minmax(0, 1fr); }
 .bot-surface__rows .settings-row__status:has(> .bot-page__topics) { min-width: 0; }
 .bot-page__topics { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bot-page__cards { display: grid; gap: 6px; }
 
 .bot-card { box-sizing: border-box; width: 100%; border: 0; border-radius: var(--ui-radius); background: var(--term-alt); color: var(--term-fg); font-family: inherit; }
 .bot-routine__head { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 12px 0 14px; }
@@ -189,20 +188,6 @@ button.bot-place:focus-visible { outline: var(--focus-ring); outline-offset: 1px
 .bot-routine__line { min-width: 0; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; font-variant-numeric: tabular-nums; }
 .bot-routine__foot > .ui-btn { flex: none; }
 
-.bot-made { display: flex; align-items: center; gap: 14px; min-height: 58px; padding: 10px 14px 10px 12px; text-align: left; cursor: pointer; transition: background var(--t-quick) var(--t-ease); }
-@media (hover: hover) { .bot-made:hover { background: var(--term-alt2); } }
-.bot-made:active { background: color-mix(in srgb, var(--term-alt2) 90%, var(--term-fg)); }
-.bot-made:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.bot-made > svg { flex: none; color: var(--term-faint); }
-.bot-made__text { display: grid; flex: 1 1 auto; min-width: 0; }
-.bot-made__title { overflow: hidden; font-size: var(--fs-xl); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.bot-made__line { overflow: hidden; color: var(--term-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
-.bot-made__cells { display: grid; flex: none; gap: 2px; }
-.bot-made__cells-row { display: flex; gap: 2px; }
-.bot-made__cells-row > i { width: 6px; height: 8px; background: var(--term-alt2); }
-.bot-made__cells-row > i[data-cell='1'] { background: var(--term-faint); }
-.bot-made__cells-row > i[data-cell='2'] { background: var(--term-fg); }
-
 /* A phone: the page fills the screen, targets are 44px, and text fields are
    16px, below which iOS zooms in on focus. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
@@ -225,6 +210,8 @@ button.bot-place:focus-visible { outline: var(--focus-ring); outline-offset: 1px
   .bot-routine__head { flex-wrap: wrap; gap: 2px 10px; padding-top: 12px; }
   .bot-routine__when { order: 1; flex: 1 0 100%; padding: 0 0 8px 26px; }
   .bot-routine__switch .ui-switch::after { content: ''; position: absolute; inset: -12px -8px; }
-  .bot-routine__runs { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .bot-routine__run { height: 44px; }
+  /* So do the runs: 44px from one to the next, each reaching halfway. */
+  .bot-routine__runs { grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 26px; padding-block: 13px; }
+  .bot-routine__run { height: 18px; }
+  .bot-routine__run::before { content: ''; position: absolute; inset: -13px -2px; }
 }

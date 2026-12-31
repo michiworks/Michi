@@ -110,12 +110,12 @@ button.seat { cursor: pointer; }
   .seat-grid > .seat[aria-expanded='true']::after { content: ''; position: absolute; top: calc(100% - 1px); right: 0; left: 0; height: 10px; background: inherit; }
 }
 
-/* One seat alone is the ground itself: no tile inside a tile. */
+/* One seat alone is the ground itself: no tile inside a tile. Its mark stays where a tile, and a step (StepsCard.css), has it. */
 .seat-ground[data-solo] { padding: 0; }
-.seat-ground[data-solo] .seat { padding: 11px 16px; }
+.seat-ground[data-solo] .seat { padding: 11px 24px 11px 16px; }
 .seat-ground[data-solo] .seat:not([data-mark='waiting']), .seat-ground[data-solo] .seat-panel:not(.is-waiting) { background-color: transparent; }
 .seat-ground[data-solo] .seat[data-mark='pending'] { box-shadow: none; }
-.seat-ground[data-solo] .seat-grid > .seat-body > .seat-panel { padding: 0 16px 12px 58px; border-top: 0; }
+.seat-ground[data-solo] .seat-grid > .seat-body > .seat-panel { padding: 0 24px 12px 58px; border-top: 0; }
 .seat-ground[data-solo] .seat[aria-expanded='true']::after { content: none; }
 @media (hover: hover) {
   .seat-ground[data-solo] button.seat:not([data-mark='waiting'], [aria-expanded='true']):hover { background-color: color-mix(in srgb, var(--term-fg) 4%, transparent); }

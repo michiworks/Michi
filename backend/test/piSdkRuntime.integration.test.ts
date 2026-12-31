@@ -100,7 +100,7 @@ test('PiRuntime default SDK send keeps host policy, attachments, display history
 });
 
 for (const [label, provider, modelId, visionless] of [
-  ['text-only model', 'cerebras', 'qwen-3.8-27b', true],
+  ['text-only model', 'cerebras', 'gpt-oss-120b', true],
   ['vision model', 'openai', 'gpt-4.1-mini', false],
 ] as const) {
   test(`Pi image attachments with a ${label}: ${visionless ? 'warns, and the image block stays in the message' : 'sends the image block without a warning'}`, async (t) => {

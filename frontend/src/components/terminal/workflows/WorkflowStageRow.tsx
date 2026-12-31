@@ -49,7 +49,7 @@ export function fewLines(text: string | undefined): string | undefined {
 /** The small way out of an opened row, to the run in the drawer. */
 export function OpenInBackgroundWork({ onOpen }: { onOpen?: () => void }) {
   if (!onOpen) return null;
-  return <button type="button" className="wf-text-btn" onClick={onOpen}>Open in Background work</button>;
+  return <button type="button" className="wf-text-btn" onClick={onOpen}>View details</button>;
 }
 
 /** A row's time: spoken in words, nothing under a second. */
@@ -331,7 +331,7 @@ function TaskLinks({ view: { commands, onOpen }, nodes, thread }: { view: RunVie
   }
   if (thread && chat) links.push(<SeatLink key="chat" onClick={() => chat.revealNode(thread)}>Open chat</SeatLink>);
   if (links.length === 0 && !onOpen) return null;
-  return <SeatLinks>{links}{onOpen && <SeatLink end onClick={onOpen}>Open in Background work</SeatLink>}</SeatLinks>;
+  return <SeatLinks>{links}{onOpen && <SeatLink end onClick={onOpen}>View details</SeatLink>}</SeatLinks>;
 }
 
 /** What the stage says over its agents: which attempt this is, and once done its own result. */
@@ -371,7 +371,7 @@ function TaskBody({ view, stage, task, look }: { view: RunView; stage: CardStage
   );
 }
 
-const probeOf = (nodes: readonly (WorkflowNodeDto | undefined)[], asks: readonly WorkflowApprovalDto[], run: WorkflowRunDtoV1): FindProbe => (query) => (
+export const probeOf = (nodes: readonly (WorkflowNodeDto | undefined)[], asks: readonly WorkflowApprovalDto[], run: WorkflowRunDtoV1): FindProbe => (query) => (
   nodes.some((node) => node && (query.text(node.title) || query.text(node.result) || query.text(node.error) || query.text(node.statusMessage) || query.text(node.prompt)))
   || asks.some((ask) => query.text(ask.title)) || query.text(run.statusDetail)
 );

@@ -120,8 +120,9 @@ describe('PaneMessageList inline subagents', () => {
     expect(within(frame('a3')).getByTestId('message-subagents-meta').textContent).toBe('2 agents');
   });
 
-  it('shows no roster for foreground agents their chips show', () => {
+  it('counts the agents a turn waited for on its meta line once all are Done', () => {
     const state = conversation([launch(['w', 'x'], { background: undefined, outcome: 'completed' })]);
     expect(inlineRoster(state, 'a1')).toBeNull();
+    expect(within(frame('a1')).getByTestId('message-subagents-meta').textContent).toBe('2 agents');
   });
 });

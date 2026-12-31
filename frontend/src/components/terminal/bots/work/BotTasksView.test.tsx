@@ -4,7 +4,7 @@ import { withWorkState, type BotRoutine, type BotsSnapshot } from 'michi-shared'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOT_ROUTE_STORAGE_KEY, dispatchBotRoute, forgetBotRouteForTests, getBotRoute } from '../../../../state/bots/botRoute';
 import { openWork, resetWorkStoreForTests } from '../../../../state/bots/workStore';
-import { BotTasksView } from './BotTasksView';
+import { BotDetails } from '../BotDetails';
 import { NOW, fixtureSnapshot, suggestion } from './workFixtures';
 
 const shell = vi.hoisted(() => ({ recordUndo: vi.fn(), toastError: vi.fn() }));
@@ -24,9 +24,9 @@ const SEATS = suggestion('s1', 'travel', 'Book the seats', { why: 'They open tom
 let release = () => {};
 async function open(change: Partial<BotsSnapshot> = {}) {
   dispatchBotRoute({ type: 'bot', botId: 'travel' });
-  dispatchBotRoute({ type: 'tasks' });
+  dispatchBotRoute({ type: 'details' });
   release = openWork();
-  render(<BotTasksView botId="travel" />);
+  render(<BotDetails botId="travel" tab="tasks" settings={null} />);
   await answer('GET /bots/snapshot', { ...fixtureSnapshot(), ...change });
 }
 const groups = () => screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent);
@@ -68,7 +68,7 @@ describe('the list', () => {
     await open();
     press('2 of 4 steps');
     fireEvent.click(group('Waiting').getByRole('button', { name: /^Waiting: Huts/ }));
-    expect(getBotRoute().side).toEqual([{ kind: 'tasks' }, { kind: 'task', taskId: 'norway', stepId: 'huts' }]);
+    expect(getBotRoute().side).toEqual([{ kind: 'details', tab: 'tasks' }, { kind: 'task', taskId: 'norway', stepId: 'huts' }]);
   });
 
   it('of every Bot, says whose each task is, and takes no new one', async () => {
@@ -151,12 +151,40 @@ describe('what the Bot suggests', () => {
   });
 });
 
-it('Scheduled lists what runs by itself, with what it last said, or says there is nothing', async () => {
-  await open();
-  press('Scheduled');
-  const routine: BotRoutine = { jobId: 'j1', name: 'Morning fares', schedule: 'Every day at 8', enabled: true, runs: [], said: 'Tokyo fell to ¥48,000.' } as unknown as BotRoutine;
-  await answer('GET /bots/travel/routines', { routines: [routine] });
-  const row = within(screen.getByRole('article', { name: 'Morning fares' }));
-  expect(row.getByText('Tokyo fell to ¥48,000.')).toBeTruthy();
-  expect(row.getByText('Every day at 8')).toBeTruthy();
+describe('what runs by itself', () => {
+  const FARES: BotRoutine = { jobId: 'j1', name: 'Morning fares', schedule: 'Every day at 8', enabled: true, runs: [], said: 'Tokyo fell to ¥48,000.' } as unknown as BotRoutine;
+
+  it('is a group of its own, and a row opens to what it last said, Run now and its switch', async () => {
+    await open();
+    expect(groups()).not.toContain('Scheduled1');
+    await answer('GET /bots/travel/routines', { routines: [FARES] });
+    expect(groups()).toContain('Scheduled1');
+    expect(screen.queryByText('Tokyo fell to ¥48,000.')).toBeNull();
+    press(/^Morning fares/);
+    expect(screen.getByText('Tokyo fell to ¥48,000.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: 'Morning fares' }));
+    expect(last('PATCH /bots/travel/routines/j1').body).toEqual({ enabled: false });
+    await answer('PATCH /bots/travel/routines/j1', { routines: [{ ...FARES, enabled: false }] });
+    expect(group('Scheduled').getByText('Paused · Every day at 8')).toBeTruthy();
+    press('Run now');
+    await answer('POST /bots/travel/routines/j1/run', { error: 'It runs already.' }, 409);
+    expect(group('Scheduled').getByRole('alert').textContent).toBe('It runs already.');
+  });
+
+  it('opens there from a suggestion one of its runs left', async () => {
+    // jsdom has neither.
+    vi.stubGlobal('CSS', { escape: (value: string) => value });
+    Element.prototype.scrollIntoView = vi.fn();
+    await open({ suggestions: [{ ...SEATS, from: { kind: 'routine', id: 'j1', title: 'Fares' } }] });
+    await answer('GET /bots/travel/routines', { routines: [FARES] });
+    press(/^Book the seats/);
+    press('Fares');
+    expect(screen.getByText('Tokyo fell to ¥48,000.')).toBeTruthy();
+  });
+
+  it('says it could not be read', async () => {
+    await open();
+    await answer('GET /bots/travel/routines', { error: 'no' }, 500);
+    expect(group('Scheduled').getByRole('alert')).toBeTruthy();
+  });
 });

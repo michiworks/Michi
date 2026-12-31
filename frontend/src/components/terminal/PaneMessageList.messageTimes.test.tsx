@@ -151,6 +151,20 @@ describe('Bot message times', () => {
   });
 });
 
+it('shows no tokens or cost under a Bot\'s replies, and keeps their buttons', () => {
+  const used = (extra: object = {}) => ({ usageSummary: { source: 'native', totalTokens: 1000, turnDurationMs: 1000, ...extra } as ChatMessage['usageSummary'] });
+  const n = node([message('u1', 'user', 0), message('a1', 'assistant', 1, used()), message('u2', 'user', 2),
+    message('a2', 'assistant', 3, used()), message('a3', 'assistant', 4, used({ totalTokens: undefined, totalCredits: 2 }))]);
+  const view = (usage?: 'hidden') => <PaneMessageList node={n} messageTimes="between" usage={usage} prefs={DEFAULT_PREFS}
+    contentStyle={{}} streaming={false} onRetryTurn={noop} onContinueFollowUp={noop} />;
+  const { container, rerender } = render(view());
+  expect(screen.getAllByTestId('turn-usage').length).toBeGreaterThan(0);
+  rerender(view(BOT_PANE_CAPABILITIES.usage as 'hidden'));
+  expect(screen.queryByTestId('turn-usage')).toBeNull();
+  expect(container.querySelector('[title*="token"]')).toBeNull();
+  expect(frame(container, 'a3').querySelector('[data-message-action="copy"]')).not.toBeNull();
+});
+
 describe("an answer's time", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });

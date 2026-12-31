@@ -97,7 +97,7 @@ function talk(tools: ToolCallState[], blocks: AssistantBlock[], over: Partial<Ch
 
 let release = () => {};
 async function open(over: Partial<Pick<BotConversationProps, 'as'>> = {}) {
-  const props = { nodeId: 'n1', botId: 'travel', as: 'main' as const, onOpenTask: vi.fn(), onOpenRoutines: vi.fn(), onOpenConversation: vi.fn(), ...over };
+  const props = { nodeId: 'n1', botId: 'travel', as: 'main' as const, onOpenTask: vi.fn(), onOpenRoutines: vi.fn(), onOpenMade: vi.fn(), onOpenConversation: vi.fn(), ...over };
   const unsent = new UnsentStore();
   const wrapper = ({ children }: { children: React.ReactNode }) => <UnsentContext.Provider value={unsent}>{children}</UnsentContext.Provider>;
   const view = render(<BotConversation {...props} />, { wrapper });

@@ -467,7 +467,7 @@ describe('line chrome · Codex reasoning headings', () => {
   };
   const search = bash('s1', `/bin/zsh -lc "rg -n -A 7 '^>>>>>>> theirs' backend/src"`, undefined, { title: 'Shell', startedAt: T0 + 200, endedAt: T0 + 2_400 });
 
-  it('makes each run of headings one subheading over the calls it led to, not a checklist', () => {
+  it('makes each run of headings one row between the calls, not a checklist', () => {
     const { container } = render(
       <TermThoughtBlock
         runtimeId="codex"

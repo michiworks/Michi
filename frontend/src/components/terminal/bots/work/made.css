@@ -1,0 +1,41 @@
+/* What a Bot made: small in a row (MadeRow.tsx, MadeThumb.tsx), and large over
+   its name on its task's page. Its name's button covers the whole of it. */
+.made-row { position: relative; display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; align-items: center; gap: 12px; box-sizing: border-box; min-height: 56px; padding: 7px 10px; border-radius: var(--ui-radius); }
+.made-row[data-current] { background: var(--term-alt2); }
+.made-row > svg, .made-preview__foot > svg { flex: none; color: var(--term-faint); }
+.made-words { display: grid; flex: 1; min-width: 0; }
+.made-words__open { min-width: 0; padding: 0; overflow: hidden; border: 0; background: none; color: var(--term-fg); font: 500 var(--fs-xl)/20px var(--ui-font); text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.made-words__open::after { content: ''; position: absolute; inset: 0; border-radius: var(--ui-radius); }
+.made-words__open:focus-visible { outline: 2px solid transparent; }
+.made-words__open:focus-visible::after { outline: var(--focus-ring); outline-offset: -2px; }
+.made-words__line { overflow: hidden; color: var(--term-muted); font-size: var(--fs-md); line-height: 19px; text-overflow: ellipsis; white-space: nowrap; }
+
+.made-thumb { position: relative; display: grid; place-items: center; box-sizing: border-box; width: 68px; height: 42px; overflow: hidden; border: 1px solid var(--term-line); border-radius: var(--ui-radius-sm); background: var(--term-surface); color: var(--term-muted); }
+.made-thumb__glyph { display: grid; }
+/* The glyph stands while the content loads, and for good where there is none to show. */
+.made-thumb:has(.pv-scaled, .pv-image, .pv-thumb-doc, .made-text, .pg-preview__lines:not([role])) .made-thumb__glyph { visibility: hidden; }
+.made-thumb__shot { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.made-thumb__shot > * { flex: 1; min-height: 0; }
+.made-thumb__shot > :is(.pv-thumb-state, .pv-state, .ui-skeleton, [role='status']) { display: none; }
+/* Words at a fifth of their size: the page's shape, not its text. */
+.made-thumb__shot > :is(.pv-thumb-doc, .pg-preview__lines, .made-text) { height: auto; padding: 18px 20px; mask-image: none; zoom: 0.2; }
+
+.made-text { margin: 0; overflow: hidden; border-collapse: collapse; background: var(--term-surface); color: var(--term-mid); font: 400 var(--fs-xl)/1.5 var(--ui-font); }
+pre.made-text { font-family: var(--font-mono); font-size: var(--fs-md); white-space: pre; }
+.made-text td { max-width: 220px; padding: 7px 14px 7px 0; overflow: hidden; border-bottom: 1px solid var(--term-line); text-overflow: ellipsis; white-space: nowrap; }
+.made-text tr:first-child > td { color: var(--term-muted); }
+
+.made-preview { position: relative; overflow: hidden; border: 1px solid var(--term-line); border-radius: var(--ui-radius); }
+.made-preview__shot { display: flex; flex-direction: column; aspect-ratio: 16 / 9; overflow: hidden; background: var(--term-surface); }
+.made-preview__shot > * { flex: none; }
+.made-preview__shot > .pv-image { place-items: start; }
+.made-preview__shot > .pv-thumb-doc { height: auto; padding: 18px 24px; mask-image: none; zoom: 0.8; }
+.made-preview__shot > :is(.pg-preview__lines, .made-text, .ui-skeleton) { padding: 18px 22px; }
+.made-preview__shot > table.made-text { display: block; }
+.made-preview__shot > .pv-thumb-state { height: 100%; font-size: var(--fs-md); }
+.made-preview__foot { display: flex; align-items: center; gap: 12px; padding: 9px 12px; background: var(--term-alt); }
+
+@media (hover: hover) {
+  .made-row:not([data-current]):hover { background: var(--term-alt); }
+  .made-preview:hover .made-preview__foot { background: var(--term-alt2); }
+}

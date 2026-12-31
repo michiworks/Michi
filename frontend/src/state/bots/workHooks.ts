@@ -61,6 +61,8 @@ const selectAbsent = (state: WorkStoreState, id: string | null) =>
 const NO_ROUTINES: RoutinesEntry = { status: 'loading', routines: [] };
 const selectRoutines = (state: WorkStoreState, botId: string | null) => (botId !== null && state.routines[botId]) || NO_ROUTINES;
 
+const selectRoutinesOf = (state: WorkStoreState, key: string) => key.split('\n').filter(Boolean).map((botId) => ({ botId, ...selectRoutines(state, botId) }));
+
 /** Bot mode calls it: the Bots of this machine, and of each remote one whose workspaces this window shows, are read and kept current while `open`. */
 export function useWorkOpen(open = true): void {
   const projects = useOptionalChatProjects()?.projects;
@@ -84,6 +86,16 @@ export function useTaskTree(id: string | null): WorkTreeEntry {
   const absent = useWork(selectAbsent, id);
   useEffect(() => (id !== null && absent ? watchTree(id) : undefined), [id, absent]);
   return useWork(selectTree, id);
+}
+
+/** Those of several Bots, in the order they are named. */
+export function useRoutinesOf(botIds: readonly string[]): Array<{ botId: string } & RoutinesEntry> {
+  const key = botIds.join('\n');
+  useEffect(() => {
+    const stops = key.split('\n').filter(Boolean).map(watchRoutines);
+    return () => { for (const stop of stops) stop(); };
+  }, [key]);
+  return useWork(selectRoutinesOf, key);
 }
 
 export function useBotRoutines(botId: string | null): RoutinesEntry {

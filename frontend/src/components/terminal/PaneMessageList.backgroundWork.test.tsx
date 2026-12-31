@@ -130,7 +130,7 @@ describe('PaneMessageList background work links', () => {
     renderList();
     await act(async () => {});
     fireEvent.click(screen.getAllByTestId('workflow-stage-seat').find((seat) => seat.getAttribute('aria-expanded') === 'false')!);
-    fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
     expect(requests).toEqual([{ nodeId: 'obs-node', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']) } }]);
   });
 

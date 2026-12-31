@@ -1,5 +1,6 @@
-/* Every task of a Bot in one list (BotTasksView.tsx), beside its
-   conversation, zoomed beside the page opened from it, or a phone's screen.
+/* The lists of a Bot's details, its tasks (BotTasksView.tsx) and what it made
+   (BotArtifactsView.tsx): beside its conversation, zoomed beside the page
+   opened from it, or a phone's screen.
    A row is a mark, a name with a line under it, and what it can do at the
    right; all of them share the marks' column. */
 .bot-tasks { display: flex; flex-direction: column; min-width: 0; height: 100%; container: bot-tasks / inline-size; background: var(--term-surface); color: var(--term-fg); font: 400 var(--fs-xl)/20px var(--ui-font); }
@@ -7,18 +8,24 @@
 .bot-tasks button { font-family: inherit; }
 .bot-tasks__icon { flex: none; min-width: 30px; min-height: 30px; color: var(--term-muted); }
 
-.bot-tasks__tabs { display: flex; flex: none; align-items: center; gap: 4px; padding: 2px 14px 10px; }
-.bot-tasks__tab { height: 30px; padding: 0 11px; border: 0; border-radius: var(--ui-radius); background: none; color: var(--term-muted); font-size: var(--fs-md); cursor: pointer; }
-.bot-tasks__tab[aria-pressed='true'] { background: var(--term-alt2); color: var(--term-fg); }
-.bot-tasks__every { margin-left: auto; }
-.bot-tasks__scroll { flex: 1; min-height: 0; padding: 4px 14px 28px; overflow-y: auto; }
+/* What finds or adds, and whose they are. */
+.bot-tasks__top { display: flex; flex: none; align-items: flex-start; gap: 6px; padding: 4px 14px 6px; }
+.bot-tasks__every { flex: none; height: 36px; margin-left: auto; padding: 0 11px; border: 0; border-radius: var(--ui-radius); background: none; color: var(--term-muted); font-size: var(--fs-md); cursor: pointer; }
+.bot-tasks__every[aria-pressed='true'] { background: var(--term-alt2); color: var(--term-fg); }
+.bot-tasks__scroll { flex: 1; min-height: 0; padding: 0 14px 28px; overflow-y: auto; }
+.bot-tasks__scroll > .bot-tasks__group:first-child { margin-top: 2px; }
 /* Zoomed with nothing beside it, it keeps a column to read. */
-@container bot-tasks (min-width: 800px) { .bot-tasks__scroll, .bot-tasks__tabs { padding-inline: calc(50% - 370px); } }
+@container bot-tasks (min-width: 800px) { .bot-tasks__scroll, .bot-tasks__top { padding-inline: calc(50% - 370px); } }
 
-.bot-tasks__add { display: grid; grid-template-columns: 16px minmax(0, 1fr) 28px; align-items: center; gap: 0 10px; box-sizing: border-box; min-height: 42px; padding: 6px 6px 6px 10px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-muted); }
+.bot-tasks__add { display: grid; flex: 1; grid-template-columns: 16px minmax(0, 1fr) 28px; align-items: center; gap: 0 10px; box-sizing: border-box; min-width: 0; min-height: 36px; padding: 3px 3px 3px 10px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-muted); }
 .bot-tasks__add:focus-within { border-color: var(--term-line-s); }
 .bot-tasks__add > textarea { box-sizing: border-box; width: 100%; max-height: 88px; padding: 0; border: 0; outline: 2px solid transparent; background: none; color: var(--term-fg); font: inherit; line-height: 22px; resize: none; field-sizing: content; }
 .bot-tasks__add > textarea::placeholder { color: var(--term-muted); opacity: 1; }
+.bot-tasks__find { display: flex; flex: 1; align-items: center; gap: 10px; box-sizing: border-box; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-muted); }
+.bot-tasks__find:focus-within { border-color: var(--term-line-s); }
+.bot-tasks__find > svg { flex: none; }
+.bot-tasks__find > input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 2px solid transparent; background: none; color: var(--term-fg); font: inherit; }
+.bot-tasks__find > input::placeholder { color: var(--term-muted); opacity: 1; }
 .bot-tasks__send { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--ui-radius); background: var(--term-alt2); color: var(--term-fg); cursor: pointer; }
 .bot-tasks__send[aria-busy] { opacity: 0.5; }
 .bot-tasks__add > .bot-surface__error { grid-column: 2 / -1; margin: 4px 0; }
@@ -66,34 +73,36 @@ button.bot-tasks__when { cursor: pointer; }
 .bot-tasks__idea > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-tasks__idea > button { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 26px; padding: 0; border: 0; border-radius: var(--ui-radius-sm); background: none; color: var(--term-muted); font-size: inherit; cursor: pointer; }
 .bot-tasks__idea > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bot-tasks__made { display: grid; gap: 6px; padding: 0 10px; }
 
-.bot-tasks__routine { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 0 10px; padding: 9px 10px; }
-.bot-tasks__routine > svg { margin-top: 2px; color: var(--term-muted); }
-.bot-tasks__line[data-said] { grid-column: 2 / -1; color: var(--term-mid); }
-.bot-tasks__runs { display: flex; align-items: center; gap: 3px; height: 20px; }
-.bot-tasks__runs > i { box-sizing: border-box; width: 7px; height: 16px; border-radius: var(--ui-radius-sm); background: var(--term-alt2); }
-.bot-tasks__runs > i[data-outcome='spoke'] { background: var(--term-fg); }
-.bot-tasks__runs > i[data-outcome='recovered'],
-.bot-tasks__runs > i[data-outcome='missed'] { border: 1px solid var(--term-faint); background: none; }
+/* A routine: its line, and open under it how its runs went and what can be done with it. */
+.bot-tasks__open:has(> .bot-tasks__mark + .bot-tasks__name + svg) { grid-template-columns: 16px minmax(0, 1fr) 12px; grid-column: 1 / -1; padding-right: 12px; }
+.bot-tasks__open > svg { align-self: center; color: var(--term-faint); }
+.bot-tasks__routine { padding: 4px 6px 8px 36px; }
+.bot-tasks__routine > p { margin: 0 4px 10px 0; color: var(--term-mid); font-size: var(--fs-md); line-height: 19px; }
+.bot-tasks__routine > .bot-routine__runs { max-width: 420px; padding: 0; }
+.bot-tasks__routine[data-off] > .bot-routine__runs { opacity: 0.5; }
+.bot-tasks__routine .bot-routine__run { height: 18px; }
+.bot-tasks__routine > .bot-routine__foot { padding: 4px 4px 0 0; }
+.bot-tasks__routine .bot-routine__line { flex: 1; }
 .bot-tasks__empty { margin: 0; padding: 40px 10px; color: var(--term-muted); text-align: center; }
-/* Only when no Bot listed anything over it. */
-.bot-tasks__routines > :not(:first-child).bot-tasks__empty { display: none; }
 .bot-tasks__note { margin: 0; padding: 9px 10px; color: var(--term-muted); font-size: var(--fs-md); }
 
 @media (hover: hover) {
-  .bot-tasks__tab:hover, .bot-tasks__heading > button:hover, .bot-tasks__idea > button:hover, button.bot-tasks__when:hover { color: var(--term-fg); }
+  .bot-tasks__every:hover, .bot-tasks__heading > button:hover, .bot-tasks__idea > button:hover, button.bot-tasks__when:hover { color: var(--term-fg); }
   .bot-tasks__task:not([data-current]) > .bot-tasks__row:hover, .bot-tasks__question > button:hover, .bot-tasks__steps > .work-line:hover { background: var(--term-alt); }
 }
-.bot-tasks :is(.bot-tasks__tab, .bot-tasks__send, .bot-tasks__open, .bot-tasks__when, .bot-tasks__heading > button, .bot-tasks__question > button, .bot-tasks__idea > button, .bot-tasks__steps > .work-line):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.bot-tasks :is(.bot-tasks__every, .bot-tasks__send, .bot-tasks__open, .bot-tasks__when, .bot-tasks__heading > button, .bot-tasks__question > button, .bot-tasks__idea > button, .bot-tasks__steps > .work-line):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { .bot-tasks__chev-g { transition: none; } }
 
 /* A phone: targets are 44px, and the text field is 16px, below which iOS zooms in on focus. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .bot-tasks__tabs { padding: 2px 10px 8px; }
-  .bot-tasks__tab { height: 44px; padding: 0 15px; }
-  .bot-tasks__scroll { padding: 4px 6px calc(40px + env(safe-area-inset-bottom, 0px)); }
-  .bot-tasks__add { grid-template-columns: 16px minmax(0, 1fr) 44px; min-height: 48px; padding-block: 1px; }
+  .bot-tasks__top { padding: 8px 10px 6px; }
+  .bot-tasks__every, .bot-tasks__find { height: 44px; }
+  .bot-tasks__find > input { font-size: var(--fs-2xl); }
+  .bot-tasks__routine > .bot-routine__runs { padding-block: 5px 13px; }
+  .bot-tasks__routine .ui-btn { min-height: 44px; }
+  .bot-tasks__scroll { padding: 0 6px calc(40px + env(safe-area-inset-bottom, 0px)); }
+  .bot-tasks__add { grid-template-columns: 16px minmax(0, 1fr) 44px; min-height: 44px; padding-block: 0; }
   .bot-tasks__add > textarea { font-size: var(--fs-2xl); }
   .bot-tasks__send { width: 44px; height: 44px; }
   .bot-tasks__heading { line-height: 44px; }

@@ -65,6 +65,16 @@ test('a page is its maker’s: the Bot that wrote it first or saved it, not one 
   const made = () => workSnapshots.read('alice').made.map(page => [page.title, page.botId]).sort();
   assert.deepEqual(made(), [['Report', 'builder'], ['Trip', 'builder']]);
   assert.deepEqual(workSnapshots.read('bob').made, []);
+  // One made in a task, or in a step of it, says which task; one made in the main chat has none.
+  const whole = await workTasks.open('alice', { botId: 'builder', title: 'Whole', detail: '', operationId: 'whole' });
+  const part = await workTasks.open('alice', { botId: 'reviewer', title: 'Part', detail: '', operationId: 'part', parentId: whole.id });
+  const taskOf = (nodeId: string) => {
+    getDb().prepare("UPDATE contexts SET origin_node_id=? WHERE id='ctx-report'").run(nodeId);
+    return workSnapshots.read('alice').made.find(page => page.title === 'Report')!.task;
+  };
+  assert.equal(taskOf('builder-main'), undefined);
+  assert.deepEqual([taskOf(whole.nodeId!), taskOf(part.nodeId!)], [{ id: whole.id, title: 'Whole' }, { id: whole.id, title: 'Whole' }]);
+  taskOf('builder-main');
   getDb().prepare('UPDATE pages SET deleted_at=5 WHERE id=?').run(trip);
   assert.deepEqual(made(), [['Report', 'builder']], 'one in the trash is gone');
   getDb().prepare("UPDATE bots SET archived_at=5 WHERE id='builder'").run();

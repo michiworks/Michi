@@ -216,7 +216,8 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
    and show twelve rows at most (six on a phone, and never more than half the
    window): more scroll inside, and the edge that hides more fades. A settled
    run opens at its first step, a live one follows its newest (StepList). An
-   open step's payload gets room of its own. */
+   open step's payload gets room of its own. A host whose lists have another
+   height, also with a payload open, sets --agent-line-steps-cap (StepsCard.css). */
 .agent-line-stepbox {
   --agent-line-step-pitch: 28px;
   position: relative;
@@ -234,7 +235,7 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   pointer-events: none;
 }
 .agent-line-steps-scroll {
-  max-height: min(calc(12 * var(--agent-line-step-pitch) + 4px), 50vh);
+  max-height: var(--agent-line-steps-cap, min(calc(12 * var(--agent-line-step-pitch) + 4px), 50vh));
   overflow-y: auto;
   /* The rows hang their icon and hover past this box: it reaches as far, so
      the scroll clip does not cut them, and its padding puts them back. */
@@ -247,8 +248,8 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
    The phone breakpoint of mobile.css: a phone keeps six rows, too few for a
    payload, so there an open payload still raises the cap. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .agent-line-steps-scroll { max-height: calc(6 * var(--agent-line-step-pitch) + 4px); }
-  .agent-line-steps-scroll:has(.agent-line--step[aria-expanded='true']) { max-height: calc(6 * var(--agent-line-step-pitch) + 304px); }
+  .agent-line-steps-scroll { max-height: var(--agent-line-steps-cap, calc(6 * var(--agent-line-step-pitch) + 4px)); }
+  .agent-line-steps-scroll:has(.agent-line--step[aria-expanded='true']) { max-height: var(--agent-line-steps-cap, calc(6 * var(--agent-line-step-pitch) + 304px)); }
   /* Return to six rows during the last payload's slide. Its leaving body
      stays mounted until the slide ends. */
   .agent-line-steps-scroll:has(.agent-line-body[data-leaving]) {
@@ -288,21 +289,20 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   line-height: var(--message-body-leading);
 }
 .agent-line-thought p { margin: 0; }
-/* Codex's reasoning headings (CodexStepList): a line each in a thought-only
-   body; between an opened run's steps, one subheading over the calls they led
-   to, at the icon edge like thought prose, a size below the step rows and
-   muted, with air above it so the steps fall into what each was for. */
+/* Codex's reasoning summary (CodexStepList): a line each in a thought-only
+   body; between an opened run's steps, one row that reads as the thought it
+   is, no heading over the calls after it (owner 2026-12-28). Its words start
+   under the calls' names (16px icon, 8px gap), so they do not share a line
+   with the step's title; the empty icon column tells it from a call. */
 .codex-steps__item { display: block; }
 .codex-steps__sep { display: none; }
 .codex-steps__dot { margin-left: 2px; }
-.agent-line-steps__thought--headings { padding: 10px 0 2px; }
-.agent-line-steps > .agent-line-steps__thought--headings:first-child { padding-top: 2px; }
+.agent-line-steps__thought--headings { padding: 5px 0 5px 24px; }
 .agent-line-steps__thought--headings .codex-steps {
   display: flex;
   flex-wrap: wrap;
   column-gap: 6px;
-  color: var(--term-muted);
-  font: 500 var(--fs-md)/18px var(--ui-font);
+  font: 400 var(--fs-lg)/18px var(--message-latin-font), var(--message-cjk-font);
 }
 .agent-line-steps__thought--headings .codex-steps__item { display: inline; }
 .agent-line-steps__thought--headings .codex-steps__sep { display: inline; color: var(--term-faint); }

@@ -153,8 +153,55 @@ describe('AgentRunWatchCoordinator', () => {
     assert.deepEqual(calls.splice(0), ['withdraw agent-attention-question-1 answered']);
     repo.runs.set('a', { ...waiting, status: AgentRunStatus.Completed });
     assert.equal(await coordinator.evaluate('owner', watch.id), true);
-    coordinator.consumed('owner', watch.id);
+    await coordinator.resultsRead({ ownerUserId: 'owner', nodeId: 'node', turnId: 'turn-1' }, watch.id, ['a']);
     assert.deepEqual(calls.splice(0), [`schedule ${watch.requestedTurnId}`, `withdraw ${watch.requestedTurnId} consumed_by_wait`]);
+  });
+
+  test('a wake is withdrawn once its chat has read every result: at once in the turn it wakes, else when the reading turn completes', async () => {
+    const watched = async (runIds: string[] = ['a', 'b']) => {
+      const repo = new WatchRepo();
+      for (const id of runIds) repo.runs.set(id, run(id, AgentRunStatus.Completed));
+      const withdrawn: string[] = [];
+      const wakes = { schedule: () => {}, oweQuestion: () => false, withdraw: (id: string) => { withdrawn.push(id); return true; } };
+      const coordinator = new AgentRunWatchCoordinator(repo as any, { notify: async () => {} },
+        { deliver: async () => 'delivered' }, undefined, undefined, wakes);
+      const watch = coordinator.create('owner', 'ws', runIds, { version: 1, kind: 'all' }, 'wake',
+        { parentRunId: null, parentNodeId: 'node', parentTurnId: 'turn-1' }, 'op');
+      const read = (turnId: string, ids: string[], nodeId = 'node') => coordinator.resultsRead({ ownerUserId: 'owner', nodeId, turnId }, watch.id, ids);
+      const end = (turnId: string, completed = true) => coordinator.turnFinalized({ turnId, completed });
+      return { withdrawn, wake: watch.requestedTurnId, read, end };
+    };
+
+    const same = await watched();
+    await same.read('turn-1', ['a']);
+    assert.deepEqual(same.withdrawn, [], 'one of two');
+    await same.read('turn-1', ['b']);
+    assert.deepEqual(same.withdrawn, [same.wake], 'the turn it wakes has both');
+
+    const later = await watched();
+    await later.read('turn-2', ['a', 'b']);
+    assert.deepEqual(later.withdrawn, [], 'the later turn may still be stopped');
+    later.end('turn-2');
+    assert.deepEqual(later.withdrawn, [later.wake]);
+
+    const across = await watched();
+    await across.read('turn-1', ['a']);
+    across.end('turn-1');
+    await across.read('turn-2', ['b']);
+    across.end('turn-2');
+    assert.deepEqual(across.withdrawn, [across.wake], 'read across turns');
+
+    const stopped = await watched();
+    await stopped.read('turn-2', ['a']);
+    stopped.end('turn-2', false);
+    await stopped.read('turn-3', ['b']);
+    stopped.end('turn-3');
+    assert.deepEqual(stopped.withdrawn, [], 'what a stopped turn read does not count');
+
+    const elsewhere = await watched();
+    await elsewhere.read('turn-9', ['a', 'b'], 'other-node');
+    elsewhere.end('turn-9');
+    assert.deepEqual(elsewhere.withdrawn, [], 'another chat reading them leaves this one its wake');
   });
 
   test('events arriving during a Watch evaluation share one fresh membership read', async (t) => {

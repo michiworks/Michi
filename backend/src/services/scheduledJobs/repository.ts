@@ -14,6 +14,8 @@ import {
   type ScheduledJobRunMode,
 } from 'michi-shared';
 import { getDb, runInTransaction } from '../db';
+import { CONTINUED_BY_TURN } from './runContinuation';
+import { isSkipNote } from './runNotes';
 
 interface JobRow {
   bot_id: string | null;
@@ -45,6 +47,8 @@ interface JobRow {
   created_at: number;
   updated_at: number;
   active_run_id?: string | null;
+  /** Computed by JOB_COLUMNS: the turn that completed the job's last, failed run in its thread. */
+  last_run_continued_by?: string | null;
   conversation_cursor: number | null;
 }
 
@@ -68,6 +72,8 @@ interface RunRow {
   claimed_by: string;
   /** Computed by RUN_COLUMNS: the run's thread is still Scheduled-only. */
   scheduled_only?: number | null;
+  /** Computed by RUN_COLUMNS: the later turn that completed this failed run. */
+  continued_by?: string | null;
 }
 
 /** Everything the scheduler needs to persist about a job. */
@@ -111,6 +117,8 @@ export interface ScheduledJobRunRecord extends ScheduledJobRunDto {
   notifyKind: 'finished' | 'attention' | null;
   attention: 'approval' | 'input' | null;
   claimedBy: string;
+  /** The later turn in its thread that completed this failed run (runContinuation.ts); its own fields keep how the run itself ended. */
+  continuedByTurnId?: string | null;
 }
 
 /** How long past its time limit an unconfirmed execution keeps blocking admission. */
@@ -128,9 +136,11 @@ interface ReleasedExecution {
   releasesAt: number;
 }
 
-const JOB_COLUMNS = `j.*, (SELECT r.id FROM scheduled_job_runs r WHERE r.job_id = j.id AND r.status = 'running' ORDER BY r.started_at DESC LIMIT 1) AS active_run_id`;
+const JOB_COLUMNS = `j.*, (SELECT r.id FROM scheduled_job_runs r WHERE r.job_id = j.id AND r.status = 'running' ORDER BY r.started_at DESC LIMIT 1) AS active_run_id,
+  (SELECT ${CONTINUED_BY_TURN} FROM scheduled_job_runs r WHERE r.id = (SELECT l.id FROM scheduled_job_runs l
+    WHERE l.job_id = j.id AND l.status != 'running' ORDER BY l.started_at DESC, l.rowid DESC LIMIT 1)) AS last_run_continued_by`;
 const RUN_COLUMNS = `r.*, EXISTS (SELECT 1 FROM nodes n WHERE n.id = r.node_id AND n.scheduled_only_job_id IS NOT NULL
-  AND n.purged_at IS NULL) AS scheduled_only`;
+  AND n.purged_at IS NULL) AS scheduled_only, ${CONTINUED_BY_TURN} AS continued_by`;
 
 function parseScheduleColumn(raw: string): ScheduledJobSchedule {
   const value = JSON.parse(raw) as ScheduledJobSchedule;
@@ -138,6 +148,8 @@ function parseScheduleColumn(raw: string): ScheduledJobSchedule {
 }
 
 function toRecord(row: JobRow): ScheduledJobRecord {
+  // An auto-paused job keeps why it stopped until the user resumes it.
+  const continued = !!row.last_run_continued_by && row.auto_paused !== 1;
   return {
     botId: row.bot_id ?? null,
     id: row.id,
@@ -160,12 +172,13 @@ function toRecord(row: JobRow): ScheduledJobRecord {
     notify: row.notify === 1,
     enabled: row.enabled === 1,
     autoPaused: row.auto_paused === 1,
-    consecutiveFailures: row.consecutive_failures,
+    consecutiveFailures: continued ? 0 : row.consecutive_failures,
     timeoutSeconds: row.timeout_seconds,
     nextRunAt: row.next_run_at,
     lastRunAt: row.last_run_at,
-    lastStatus: isScheduledJobRunStatus(row.last_status) ? row.last_status : null,
-    lastError: row.last_error,
+    lastStatus: continued ? 'succeeded' : isScheduledJobRunStatus(row.last_status) ? row.last_status : null,
+    // A run skipped since then is still worth saying.
+    lastError: continued && !isSkipNote(row.last_error) ? null : row.last_error,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -223,6 +236,7 @@ function toRunRecord(row: RunRow): ScheduledJobRunRecord {
     attention: row.attention === 'approval' || row.attention === 'input' ? row.attention : null,
     claimedBy: row.claimed_by,
     scheduledOnly: row.scheduled_only === 1,
+    continuedByTurnId: row.continued_by ?? null,
   };
 }
 

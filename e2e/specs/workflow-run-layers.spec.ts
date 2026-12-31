@@ -115,7 +115,7 @@ test('the drawer lists finished runs from their summaries, and reads a run whole
   const message = page.locator('[data-msg-id="answer"]');
   await message.getByRole('button', { name: /^Workflows / }).click();
   await message.getByRole('button', { name: /^Done: Audit 0/ }).click();
-  await message.getByRole('button', { name: 'Open in Background work' }).click();
+  await message.getByRole('button', { name: 'View details' }).click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   const run = drawer.getByTestId('background-work-workflow');
   await expect(run.getByTestId('background-work-head')).toContainText('Audit 0');
@@ -219,7 +219,7 @@ test("the drawer opened on a run keeps its header in view when the run's clipped
   // The one finished run is a line under the reply, not a card.
   const line = page.locator('[data-msg-id="answer"]').getByTestId('workflow-run-line');
   await line.getByRole('button', { name: /^Done: Audit 0/ }).click();
-  await line.getByRole('button', { name: 'Open in Background work' }).click();
+  await line.getByRole('button', { name: 'View details' }).click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   await expect(drawer.getByTestId('background-work-workflow').getByTestId('workflow-result')).toBeVisible();
   // Only the page inside scrolls; the panel itself stays put.

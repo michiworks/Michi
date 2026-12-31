@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useRuntimeFieldCatalog } from './useRuntimeFieldCatalog';
 import { catalogKey } from './AgentRuntimeProfileFields';
-const api = vi.hoisted(() => ({ fetchAgentStatus: vi.fn(), fetchRuntimeCatalog: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchAgentStatus: vi.fn(), fetchRuntimeCatalog: vi.fn(), peekRuntimeCatalog: vi.fn() }));
 vi.mock('../../../services/api/agentRuntime', () => api);
 afterEach(() => { vi.resetAllMocks(); vi.useRealTimers(); });
 const response = (id: string) => ({ providers: [], models: [{ id }], capabilities: { reasoning: false, supportedReasoningLevels: [] } });
@@ -54,4 +54,17 @@ it('leaves a failed catalog retryable after bounded automatic retries are exhaus
   await act(async () => { view.result.current?.retry?.('claude', ''); await Promise.resolve(); });
   expect(view.result.current?.modelsFor[catalogKey('claude', '')]?.[0].id).toBe('recovered');
   expect(view.result.current?.errorsFor?.[catalogKey('claude', '')]).toBeUndefined();
+});
+
+it('shows the catalog this window holds while its refresh runs', async () => {
+  api.fetchAgentStatus.mockResolvedValue({ availableRuntimes: [] });
+  api.peekRuntimeCatalog.mockReturnValue(response('held'));
+  let finish!: (value: unknown) => void;
+  api.fetchRuntimeCatalog.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  const view = renderHook(() => useRuntimeFieldCatalog('local'));
+  await waitFor(() => expect(view.result.current).not.toBeNull());
+  act(() => view.result.current?.request('claude', ''));
+  expect(view.result.current?.modelsFor[catalogKey('claude', '')]?.[0].id).toBe('held');
+  await act(async () => { finish(response('fresh')); });
+  expect(view.result.current?.modelsFor[catalogKey('claude', '')]?.[0].id).toBe('fresh');
 });

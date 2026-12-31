@@ -17,7 +17,7 @@ import { requestWords } from '../agentRuns/AgentRunInteractions';
 import type { LocatedAgentRun } from '../agentRuns/agentRunSelectors';
 import { agentRunIdentityOfSession, isAgentRunSessionId, projectAgentRunSubagent } from '../agentRuns/agentRunSubagent';
 import { LoadAgentRunHistory } from '../agentRuns/useConversationAgentRuns';
-import { useOpenRunAsChat, useStopRun, type RunActionError } from '../agentRuns/useRunActions';
+import { useStopRun, type RunActionError } from '../agentRuns/useRunActions';
 import { commandTitle, plainOutput, useCommandOutput } from '../backgroundWork/commandOutput';
 import { openBackgroundWork, type BackgroundWorkFocus } from '../backgroundWork/backgroundWorkEvents';
 import { useConversationSubagent, useSubagentOfStep, useSubagentTones } from '../backgroundWork/useConversationSubagent';
@@ -94,20 +94,18 @@ function Links({ nodeId, focus, error, children }: { nodeId: string | null; focu
     <>
       <SeatLinks>
         {children}
-        {nodeId && <SeatLink end aria-haspopup="dialog" onClick={() => openBackgroundWork({ nodeId, focus })}>Open in Background work</SeatLink>}
+        {nodeId && <SeatLink end aria-haspopup="dialog" onClick={() => openBackgroundWork({ nodeId, focus })}>View details</SeatLink>}
       </SeatLinks>
       {error && <div role="alert" className="at-work__alert">{error.headline}<ErrorDetails text={error.detail} /></div>}
     </>
   );
 }
 
-/** What the drawer offers for a Run, through the same handlers. */
+/** A Run is stopped here, through the drawer's handler; it becomes a chat from the drawer (owner 2026-12-28). */
 function RunLinks({ resource, ...rest }: { resource: LocatedAgentRun; nodeId: string | null; focus: BackgroundWorkFocus }) {
-  const { open, opening, error: openError } = useOpenRunAsChat(resource);
-  const { stop, stopping, error: stopError } = useStopRun(resource);
+  const { stop, stopping, error } = useStopRun(resource);
   return (
-    <Links {...rest} error={stopError ?? openError}>
-      <SeatLink aria-busy={opening || undefined} onClick={open}>{opening ? 'Opening…' : 'Open as chat'}</SeatLink>
+    <Links {...rest} error={error}>
       {!isAgentRunTerminal(resource.value.status) && <SeatLink aria-busy={stopping || undefined} onClick={stop}>{stopping ? 'Stopping…' : 'Stop'}</SeatLink>}
     </Links>
   );

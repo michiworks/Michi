@@ -37,9 +37,11 @@
 .bot-mode[data-side] > .bot-mode__side { position: absolute; inset: 0; width: auto; max-width: none; box-shadow: none; }
 .bot-mode[data-side] > .bot-mode__main { visibility: hidden; }
 .bot-mode[data-side='solo'] .bot-mode__zoom { display: none; }
-/* The list of tasks, zoomed, and the page opened from it. */
+/* A list of the details, zoomed, and the page opened from it. */
 .bot-mode__side[data-split] > .bot-mode__page:first-child { right: auto; width: 460px; }
 .bot-mode__side[data-split] > .bot-mode__page:not(:first-child) { left: 460px; border-left: 1px solid var(--term-line); }
+/* The list's row has both, for the two of them. */
+.bot-mode__side[data-split] > .bot-mode__page:not(:first-child) :is(.bot-mode__zoom, .bot-mode__close) { display: none; }
 /* A page's text keeps a column to read, 900px and its sides, in a column wider than that. */
 .bot-mode__side .page-pane .branches-layout { box-sizing: border-box; width: 100%; max-width: 948px; margin-inline: auto; }
 .bot-mode__empty {
@@ -86,6 +88,24 @@
 .bot-mode__actions { flex: none; display: flex; gap: 2px; }
 .bot-mode__actions > .t-icon-btn { min-width: 30px; min-height: 30px; color: var(--term-muted); }
 .bot-mode__actions > .t-icon-btn[aria-pressed='true'] { background: var(--term-alt2); color: var(--term-fg); }
+/* A Bot's details by tab: the selected one is filled, and keeps its heavier width whichever is selected. */
+.bot-mode__tabs { display: flex; gap: 2px; min-width: 0; margin-left: -8px; }
+.bot-mode__tab { height: 30px; padding: 0 11px; border: 0; border-radius: var(--ui-radius); background: none; color: var(--term-muted); font: inherit; cursor: pointer; }
+.bot-mode__tab[aria-selected='true'] { background: var(--term-alt2); color: var(--term-fg); }
+@media (hover: hover) { .bot-mode__tab:hover { color: var(--term-fg); } }
+.bot-mode__tab:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.bot-mode__panel { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.bot-mode__note { margin: 0; padding: 40px 14px; color: var(--term-muted); text-align: center; }
+/* Between what a task made, and back to the task it was made for. */
+.bot-mode__pager { flex: none; display: flex; align-items: center; gap: 2px; margin-left: auto; color: var(--term-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.bot-mode__pager > .t-icon-btn { min-width: 30px; min-height: 30px; color: var(--term-muted); }
+.bot-mode__pager > .t-icon-btn[aria-disabled] { opacity: 0.35; cursor: default; }
+.bot-mode__pager + .bot-mode__actions { margin-left: 0; }
+.bot-mode__source { flex: none; align-self: flex-start; display: flex; align-items: center; gap: 7px; max-width: 100%; box-sizing: border-box; height: 28px; margin-top: -6px; padding: 0 16px 6px; border: 0; background: none; color: var(--term-muted); font: inherit; font-size: var(--fs-md); cursor: pointer; }
+.bot-mode__source > svg { flex: none; }
+.bot-mode__source > span:not(.sr-only) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .bot-mode__source:hover { color: var(--term-fg); } }
+.bot-mode__source:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .bot-mode__made { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .bot-mode__name,
 .bot-mode__machine > span:last-child,
@@ -107,4 +127,7 @@
 .bot-mode__place > svg { flex: none; color: var(--term-muted); }
 
 .bot-mode[data-layout='phone'] .bot-mode__caption { padding-right: 4px; }
+.bot-mode[data-layout='phone'] :is(.bot-mode__tab, .bot-mode__source) { height: 44px; }
+.bot-mode[data-layout='phone'] .bot-mode__source { margin-top: -10px; }
+.bot-mode[data-layout='phone'] .bot-mode__pager > .t-icon-btn,
 .bot-mode[data-layout='phone'] .bot-mode__caption > .t-icon-btn { min-width: 44px; min-height: 44px; }

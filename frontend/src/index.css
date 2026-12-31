@@ -4457,13 +4457,13 @@ ol.t-ctx-list,
    box only near the size it is drawn at. The zoom makes the picture's own size
    smaller than the box; the minimums then scale it up, ratio kept, until it covers. */
 .cover-crop,
-.pg-card__shot > .pv-image[data-mode='thumb'] {
+:is(.pg-card__shot, .made-thumb__shot) > .pv-image[data-mode='thumb'] {
   position: relative;
   display: block;
   overflow: clip;
 }
 .cover-crop > img,
-.pg-card__shot > .pv-image[data-mode='thumb'] > img {
+:is(.pg-card__shot, .made-thumb__shot) > .pv-image[data-mode='thumb'] > img {
   position: absolute;
   top: 50%;
   left: 50%;

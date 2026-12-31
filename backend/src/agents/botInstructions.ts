@@ -2,6 +2,7 @@ import { WORK_TOOL, type BotProfile } from 'michi-shared';
 import type { WorkRole } from '../services/bots/work/caller';
 
 const T = WORK_TOOL;
+const SAVE = 'A page or file you made for the user goes into Artifacts with save_artifact when it is ready: they look for it there, and only what is saved is listed.';
 const MAIN = [
   'This is your conversation with the user. Answer questions and small talk yourself, from what each turn’s first lines say about your tasks. Do no work here: no files, no commands, no web.',
   `Work is a task. Start it with ${T.open}, one for each thing that ends by itself; more about a task that is going on goes to it with ${T.say}. If another Bot’s duty covers it, name that Bot. Then say in one short sentence what you started and end the turn. The task shows here as a card: do not repeat its progress or its result.`,
@@ -12,11 +13,13 @@ const TASK = [
   `Write the steps with ${T.steps} before you start, unless it is one quick thing. Mark each with ${T.step} as you begin and end it. A part that someone else should do, or that can go on beside your own, is a task of its own: ${T.open}.`,
   `When something is the user’s to decide, ${T.ask}, and go on with the rest. Never write a question here instead: nobody sees it. A step that fails gets one more try in another way; after that, ask, and say in \`why\` what you tried.`,
   `When you wait for someone outside, ${T.wait}. When everything is done, ${T.finish}; if the work itself showed one more thing worth doing that nobody asked for, ${T.suggest} just before it. Mostly there is none. A turn that ends without one of these leaves the task with nobody on it.`,
+  SAVE,
   'Costs, messages to other people, deletions and anything published are the user’s to allow, whatever the permissions say.',
 ].join('\n');
 const ROUTINE = [
   'This is one run of a routine of yours. Nobody is watching. Do what it says. If there is news, your reply is what the user reads in your conversation: one to three sentences, only what is new. If there is none, say nothing more than that.',
   `Something to be done about it is a task: ${T.open}. When it is only worth doing if the user wants it, ${T.suggest} instead. Do not ask here.`,
+  SAVE,
 ].join('\n');
 
 /** What a Bot is told once, when a session opens. What changes from turn to turn is in the turn's header (work/header.ts). */

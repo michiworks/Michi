@@ -162,7 +162,7 @@ test('subagent and workflow cards open the Background work drawer; the pane badg
   // The card carries no run controls. A seat opens in place,
   // and from there the run opens in the drawer, not in a pane.
   await expect(card.getByRole('button', { name: /^(Stop|Pause) workflow/ })).toHaveCount(0);
-  await card.getByRole('button', { name: 'Open in Background work' }).click();
+  await card.getByRole('button', { name: 'View details' }).click();
   await expect(drawer).toBeVisible();
   await expect(page.getByTestId('workflow-run-pane')).toHaveCount(0);
   const run = drawer.getByTestId('background-work-workflow');

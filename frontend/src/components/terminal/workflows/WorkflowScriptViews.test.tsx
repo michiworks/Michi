@@ -560,7 +560,7 @@ describe('WorkflowScriptReceipt', () => {
       fireEvent.click(within(line).getByRole('button', { name: /^Done: Review loop 14 files, not applied yet/ }));
       expect(opened).not.toHaveBeenCalled();
       expect(within(line).getByRole('list', { name: 'Changed files' }).textContent).toContain('src/payments/capture.ts+14−11');
-      fireEvent.click(within(line).getByRole('button', { name: 'Open in Background work' }));
+      fireEvent.click(within(line).getByRole('button', { name: 'View details' }));
       expect(opened).toHaveBeenCalledWith({ nodeId: 'caller', focus: { kind: 'workflow', runKey: RUN_KEY('wfr_review') } });
     } finally {
       window.removeEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);

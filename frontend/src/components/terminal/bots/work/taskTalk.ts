@@ -28,6 +28,9 @@ export function reasonOf(result: WorkResult<unknown>, action: string, target: st
   return result.error;
 }
 
+/** For a card that shows itself why it failed. */
+export const orThrow = (result: WorkResult<unknown>): void => { if (!result.ok) throw new Error(result.error); };
+
 /** Rejects with the reason; DecisionCard shows it. */
 export async function answerQuestion(decisionId: string, given: DecisionAnswer): Promise<void> {
   const result = await workActions.answer(decisionId, given.option !== undefined ? { option: given.option } : { text: given.text ?? '' });

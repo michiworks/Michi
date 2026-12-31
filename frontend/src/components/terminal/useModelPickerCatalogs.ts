@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentCapabilities, AgentModelInfo, AgentProviderInfo, RuntimeCatalogResponse } from '../../services/api';
-import { fetchRuntimeCatalog } from '../../services/api/agentRuntime';
+import { fetchRuntimeCatalog, peekRuntimeCatalog } from '../../services/api/agentRuntime';
 import { useBackendScope } from '../../hooks/useBackendScope';
 import { useAuthSession } from '../../services/auth';
 import { filterAvailableRuntimes } from '../../lib/runtimeVisibility';
@@ -15,6 +15,9 @@ type Loaded = { catalog?: RuntimeCatalogResponse; loading: boolean; error: strin
 const groupKey = (runtime: string, provider?: string) => JSON.stringify([runtime, provider ?? '']);
 const configured = (p: AgentProviderInfo) => p.hasChatModels !== false
   && (p.hasKey === true || (p.hasKey === undefined && (p.requiresUserKey === false || !!p.customEndpoint?.baseUrl)));
+
+/** Pi's provider list as last read, per owner and backend: the shared catalog cache keeps Pi's answers by provider only. */
+const lastPiProviders = new Map<string, RuntimeCatalogResponse>();
 
 /** Reuse the owner/backend-scoped read-only catalog API; never changes runtime defaults. */
 export function useModelPickerCatalogs(props: ComposerModelPickerProps) {
@@ -38,6 +41,7 @@ export function useModelPickerCatalogs(props: ComposerModelPickerProps) {
     requested.current.add(ticket);
     setLoaded(prev => ({ ...prev, [key]: { ...prev[key], loading: true, error: null } }));
     void fetchRuntimeCatalog(runtime, provider, { connectionId: scope.connectionId, userId, refresh }).then(catalog => {
+      if (runtime === 'pi' && !provider && catalog.capabilities) lastPiProviders.set(generation, catalog);
       if (liveGeneration.current === generation) setLoaded(prev => ({ ...prev, [key]: { catalog, loading: false, error: catalog.capabilities ? null : 'Catalog unavailable' } }));
     }, error => {
       if (liveGeneration.current === generation) setLoaded(prev => ({ ...prev, [key]: { ...prev[key], loading: false, error: error instanceof Error ? error.message : 'Couldn’t load models' } }));
@@ -52,11 +56,19 @@ export function useModelPickerCatalogs(props: ComposerModelPickerProps) {
     }
   }, [runtimeIds, props.resolvedBinding.runtime, request]);
 
+  // A catalog this window already holds shows at once; the request, which can
+  // wait for a CLI to start, updates it from behind.
+  const entryOf = (runtime: string, provider?: string): Loaded | undefined => {
+    const entry = loaded[groupKey(runtime, provider)];
+    const catalog = entry?.catalog?.capabilities ? entry.catalog
+      : peekRuntimeCatalog(scope.base, runtime, provider, userId) ?? (runtime === 'pi' && !provider ? lastPiProviders.get(generation) : undefined);
+    return catalog ? { catalog, loading: false, error: entry?.error ?? null } : entry;
+  };
   const groups: PickerGroup[] = [];
   const piProviders = new Map<string, AgentProviderInfo>();
   for (const runtime of runtimes) {
     const isCurrent = runtime.id === props.resolvedBinding.runtime;
-    const base = loaded[groupKey(runtime.id)];
+    const base = entryOf(runtime.id);
     const caps = isCurrent ? props.catalogCapabilities ?? (props.agentStatus?.runtime === runtime.id ? props.agentStatus.capabilities : null) : base?.catalog?.capabilities ?? null;
     const providers = isCurrent ? props.providers?.length ? props.providers : props.agentStatus?.runtime === runtime.id ? props.agentStatus.providers ?? [] : [] : base?.catalog?.providers ?? [];
     if (runtime.id === 'pi' && caps?.providerModels !== false) {
@@ -71,7 +83,7 @@ export function useModelPickerCatalogs(props: ComposerModelPickerProps) {
         models: [], capabilities: caps, loading: false, error: base.error, retry: () => request('pi', undefined, true) });
       for (const provider of piProviders.values()) {
         const current = isCurrent && provider.id === props.resolvedBinding.provider;
-        const data = loaded[groupKey('pi', provider.id)];
+        const data = entryOf('pi', provider.id);
         groups.push({ id: groupKey('pi', provider.id), runtime: 'pi', provider: provider.id, label: `${provider.label} · Pi`, providerInfo: provider,
           models: current ? props.providerModels.length || !props.modelsLoading ? props.providerModels : data?.catalog?.models ?? [] : data?.catalog?.models ?? [], capabilities: caps ?? data?.catalog?.capabilities ?? null,
           loading: current ? props.modelsLoading : data?.loading ?? true, waiting: current && props.modelsWaiting,

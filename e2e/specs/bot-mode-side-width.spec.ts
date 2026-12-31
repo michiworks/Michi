@@ -1,6 +1,6 @@
 import type { PageBlock } from 'michi-shared';
 import { expect, test, type Page } from '@playwright/test';
-import { bootBots, createBotsMock, openBots, openFromTasks } from '../fixtures/botsFixtures';
+import { bootBots, createBotsMock, openBots, openFromArtifacts, openFromTasks } from '../fixtures/botsFixtures';
 
 /** The right column of Bot mode: half until its edge is dragged, one width for every page, filling the area on demand or for want of room. */
 
@@ -35,7 +35,7 @@ async function drag(page: Page, dx: number) {
 test('the edge drags between its limits, also over a file, and the width stays for the next page', async ({ page }) => {
   await bootBots(page, mockMade());
   await openBots(page);
-  await openFromTasks(page, 'Kettle home');
+  await openFromArtifacts(page, 'Kettle home');
   const all = await room(page);
   expect(Math.abs(await width(page) - all / 2)).toBeLessThanOrEqual(1);
   const half = await width(page);
@@ -58,7 +58,7 @@ test('the edge drags between its limits, also over a file, and the width stays f
 test('a page has one row over it, its table keeps its columns, and Zoom fills Bots until Esc', async ({ page }) => {
   await bootBots(page, mockMade());
   await openBots(page);
-  await openFromTasks(page, 'Parents left out');
+  await openFromArtifacts(page, 'Parents left out');
   const title = side(page).getByRole('heading', { name: 'Parents left out' });
   await expect(title).toHaveCount(1);
   await expect(side(page).locator('.page-pane-header')).toHaveCount(0);
@@ -96,7 +96,7 @@ test('with no room for two the page takes the area, and Close brings the convers
   await page.setViewportSize({ width: 1000, height: 800 });
   await bootBots(page, mockMade());
   await openBots(page);
-  await openFromTasks(page, 'Parents left out');
+  await openFromArtifacts(page, 'Parents left out');
   expect(await width(page)).toBe(await room(page));
   await expect(main(page)).toBeHidden();
   await expect(side(page).getByRole('button', { name: 'Zoom', exact: true })).toBeHidden();

@@ -1,10 +1,12 @@
 import { useId, type ReactNode } from 'react';
-import { stepCount, stepsOf, taskMap, type BotsSnapshot, type DecisionDto, type WorkTaskDto } from 'michi-shared';
+import { stepCount, stepsOf, taskMap, type BotMadePage, type BotsSnapshot, type DecisionDto, type WorkTaskDto } from 'michi-shared';
 import { useNow } from '../../../../hooks/useNow';
 import { AttachmentPills } from '../../AttachmentPills';
 import { ChatIcon, ChevronRightIcon, TurningChevronRightIcon } from '../../icons';
+import { PageKindGlyph } from '../../pageview/PageKindGlyph';
 import { BotFace } from './BotFace';
 import { DecisionCard } from './DecisionCard';
+import { firstOf, madeIn, madePageKind, madeTitle } from './madeKind';
 import { saidWords } from './taskPageText';
 import { botOf, nowOf, questionsOf, subtree, type DecisionAnswer } from './taskStepsView';
 import type { SaidHere } from './taskTalk';
@@ -13,7 +15,7 @@ import { workLine } from './workLine';
 import './taskCard.css';
 
 export interface TaskCardProps extends QuestionActions {
-  snapshot: Pick<BotsSnapshot, 'bots' | 'tasks' | 'decisions' | 'now'>;
+  snapshot: Pick<BotsSnapshot, 'bots' | 'tasks' | 'decisions' | 'now' | 'made'>;
   taskId: string;
   /** Its name when the snapshot no longer has it: the card is then that one line. */
   title?: string;
@@ -21,6 +23,8 @@ export interface TaskCardProps extends QuestionActions {
   now?: number;
   /** Opens the task, at one of its steps when that step was pressed. */
   onOpen: (taskId: string, stepId?: string) => void;
+  /** Opens a page it made. */
+  onOpenMade: (pageId: string) => void;
   /** The question that is open in this card. */
   openQuestionId?: string | null;
 }
@@ -42,7 +46,7 @@ interface QuestionActions {
  * opens the task; a step opens it at that step. A step that asks says its
  * question, and a press opens that in place.
  */
-export function TaskCard({ snapshot, taskId, title, now: fixedNow, onOpen, openQuestionId = null, ...actions }: TaskCardProps) {
+export function TaskCard({ snapshot, taskId, title, now: fixedNow, onOpen, onOpenMade, openQuestionId = null, ...actions }: TaskCardProps) {
   const clock = useNow(60_000, fixedNow === undefined);
   const at = fixedNow ?? clock;
   const tasks = taskMap(snapshot.tasks);
@@ -50,6 +54,7 @@ export function TaskCard({ snapshot, taskId, title, now: fixedNow, onOpen, openQ
   if (!task) return title ? <NamedCard title={title} onOpen={() => onOpen(taskId)} /> : null;
   const lineOf = (one: WorkTaskDto) => workLine(one, { tasks, now: snapshot.now[one.id], at });
   const chevron = <ChevronRightIcon size="sm" className="work-card__go" />;
+  const made = <Made pages={madeIn(snapshot.made, subtree(snapshot.tasks, taskId))} onOpen={onOpenMade} onMore={() => onOpen(taskId)} />;
 
   if (task.outcome) {
     return (
@@ -62,6 +67,7 @@ export function TaskCard({ snapshot, taskId, title, now: fixedNow, onOpen, openQ
           </span>
           {chevron}
         </button>
+        {made}
       </div>
     );
   }
@@ -121,6 +127,21 @@ export function TaskCard({ snapshot, taskId, title, now: fixedNow, onOpen, openQ
           )}
         </div>
       )}
+      {made}
+    </div>
+  );
+}
+
+/** What it made, by name; more than fit are on its page. */
+function Made({ pages, onOpen, onMore }: { pages: readonly BotMadePage[]; onOpen: (pageId: string) => void; onMore: () => void }) {
+  if (!pages.length) return null;
+  const { shown, more } = firstOf(pages, 3);
+  return (
+    <div className="work-card__made" role="group" aria-label="Artifacts">
+      {shown.map((page) => (
+        <button key={page.id} type="button" className="work-card__chip" onClick={() => onOpen(page.id)}><PageKindGlyph kind={madePageKind(page.file)} /><span>{madeTitle(page)}</span></button>
+      ))}
+      {more > 0 && <button type="button" className="work-card__chip" aria-label={`${more} more artifacts`} onClick={onMore}>+{more}</button>}
     </div>
   );
 }

@@ -437,6 +437,60 @@ describe('ScheduledJobScheduler', () => {
     assert.equal(scheduler.getJob(job.id).consecutiveFailures, 1);
   });
 
+  test('a failed run carried on to the end in its own thread counts as succeeded, for the job and in its runs', async () => {
+    const scheduler = makeScheduler();
+    const job = scheduler.createJob(baseJob);
+    executor.autoResolve = { status: 'failed', summary: null, error: 'boom' };
+    await scheduler.runNow(job.id);
+    await settle();
+    const later = (id: string, end: 'done' | 'error', startedAt: number, nodeId = 'node-1') => {
+      let turn = createDurableTurn({ turnId: id, assistantId: `a-${id}`, nodeId, workspaceId: 'ws-a', displayUserText: 'Try again', startedAt });
+      beginTurn(turn);
+      turn = applyTurnEvent(turn, { event: 'chunk', data: { seq: 1, text: `Reply of ${id}` } } as ChatStreamEvent);
+      finalizeTurn(applyTurnEvent(turn, (end === 'done' ? { event: 'done', data: { seq: 2, stopReason: 'end_turn' } }
+        : { event: 'error', data: { seq: 2, message: 'boom again' } }) as ChatStreamEvent));
+    };
+    const state = () => {
+      const { lastStatus, lastError, consecutiveFailures } = scheduler.listJobs()[0];
+      const [run] = scheduler.listRuns(job.id);
+      return { lastStatus, lastError, consecutiveFailures, run: [run.status, run.error, run.summary] };
+    };
+    const failed = { lastStatus: 'failed', lastError: 'boom', consecutiveFailures: 1, run: ['failed', 'boom', null] };
+
+    later('retry-1', 'error', now + 1000);
+    assert.deepEqual(state(), failed, 'a retry that failed too leaves the run failed');
+    later('retry-2', 'done', now + 2000);
+    later('question', 'done', now + 3000);
+    const succeeded = { lastStatus: 'succeeded', lastError: null, consecutiveFailures: 0, run: ['succeeded', null, 'Reply of retry-2'] };
+    assert.deepEqual(state(), succeeded, 'the turn that completed it gives the result, not a later one');
+    assert.equal(scheduler.getJob(job.id).lastStatus, 'succeeded');
+    const [run] = scheduler.listRuns(job.id);
+    assert.equal(run.startedAt, now + 2000);
+    assert.equal(scheduler.getRun(run.id).status, 'succeeded');
+
+    now += 10_000;
+    await scheduler.runNow(job.id);
+    await settle();
+    assert.deepEqual(state(), failed, 'the next run stands on its own, and counts from one');
+  });
+
+  test('a reused thread\'s next run does not make the failed run before it succeed', async () => {
+    const scheduler = makeScheduler();
+    const job = scheduler.createJob(baseJob);
+    executor.autoResolve = { status: 'failed', summary: null, error: 'boom' };
+    await scheduler.runNow(job.id);
+    await settle();
+    now += 10_000;
+    executor.autoResolve = { status: 'succeeded', summary: 'fine', error: null };
+    await scheduler.runNow(job.id);
+    await settle();
+    // Both runs in one thread, as a persistent job has them.
+    getDb().prepare("UPDATE scheduled_job_runs SET node_id='node-1' WHERE job_id=?").run(job.id);
+    getDb().prepare(`INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, completed_at, updated_at)
+      VALUES ('turn-2', 'node-1', 'a-turn-2', 'completed', ?, ?, ?)`).run(now, now, now);
+    assert.deepEqual(scheduler.listRuns(job.id).map((run) => run.status), ['succeeded', 'failed']);
+  });
+
   test('does not run a job while its workspace is archived, and runs it again once unarchived', async () => {
     let archived = false;
     const scheduler = makeScheduler({ workspaceArchived: (id) => archived && id === 'ws-a' });

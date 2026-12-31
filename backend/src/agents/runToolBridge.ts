@@ -35,6 +35,7 @@ import { isTerminalRunStatus } from './runs/agentRunStateMachine';
 import type { AgentRunInputResult } from './runs/agentRunCoordinator';
 import { permissionAnswer } from './runs/agentRunInteractions';
 import type { SpawnCoordinatedRunInput } from './runs/ports';
+import type { WatchReader } from './runs/agentRunWatchCoordinator';
 import {
   agentToolOperationId,
   type ActiveTurnResolver,
@@ -91,8 +92,8 @@ interface WatchCoordinatorPort {
   watchSpawnedRun(run: AgentRunDtoV1): AgentRunWatchDtoV1 | null;
   spawnWatchHolding(ownerUserId: string, runIds: readonly string[],
     parent: { parentRunId: string | null; parentNodeId: string | null }): AgentRunWatchDtoV1 | null;
-  /** wait_agent returned a fired wake Watch's result to the Parent turn it wakes: its wake is withdrawn. */
-  consumed?(ownerUserId: string, watchId: string): void;
+  /** A chat's turn read these members' final results: the Watch's wake is withdrawn once the chat has read them all. */
+  resultsRead?(reader: WatchReader, watchId: string, runIds: readonly string[]): Promise<void>;
 }
 
 /**
@@ -434,7 +435,7 @@ async function checkAgent(deps: AgentRunToolBridgeDeps, runId: string, runtimeTo
   if (thread) return { version: 1, run: threadRunView(thread) };
   const run = ownedRun(deps, runId);
   // An ended Run's view carries its result, as wait_agent's does.
-  if (isTerminalRunStatus(run.status)) await consumeRunWakes(deps, [runId, run.id], runtimeToolCallId);
+  await noteRunRead(deps, runId, run, runtimeToolCallId);
   return { version: 1, run: await parentRunView(deps, run) };
 }
 
@@ -510,7 +511,7 @@ async function waitAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unkn
       throw new Error('Run not found');
     }
     const result = await deps.coordinator.wait(deps.caller.ownerUserId, runId, timeoutMs, args.untilTerminal === true);
-    if (result.run && isTerminalRunStatus(result.run.status)) await consumeRunWakes(deps, [runId, result.run.id], runtimeToolCallId);
+    if (result.run) await noteRunRead(deps, runId, result.run, runtimeToolCallId);
     return { version: 1, run: result.run ? await parentRunView(deps, result.run) : null,
       resultBundle: compactBundle(result.resultBundle), stillRunning: result.stillRunning };
   }
@@ -518,43 +519,28 @@ async function waitAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unkn
 }
 
 /**
- * A fired wake Watch whose result wait_agent returns to the very turn the
- * Watch wakes (its parentTurnId): that turn has the result, so the wake
- * that would bring it again after the turn is withdrawn. Another turn's
- * wait leaves the wake owed. Never throws.
+ * wait_agent or check_agent returned these Runs' final results to a chat's
+ * turn: the coordinator withdraws a wake that would only bring them again
+ * (resultsRead). Never throws: without a durably anchored turn, or on a
+ * failure, the wake stays owed.
  */
-async function consumeWatchWake(deps: AgentRunToolBridgeDeps, watch: AgentRunWatchDtoV1, runtimeToolCallId: string | null): Promise<void> {
-  if (!deps.watches.consumed || watch.status !== 'fired' || watch.completionMode !== 'wake') return;
-  if (!watch.parentNodeId || !watch.parentTurnId || deps.caller.kind === 'agent_run') return;
+async function noteResultsRead(deps: AgentRunToolBridgeDeps, watches: readonly AgentRunWatchDtoV1[], runIds: readonly string[],
+  runtimeToolCallId: string | null): Promise<void> {
+  if (!deps.watches.resultsRead || deps.caller.kind === 'agent_run' || watches.length === 0) return;
   try {
-    const { anchor } = await resolveCaller(deps.caller, deps.activeTurns, runtimeToolCallId);
-    if (anchor.parentNodeId === watch.parentNodeId && anchor.parentTurnId === watch.parentTurnId) {
-      deps.watches.consumed(deps.caller.ownerUserId, watch.id);
-    }
-  } catch {
-    // No durably anchored turn: the wake stays owed.
-  }
-}
-
-/**
- * wait_agent or check_agent returned an ended Run's result to the turn a wake Watch would
- * wake with it: when that Watch holds only this Run, it fires now and its
- * wake is withdrawn, as for a wait on the Watch. A Watch that also holds
- * Runs this wait did not return still wakes. Never throws.
- */
-async function consumeRunWakes(deps: AgentRunToolBridgeDeps, waited: readonly string[], runtimeToolCallId: string | null): Promise<void> {
-  if (!deps.repository.listWakeWatchesForRun || !deps.watches.consumed) return;
-  const { ownerUserId } = deps.caller;
-  try {
-    for (const held of deps.repository.listWakeWatchesForRun(ownerUserId, waited.at(-1)!)) {
-      if (!held.runIds.every((id) => waited.includes(id))) continue;
-      if (held.status === 'active') await deps.watches.evaluate(ownerUserId, held.id);
-      const watch = deps.repository.getWatch(ownerUserId, held.id);
-      if (watch) await consumeWatchWake(deps, watch, runtimeToolCallId);
-    }
+    const { ownerUserId, anchor } = await resolveCaller(deps.caller, deps.activeTurns, runtimeToolCallId);
+    if (!anchor.parentNodeId || !anchor.parentTurnId) return;
+    const reader = { ownerUserId, nodeId: anchor.parentNodeId, turnId: anchor.parentTurnId };
+    for (const watch of watches) await deps.watches.resultsRead(reader, watch.id, runIds);
   } catch {
     // The wake stays owed.
   }
+}
+
+/** An ended Run's result went to the caller, by the id asked for or its successor's: every wake Watch holding it may be done. */
+async function noteRunRead(deps: AgentRunToolBridgeDeps, asked: string, run: AgentRunDtoV1, runtimeToolCallId: string | null): Promise<void> {
+  if (!isTerminalRunStatus(run.status)) return;
+  await noteResultsRead(deps, deps.repository.listWakeWatchesForRun?.(deps.caller.ownerUserId, run.id) ?? [], [asked, run.id], runtimeToolCallId);
 }
 
 async function waitForWatch(deps: AgentRunToolBridgeDeps, watchId: string, timeoutMs: number, runtimeToolCallId: string | null) {
@@ -566,7 +552,7 @@ async function waitForWatch(deps: AgentRunToolBridgeDeps, watchId: string, timeo
   await deps.watches.evaluate(deps.caller.ownerUserId, watchId);
   watch = deps.repository.getWatch(deps.caller.ownerUserId, watchId) ?? watch;
   if (watch.status !== 'active') {
-    await consumeWatchWake(deps, watch, runtimeToolCallId);
+    await noteResultsRead(deps, [watch], watch.runIds, runtimeToolCallId);
     return watchResult(deps, watch, false);
   }
 
@@ -582,7 +568,7 @@ async function waitForWatch(deps: AgentRunToolBridgeDeps, watchId: string, timeo
     const timer = setTimeout(finish, timeoutMs);
   });
   watch = deps.repository.getWatch(deps.caller.ownerUserId, watchId) ?? watch;
-  await consumeWatchWake(deps, watch, runtimeToolCallId);
+  if (watch.status === 'fired') await noteResultsRead(deps, [watch], watch.runIds, runtimeToolCallId);
   return watchResult(deps, watch, watch.status === 'active');
 }
 

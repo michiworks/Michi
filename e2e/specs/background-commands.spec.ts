@@ -99,7 +99,7 @@ async function checkBackgroundCommands(page: Page, phone: boolean) {
   await page.evaluate(() => document.fonts.ready);
   await page.locator('.terminal-pane').first().screenshot({ path: test.info().outputPath('background-commands-card.png') });
   await expect(atWork.getByRole('button', { name: 'Stop' })).toBeVisible();
-  await atWork.getByRole('button', { name: 'Open in Background work' }).click();
+  await atWork.getByRole('button', { name: 'View details' }).click();
 
   // The drawer opens inside the command it was opened from.
   const drawer = page.getByRole('dialog', { name: 'Background work' });

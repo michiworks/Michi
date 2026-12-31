@@ -4,6 +4,7 @@ import type { MultiModelRunView, WorkflowRunDtoV1 } from 'michi-shared';
 import { MessageWorkflowRuns } from './MessageWorkflowRuns';
 import { WorkflowApprovals } from './WorkflowApprovals';
 import { WorkflowRunCard } from './WorkflowRunCard';
+import { PaneReadingContext, type PaneReading } from '../PaneReadingContext';
 import { WorkflowRunDetail, WorkflowRunPane } from './WorkflowRunPane';
 import { runNounTitle, workflowNodeActivity, workflowNodeRows, workflowNow } from './workflowPresentation';
 import {
@@ -99,7 +100,7 @@ describe('WorkflowRunCard', () => {
     expect([alpha, beta].map((seat) => seat.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
     expect(body().textContent).toContain('BETA_MARKER=B');
     expect(onOpen).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
     fireEvent.click(beta);
     expect(screen.queryByTestId('workflow-stage-body')).toBeNull();
@@ -133,6 +134,38 @@ describe('WorkflowRunCard', () => {
     render(<WorkflowRunCard run={run({ nodes })} />);
     expect(rows()[0].getAttribute('data-mark')).toBe('failed');
     expect(within(body()).getByText('No such file').getAttribute('data-tone')).toBe('failed');
+  });
+
+  it('folds to its head, which counts its agents and still says what it waits for, and stays folded in its pane', () => {
+    const reading: PaneReading = { openFolds: new Set(), position: { current: null } };
+    const card = (patch = {}) => <PaneReadingContext.Provider value={reading}><WorkflowRunCard run={run(patch)} /></PaneReadingContext.Provider>;
+    const head = () => screen.getByRole('button', { name: 'Readonly observability probe' });
+    const first = render(card());
+    expect(head().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(head());
+    expect(screen.queryAllByTestId('workflow-stage-row')).toEqual([]);
+    expect(screen.getByTestId('workflow-run-card').textContent).toContain('1 of 3');
+    first.unmount();
+    render(card({ approvals }));
+    expect(head().getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText('Waiting for you: Approve Write File?')).toBeTruthy();
+    fireEvent.click(head());
+    expect(rows()).toHaveLength(2);
+    expect(screen.getAllByText('Waiting for you: Approve Write File?')).toHaveLength(1);
+  });
+
+  it('leaves the failed seat shut once the person shut it, when the chat is shown again', () => {
+    const reading: PaneReading = { openFolds: new Set(), position: { current: null } };
+    const nodes = run().nodes.map((node) => (node.id === 'read-alpha' ? { ...node, status: 'failed' as const, error: 'No such file' } : node));
+    const card = <PaneReadingContext.Provider value={reading}><WorkflowRunCard run={run({ nodes })} /></PaneReadingContext.Provider>;
+    const first = render(card);
+    fireEvent.click(seats()[0]);
+    expect(screen.queryByTestId('workflow-stage-body')).toBeNull();
+    first.unmount();
+    render(card);
+    expect(screen.queryByTestId('workflow-stage-body')).toBeNull();
+    fireEvent.click(seats()[0]);
+    expect(body().textContent).toContain('No such file');
   });
 
   it('says why a stage failed or paused where none of its seats can', () => {
@@ -263,7 +296,7 @@ describe('MessageWorkflowRuns', () => {
     expect(open.getAttribute('aria-expanded')).toBe('true');
     expect(line.textContent).not.toContain('Probe the alpha files');
     expect(onOpen).not.toHaveBeenCalled();
-    fireEvent.click(within(line).getByRole('button', { name: 'Open in Background work' }));
+    fireEvent.click(within(line).getByRole('button', { name: 'View details' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'wfr_a' }), 'alpha-probe');
   });
@@ -281,7 +314,7 @@ describe('MessageWorkflowRuns', () => {
     expect(lines.map((line) => line.querySelector('.work-row__text')?.textContent)).toEqual(['Stopped: Beta', 'Failed: Delta', 'Done: Alpha', 'Done: Gamma']);
     expect(within(lines[2]).getByText('1m')).toBeTruthy();
     fireEvent.click(lines[0]);
-    fireEvent.click(getByRole('button', { name: 'Open in Background work' }));
+    fireEvent.click(getByRole('button', { name: 'View details' }));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'wfr_b' }), 'beta');
   });
 });

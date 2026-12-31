@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import type { PagePaneItem } from '../../../../state/paneItems';
@@ -11,6 +11,7 @@ vi.mock('../../spaces/PagePane', () => ({ default: ({ item, head }: { item: Page
 ) }));
 
 import { receiveBotsChangedFrame } from '../../../../state/bots/botsChangedFeed';
+import { dispatchBotRoute, getBotRoute } from '../../../../state/bots/botRoute';
 import { openWork, reloadWork, resetWorkStoreForTests } from '../../../../state/bots/workStore';
 import { BotMadeView } from './BotMadeView';
 
@@ -36,6 +37,33 @@ describe('BotMadeView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect([onBack, onClose].map((call) => call.mock.calls.length)).toEqual([1, 1]);
+  });
+
+  it('says which task it was made for, and opens that task over it', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ ...fixtureSnapshot(), made: [{ ...PLAN, task: { id: 'old', title: 'Norway' } }] })));
+    dispatchBotRoute({ type: 'made', pageId: 'plan', botId: 'travel' });
+    await act(async () => { await reloadWork(); });
+    render(<BotMadeView pageId="plan" onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Made for Norway' }));
+    expect(getBotRoute().side).toEqual([{ kind: 'made', pageId: 'plan' }, { kind: 'task', taskId: 'old', stepId: null }]);
+  });
+
+  it('opened from its task’s page, steps to the others the task made and not beyond them', async () => {
+    const made = ['plan', 'huts', 'fares'].map((id) => ({ ...PLAN, id, title: id, nodeId: 'n-norway', task: { id: 'norway', title: 'Norway' } }));
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ ...fixtureSnapshot(), made: [...made, { ...PLAN, id: 'other', nodeId: 'n-home' }] })));
+    dispatchBotRoute({ type: 'task', taskId: 'norway', botId: 'travel' });
+    dispatchBotRoute({ type: 'over', page: { kind: 'made', pageId: 'huts' } });
+    await act(async () => { await reloadWork(); });
+    render(<BotMadeView pageId="huts" taskId="norway" onClose={() => {}} />);
+    expect(await screen.findByText('2 / 3')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Made for/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(getBotRoute().side.at(-1)).toEqual({ kind: 'made', pageId: 'fares' });
+    cleanup();
+    render(<BotMadeView pageId="fares" taskId="norway" onClose={() => {}} />);
+    expect(document.activeElement).toBe(await screen.findByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(getBotRoute().side.at(-1)).toEqual({ kind: 'made', pageId: 'fares' });
   });
 
   it('has the page read again as Bots work, once for a burst of actions, and not after it is closed', async () => {

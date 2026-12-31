@@ -1,18 +1,10 @@
-import { animate } from 'motion/react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { KEYBOARD_MOVE } from '../motion/tokens';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { endKeyboardMove, isIOS, startKeyboardMove } from '../motion/keyboardSlide';
 import { KEYBOARD_UP_PX, keepSameFit, keyboardFitOf, keyboardHeightOf, liftEdgeOf, onVisibleAreaChange, type KeyboardFit } from './useKeyboardInset';
-import { prefersReducedMotion } from './useReducedMotion';
 
 const HEIGHT_KEY = 'michi:keyboardHeight';
 /** A hardware keyboard can focus the field without opening an on-screen keyboard. */
 const EXPECT_MS = 1200;
-
-export function isIOS(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /iPhone|iPad|iPod/.test(navigator.userAgent)
-    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-}
 
 function rememberedHeight(): number {
   try {
@@ -47,6 +39,7 @@ function strayedPage(viewport: VisualViewport): Element | null {
  * phone composer whose focus avoids iOS's pan needs to start rising before
  * Safari reports the viewport change, so its tap can predict the last keyboard
  * height. Transcript clearance follows the returned fit through onKeyboardLift.
+ * The fit changes once per move; the surface slides to it (keyboardSlide).
  *
  * WebKit can still scroll the page to the caret before the lift lands, and
  * leaves it there with the top bar off screen. While `active` the page goes
@@ -130,23 +123,16 @@ export function useKeyboardLift(active: boolean, surface: RefObject<HTMLElement 
   const target = active ? measured ?? expected?.fit : null;
   const bottom = target?.bottom ?? 0;
   const maxHeight = target?.maxHeight ?? 0;
-  const [keyboard, setKeyboard] = useState<KeyboardFit | null>(null);
-  const current = useRef(0);
+  const keyboard = useMemo(() => (bottom > 0 ? { bottom, maxHeight } : null), [bottom, maxHeight]);
+  const laidOut = useRef(0);
   useLayoutEffect(() => {
-    const write = (px: number) => {
-      current.current = px;
-      setKeyboard(px > 0 ? { bottom: px, maxHeight } : null);
-    };
-    if (current.current === bottom || !isIOS() || prefersReducedMotion()) {
-      write(bottom);
-      return;
-    }
-    const motion = animate(current.current, bottom, {
-      duration: KEYBOARD_MOVE.duration,
-      ease: KEYBOARD_MOVE.ease,
-      onUpdate: write,
-    });
-    return () => motion.stop();
-  }, [bottom, maxHeight]);
+    const moved = bottom - laidOut.current;
+    laidOut.current = bottom;
+    if (moved && surface.current) startKeyboardMove(surface.current, moved, active);
+  }, [active, bottom, surface]);
+  useLayoutEffect(() => {
+    const el = surface.current;
+    return () => { if (el) endKeyboardMove(el); };
+  }, [surface]);
   return { keyboard, liftForKeyboard };
 }

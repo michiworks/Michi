@@ -42,7 +42,7 @@ export interface ModelDiscoveryRequest {
     fetch?: typeof fetch;
 }
 
-const CACHE_TTL_MS = 10 * 60 * 1000;
+const CACHE_TTL_MS = 60 * 60 * 1000;
 const FAILURE_TTL_MS = 60 * 1000;
 const REQUEST_TIMEOUT_MS = 4_000;
 

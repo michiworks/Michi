@@ -888,7 +888,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | workflow 中途要你批准 | 按钮在对话底部，和批准一条命令是同一个位置、同一种条，写明是哪个 workflow；卡片里那一步是黄点，第二行黄字「Waiting for you: …」。这个对话自己的批准先出，然后按等的时间排。左侧栏那一行同时写 Needs you | UX-AG-02、UX-AG-04 | 已定（owner 2026-12-24）、已实现 |
 | workflow 跑完 | 一行：灰勾（失败是红叉）、名字、灰字结果（「14 files, not applied yet」）、时间、›。没有方块图标和竖线。两个以上仍合成一行计数 | UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
 | 几个 agent 和后台命令 | 合成一张灰底：每个 agent、每条命令一行：记号、名字、时间，在跑的第二行写现在在做什么，失败的第二行红字写原因。取代三种样子的三行（「Started N agents」「Subagents … Details」、命令那一行）。全部做完时照 2026-12-15：收成 meta 行里的「◇ N agents」 | UX-AG-03、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
-| 点开这些行 | 在对话里原地展开，不开侧边栏：agent 是最近三步或结果，workflow 的阶段是里面的 agent 和结果，跑完的 workflow 是改动和 Apply。侧边栏仍从顶上的徽章打开，展开的最后有一个小字「Open in Background work」 | UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| 点开这些行 | 在对话里原地展开，不开侧边栏：agent 是最近三步或结果，workflow 的阶段是里面的 agent 和结果，跑完的 workflow 是改动和 Apply。侧边栏仍从顶上的徽章打开，展开的最后有一个小字「View details」（原「Open in Background work」，owner 2026-12-28 改） | UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
 | 白色主题「正在跑」的颜色 | Bone 的 `--term-run` 从砖红改成蓝灰（`#4a5f86`，底 `#e9eef5`，比 White 的 `#3e5c84` 略蓝，蓝黄色盲也能和完成的绿分开）：砖红的点和失败的红叉太像 | TK-05 | 已定（owner 2026-12-24）、已实现 |
 
 2026-12-26 owner 看完「席位」的可点 mock 后定了下表（「那么帮我开始并行实现」），取代上表里同一处的样子；没写到的照旧。共用实现是 `Seat.tsx/.css`：谁、名字、时间，状态固定在右上角，第二行写现在在做什么、在等什么或为什么失败。
@@ -896,10 +896,16 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | 状态记号的位置 | 从行首移到右边：agent、模型、workflow 的步骤和 `StepsCard` 的步骤都在右边同一列；左边是小脸或模型头像 | UX-VS-01、UX-VS-02 | 已定（owner 2026-12-26）、已实现 |
-| 几个 agent 和后台命令 | 一个一席，两列，窄时一列；多于 6 个时没做完的最多 6 席，做完的收成一行灰色小脸，点开全部显示；只有一个时没有内层的底。全部做完时 meta 行的「◇」换成小脸，点了仍开 Background work | UX-AG-03、UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
+| 几个 agent 和后台命令 | 一个一席，两列，窄时一列；回合在等的 agent（wait、同步 Agent）也在卡里，不再是步骤里的几行（owner 2026-12-28），只跟着启动它的那条回复；多于 6 个时没做完的最多 6 席，做完的收成一行灰色小脸，点开全部显示；只有一个时没有内层的底。全部做完时 meta 行的「◇」换成小脸，点了仍开 Background work | UX-AG-03、UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
 | workflow 的计划和运行 | 一个阶段一列，不再一个阶段一行；超过 4 列时收起做完的和还没开始的阶段；一个阶段多于 4 个 agent 时是一格小脸。窄时一个阶段一行。跑完仍是一行 | UX-AG-05、UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
+| 收起跑着的 workflow 卡 | 标题行整行可点，行尾 › 转 90°（和别的折叠行一样），默认展开；收起后是一行：名字、做完几个 agent、总时间，等你时下面留一行「Waiting for you: …」。自己打开的那一席（失败、等你）手动关掉后，切走再回来仍是关的 | UX-PD-01 | 已定（owner 2026-12-30「Workflow无法收回」）、已实现 |
 | 同时开几个 | 同一排只开一个，开另一个时前一个收起；不同排可以都开着 | UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
 | 多模型和 Compare | 从选模型到出答案是同一席；答案先显示最多 4 行，原地看全文；点卡片不再打开 Background work，那是展开后的一个链接。抽屉里的样子不变 | UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
+| 对话里卡片的宽度 | 打开的步骤卡和别的卡片一样宽，都和正文列左右对齐，图标和字收进灰底里；取代原来左右各伸出 8px（宽松密度左边 32px）。只有一席时，状态记号离右边 24px，和步骤、多席时同一列 | UX-VS-02 | 已定（owner 2026-12-28「卡片大小没有统一」）、已实现 |
+| 打开的步骤卡写什么 | 标题行只留时间；整轮做了什么、几个失败只在折起时写。打开后失败数是灰字，写在出错的那一步的时间前面，一起做完的几步共用时只写一次。「Ran N commands」那一行没有图标，字号和步骤一样（mock `mocks/step-card-info/` 选 A） | UX-VS-02、UX-PD-01 | 已定（owner 2026-12-28「信息是不是没有统一或者过多」）、已实现 |
+| 展开步骤的工具记录 | 短的按内容高度展开，长的在卡里滚；桌面约 5 行，手机约 3 行。展开单条输出也用同一高度。点开的标题、耗时和状态记号留在原位；向上翻时停在所读的记录，滑到底后继续跟随。页脚不显示失败入口、回到最新或条数 | UX-PD-01、UX-AG-02 | 已定（owner 2026-12-28「OK就这么做」，mock `step-window`） |
+| 展开一席后的按钮 | 打开抽屉的小字叫「View details」，agent、命令、workflow、多模型都一样；agent 那一席只有 Stop 和它，「Open as chat」只在抽屉里 | UX-CT-01、UX-PD-01 | 已定（owner 2026-12-28「直接view details 然后open as chat不要」）、已实现 |
+| Codex 的思考概要 | 展开的步骤和工具行里，它是一行思考，不是下面几行的小标题：从工具名那一列开始，不和步骤标题同一条线；13px、400、`--term-mid`，行距和工具行一样，前面没有图标。连续几条仍合成一行，用 · 隔开。取代 2026-11-17 的「概要当小标题」（mock `mocks/step-heading-align/` 的 C） | UX-VS-01、UX-VS-02 | 已定（owner 2026-12-28）、已实现 |
 | 改动清单和派活规则 | 「N files changed」照旧默认收起，打开后每个文件有加减行数和五格条，6 个以上收成「N more」；派活规则一条一席，点开看何时用、权限和改了什么 | UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
 
 2026-12-24 owner 定了 Background work 抽屉（mock `mocks/michi-agents/`）：少字、多图，能进到一个 agent 里看，能把它变成对话，看得到 workflow 的阶段，等你的在最上面。抽屉里最小 13px，颜色只表示状态，分组没有框。
@@ -986,7 +992,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
-| 回合不等的 agent 在折叠块里那一行（spawn_agent 的 wake、notify、detach，Claude 的 `run_in_background`） | A：一启动就落定，叠行写 `Started 4 agents`，单行写任务和 `started`；不转 spinner，之后的运行、完成、失败、停止都不改它；和回合在等的 agent 并排时记作 `N started`。回合在等的（wait、同步 Agent）照旧 | UX-AG-03 | 已定、已实现 · `40427685f` |
+| 回合不等的 agent 在折叠块里那一行（spawn_agent 的 wake、notify、detach，Claude 的 `run_in_background`） | A：一启动就落定，叠行写 `Started 4 agents`，单行写任务和 `started`；不转 spinner，之后的运行、完成、失败、停止都不改它；和回合在等的 agent 并排时记作 `N started`。回合在等的（wait、同步 Agent）照旧（2026-12-28 起跑着时也在卡片里，见 2026-12-26 的表） | UX-AG-03 | 已定、已实现 · `40427685f` |
 | 它们的实时状态和结果 | 回复下面现有的 Subagents 行（`MessageSubagents`）和 Background work；不扩展后台命令那条线 | UX-AG-03 | 已定、已实现 · `40427685f`；全部 Done 时按 2026-12-15 的表 |
 
 2026-12-09 owner 看完桌面 Comment 弹窗的 B/A（`mocks/comment-composer-redesign/`，A 现状、B 回复条、C 一行、D 批注卡）后定了下表：
@@ -1098,6 +1104,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | Bot 的对话里显示什么 | 只显示任务卡，不显示 working、thinking 和工具行；想看过程点 Open conversation | UX-PD-01、UX-ST-01 | 已定（owner 2026-12-23） |
 | 做完的任务卡写什么 | 名字，下面是完整的一句结论，换行显示、不截断，桌面和手机一样 | UX-PD-01 | 已定（owner 2026-12-24） |
 | 需要我定的事放哪 | 左栏的 Needs you；点开的是那个 Bot 的对话，问题在任务卡那一步上原地打开，没有单独的一页。取代同一天早些时候的「点开的是那件任务的页面」（mock `mocks/bots-ask/`「放进 Michi」） | UX-IA-11、UX-AT-03 | 已定（owner 2026-12-23） |
+| Bot 的回复下面 | 不显示 token、费用和 context 占比；普通对话照旧 | UX-PD-01 | 已定（owner 2026-12-28）、已实现（`paneCapabilities.ts` `usage`） |
 | 左栏的任务和 Bot | 不显示进度，不画竖条 | UX-PD-03 | 已定（owner 2026-12-23） |
 | 和 Bot 说话的输入框 | 一行，没有模型和权限 | UX-IN-04 | 已定（owner 2026-12-23） |
 | Bot 正在回复时发消息 | 默认 Steer，直接进正在跑的回复；runtime 不收时留在队列，回复结束再发，不弹报错。普通对话照旧先排队 | UX-AG-04 | 已定（owner 2026-12-24）、已实现 |
@@ -1106,12 +1113,14 @@ Voice chart（写作时逐行自查）[SWUX]：
 | Bot 自己能定什么 | 能反悔、在它职责之内的它定，记下来让人改；花钱、对外、删除、发布一定问人 | UX-AG-01 | 已定（owner 2026-12-23） |
 | 定时任务没跑成 | 先自己再试一次，还不行才问人，同一个原因只问一次 | UX-AT-03 | 已定（owner 2026-12-23） |
 | Bot 的记忆 | 不逐条列出来 | UX-PD-01 | 已定（owner 2026-12-23） |
-| Bot 的任务在哪看全 | Bot 顶上的 Tasks，在右边一栏：Needs you、Working、Waiting、Suggested、Made、Done，加 Scheduled 和 Every Bot；问题在行里直接答；占满时列表和任务并排（mock `mocks/bots-tasks/`）。取代「右边不放任务列表」 | UX-IA-11、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| Bot 的任务在哪看全 | Bot 顶上的 Tasks，在右边一栏：Needs you、Working、Waiting、Suggested、Made、Done，加 Scheduled 和 Every Bot；问题在行里直接答；占满时列表和任务并排（mock `mocks/bots-tasks/`）。取代「右边不放任务列表」。单独的 Tasks 按钮和 Made 组由下一行取代 | UX-IA-11、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| Bot 的任务、做的东西和设置从哪打开 | Bot 顶上一个按钮，打开右边的 Bot 详情，三个标签：Tasks、Artifacts、Settings，记住上次看的那个。Artifacts 是这个 Bot 做的所有东西，按日期，能搜，写着来源任务；Scheduled 是 Tasks 里的一组；Every Bot 管两个列表；占满时列表和打开的那一件并排（mock `mocks/bots-task-artifacts/`） | UX-IA-11、UX-PD-01 | 已定（owner 2026-12-28）、已实现（`BotDetails.tsx`） |
 | 左栏还放不放任务 | 不放，只留 Needs you 和 Bot | UX-PD-03 | 已定（owner 2026-12-24）、已实现 |
 | 左栏的 Bot 只有脸和名字，太单调 | 每个 Bot 两行：名字和时间，下面一句它在做什么、做成了什么、在等谁；脸随状态变，右下角一个记号。仍然没有任务名、进度、竖条和未读点；Needs you 照旧在上面，Bot 的位置不变；多于 6 个时闲着的只剩名字（owner 在 `mocks/bots-sidebar/` 看了两行、分组、气泡三种，选两行） | UX-PD-03、UX-ST-01 | 已定（owner 2026-12-26）、已实现（`botLine.ts`、`BotListRow.tsx`） |
 | Bot 自己提议下一件事 | 只来自做完的任务和有发现的定时运行，每个 Bot 最多 2 条；拒绝过的不再提，过期自己消失；不通知、不计数、不进 Needs you；按了 Start 才做，花钱和对外照样问 | UX-AG-01、UX-AT-03 | 已定（owner 2026-12-24）、已实现 |
 | 右边一栏多宽 | 没拖过时和对话各占一半；左边的线能拖，拖到头停住，不会因此占满或关闭。全部页面共用一个宽度并记住（mock `mocks/bots-side-width/`，A）。⤢ 在 Bots 里占满，不再跳去 Pages | UX-VS-04 | 已定（owner 2026-12-24）、已实现 |
 | 任务做完以后，任务页先显示什么 | 完整回答，下面是这件任务做的页面和 Artifacts（点了在右边原地打开），任务原文和步骤收成一行 `N steps`。进行中和停了时照旧先显示步骤，做的东西列在下面（mock `mocks/bots-task-result/`） | UX-PD-01 | 已定（owner 2026-12-24）、已实现（`TaskPage.tsx`） |
+| 任务做的东西怎么显示 | 任务页：最新的一个是大图，其余一行一个带缩略图，另外的多于 3 个时收成 `N more`；打开后用 `‹ 2 / 3 ›` 换下一个。对话里的任务卡最下面列名字，最多 3 个，再多就 `+N`（mock `mocks/bots-task-artifacts/`，A） | UX-PD-01 | 已定（owner 2026-12-28）、已实现（`MadeRow.tsx`、`TaskCard.tsx`） |
 | 项目多了，Where 怎么选 | Every project 和最近用的 4 个直接点，选中的别的也各占一格；其余和文件夹在 `N more` 里搜，可以连着选几个。New Bot 和 Bot 的一页是同一个（mock `mocks/bots-where/`，C） | UX-IA-06、UX-PD-01 | 已定（owner 2026-12-26）、已实现（`BotPlaces.tsx`） |
 | 别的机器上的 Bot 怎么用 | 不在机器之间复制：一个 Bot 只在一台机器上，窗口连着的每台机器的 Bot 都能看、能聊、能答。左栏按机器分组，Needs you 合在最上面；断线的机器组名右边写 Offline，输入框换成一行「Build box is offline」和 Reconnect；New Bot 用 Runs on 选机器（mock `mocks/bots-remote/`，A） | UX-IA-11、UX-ST-01 | 已定（owner 2026-12-26）、已实现（`WorkSidebar.tsx`、`botMachines.ts`） |
 

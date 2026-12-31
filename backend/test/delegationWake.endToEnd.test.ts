@@ -468,6 +468,73 @@ describe('Delegation wakes its Parent chat end to end', () => {
     assert.deepEqual(parent.selfTurns(), []);
   });
 
+  const failedRun: AgentRunExecutionOutcome = { status: 'failed', recoveryEnvelope: null,
+    error: { version: 1, category: 'terminal', code: 'blocked', message: 'Blocked', retryable: false } };
+  const wakeRow = (watchId: string) => {
+    const row = getDb().prepare('SELECT state, detail FROM wakes WHERE id = ?').get(`agent-watch-${watchId}`);
+    return row ? { ...row as object } : null;
+  };
+
+  test('a turn that read its Runs\' results one by one is not woken with them again', async () => {
+    const lanes = [await delegate('Read one'), await delegate('Read two')];
+    const { watchId } = lanes[0];
+    executor.settle(lanes[0].runId, completed('One done'));
+    await tools.invoke('wait_agent', { runId: lanes[0].runId, untilTerminal: true, timeoutMs: 5000 });
+    assert.equal(delivery(watchId).status, 'active', 'the other Run is still going');
+    // The Parent is busy in the turn that reads them, so the wake waits for it.
+    const busy = await parent.busyUserTurn('busy-parent');
+    try {
+      executor.settle(lanes[1].runId, completed('Two done'));
+      await waitFor(() => delivery(watchId).status === 'fired', 'the Watch to fire');
+      assert.deepEqual(wakeRow(watchId), { state: 'pending', detail: null });
+      await tools.invoke('check_agent', { runId: lanes[1].runId });
+      assert.deepEqual(wakeRow(watchId), { state: 'withdrawn', detail: 'consumed_by_wait' });
+    } finally { busy.release(); await busy.done; }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(parent.selfTurns(), []);
+  });
+
+  test('results a later turn of the chat read are not brought again once that turn completed', async () => {
+    const lanes = [await delegate('Later one'), await delegate('Later two')];
+    const { watchId } = lanes[0];
+    // The turn that delegated them read the first; the user's next turn reads the second.
+    parent.reply = async (text) => {
+      if (!text.includes('Read the first')) return;
+      executor.settle(lanes[0].runId, completed('One done'));
+      await tools.invoke('wait_agent', { runId: lanes[0].runId, untilTerminal: true, timeoutMs: 5000 });
+    };
+    await parentTurn('Read the first');
+    callingTurn = 'later-turn';
+    const later = await parent.busyUserTurn('later-turn');
+    try {
+      executor.settle(lanes[1].runId, completed('Two done'));
+      await tools.invoke('wait_agent', { runId: lanes[1].runId, untilTerminal: true, timeoutMs: 5000 });
+      await waitFor(() => delivery(watchId).status === 'fired', 'the Watch to fire');
+      assert.deepEqual(wakeRow(watchId), { state: 'pending', detail: null }, 'owed until the turn that read it completes');
+    } finally { later.release(); await later.done; }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(wakeRow(watchId), { state: 'withdrawn', detail: 'consumed_by_wait' });
+    assert.deepEqual(parent.selfTurns(), []);
+  });
+
+  test('a later turn that was stopped, or read only some of the results, leaves the wake owed', async () => {
+    for (const ending of ['stopped', 'partial'] as const) {
+      const lanes = [await delegate(`${ending} one`), await delegate(`${ending} two`)];
+      const { watchId } = lanes[0];
+      callingTurn = `later-${ending}`;
+      const later = await parent.busyUserTurn(callingTurn);
+      for (const lane of lanes) executor.settle(lane.runId, failedRun);
+      await waitFor(() => delivery(watchId).status === 'fired', 'the Watch to fire');
+      for (const lane of ending === 'stopped' ? lanes : lanes.slice(0, 1)) await tools.invoke('check_agent', { runId: lane.runId });
+      if (ending === 'stopped') await parent.hub.cancel(PARENT);
+      later.release();
+      await later.done.catch(() => {});
+      await waitFor(() => delivery(watchId).delivery_status === 'delivered', `the wake (${ending})`);
+      assert.equal(parent.selfTurns().filter((turn) => turn.turnId === `agent-watch-${watchId}`).length, 1, ending);
+      callingTurn = 'parent-turn';
+    }
+  });
+
   test('an unavailable parent denies the command, whereas a genuine user question stays answerable', async () => {
     const { runId } = await delegate('Offline parent', null);
     getDb().prepare("UPDATE nodes SET status = 'archived' WHERE id = ?").run(PARENT);

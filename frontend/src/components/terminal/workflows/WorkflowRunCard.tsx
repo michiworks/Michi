@@ -1,12 +1,14 @@
-import { isWorkflowRunTerminal, type WorkflowAction, type WorkflowApprovalDto, type WorkflowRunDtoV1 } from 'michi-shared';
+import { useId } from 'react';
+import { isWorkflowRunTerminal, workflowProgress, type WorkflowAction, type WorkflowApprovalDto, type WorkflowRunDtoV1 } from 'michi-shared';
 import { ACTION_LABEL, runNounTitle, WORKFLOW_STATUS_LABEL, workflowChipOf, workflowElapsedMs, workflowNow } from './workflowPresentation';
 import { useCardRuns } from './StepRunChildren';
-import { RowTime, WorkflowAsksRow, WorkflowColumns } from './WorkflowStageRow';
+import { probeOf, RowTime, WorkflowAsksRow, WorkflowColumns } from './WorkflowStageRow';
 import type { AgentResourceIdentity } from '../../../state/agentIdentity';
 import type { WorkflowPendingKind } from '../../../state/workflowDomain';
 import { useNow } from '../../../hooks/useNow';
 import { buttonAt, useFocusAfterAction } from '../../../hooks/useFocusAfterAction';
-import { WorkflowIcon } from '../icons';
+import { LineDrawerBody, useLineDrawer } from '../agentBlockMotion';
+import { TurningChevronRightIcon, WorkflowIcon } from '../icons';
 import { waitingNodeIds, workflowDisplayName } from '../backgroundWork/workflowCardModel';
 import { cardStages, defaultStage, nodeTree, type CardStage } from '../backgroundWork/workflowStages';
 import { useWorkflowScriptCommands } from './workflowScriptCommands';
@@ -71,7 +73,8 @@ function asksByStage(stages: readonly CardStage[], approvals: readonly WorkflowA
  * on the raised ground. A seat opens in place; from there the run opens in
  * Background work, which has its description, runtimes, tokens and controls.
  * What it waits on the person for is answered at the bottom of the pane: the
- * seat only says so.
+ * seat only says so. Its head folds it to one line, which counts its agents
+ * and still says what it waits on the person for.
  */
 export function WorkflowRunCard({ run, identity, error, onOpen }: {
   run: WorkflowRunDtoV1;
@@ -90,6 +93,11 @@ export function WorkflowRunCard({ run, identity, error, onOpen }: {
   const stages = cardStages(run, tree, waiting, runNounTitle(run.runtime));
   const asks = asksByStage(stages, run.approvals ?? []);
   const current = defaultStage(stages);
+  // Its key is no seat's prefix (WorkflowColumns).
+  const drawer = useLineDrawer(`workflow-card ${run.id}`, () => true);
+  const nameId = useId();
+  const bodyId = useId();
+  const { done, total } = workflowProgress(run);
   // Before its first stage the run's own line says what it does.
   const doing = stages.length === 0 && asks.rest.length === 0 ? workflowNow(run, now) : undefined;
   return (
@@ -100,18 +108,29 @@ export function WorkflowRunCard({ run, identity, error, onOpen }: {
       // A tap here is for its rows; it does not reveal the message's actions (index.css's touch rule for them).
       data-tap-target="true"
     >
-      <div className="seat-ground__head">
+      <div className="seat-ground__head t-fold-line wf-run__head">
         <WorkflowIcon size="lg" />
-        <span role="heading" aria-level={3} className="wf-head__name">{workflowDisplayName(run.name)}</span>
-        <span className="wf-head__end"><RowTime ms={workflowElapsedMs(run, now)} live={live} /></span>
+        <span id={nameId} role="heading" aria-level={3} className="wf-head__name">{workflowDisplayName(run.name)}</span>
+        <span className="wf-head__end">
+          {!drawer.open && (run.status === 'paused' ? <span>Paused</span> : total > 0 && <span>{done} of {total}</span>)}
+          <RowTime ms={workflowElapsedMs(run, now)} live={live} />
+        </span>
+        <button type="button" className="t-fold-line__toggle" aria-expanded={drawer.open} aria-controls={bodyId} aria-labelledby={nameId} onClick={drawer.toggle}>
+          <TurningChevronRightIcon size="sm" groupClassName="t-fold-line__chev" />
+        </button>
       </div>
-      {run.overrides?.map((line) => <p key={line} data-testid="workflow-override" className="wf-line">{line}</p>)}
-      {stages.length > 0 && (
-        <WorkflowColumns run={run} tree={tree} waiting={waiting} now={now} stepRuns={stepRuns} commands={commands} onOpen={onOpen} stages={stages} asks={asks.of} current={current} />
-      )}
-      {asks.rest.length > 0 && <WorkflowAsksRow asks={asks.rest} />}
-      {doing && <p data-testid="workflow-now" className="wf-line">{doing.detail}</p>}
-      {!live && run.statusDetail && run.status !== 'completed' && <p className="wf-line" data-tone={run.status === 'failed' ? 'failed' : undefined}>{run.statusDetail}</p>}
+      <div className="wf-run__fold">
+        <LineDrawerBody drawer={drawer} id={bodyId} innerClassName="wf-run__body" find={probeOf(run.nodes, run.approvals ?? [], run)}>
+          {run.overrides?.map((line) => <p key={line} data-testid="workflow-override" className="wf-line">{line}</p>)}
+          {stages.length > 0 && (
+            <WorkflowColumns run={run} tree={tree} waiting={waiting} now={now} stepRuns={stepRuns} commands={commands} onOpen={onOpen} stages={stages} asks={asks.of} current={current} />
+          )}
+          {asks.rest.length > 0 && <WorkflowAsksRow asks={asks.rest} />}
+          {doing && <p data-testid="workflow-now" className="wf-line">{doing.detail}</p>}
+          {!live && run.statusDetail && run.status !== 'completed' && <p className="wf-line" data-tone={run.status === 'failed' ? 'failed' : undefined}>{run.statusDetail}</p>}
+        </LineDrawerBody>
+      </div>
+      {!drawer.open && !!run.approvals?.length && <WorkflowAsksRow asks={run.approvals} />}
       {error && <p role="alert" className="wf-line" data-tone="failed">{error}</p>}
     </article>
   );

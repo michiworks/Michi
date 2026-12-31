@@ -418,13 +418,32 @@ export { suggestion as suggestionFixture } from '../../frontend/src/components/t
 export const botRow = (page: Page, name: string | RegExp) => page.locator('.area-side:visible').first()
   .getByRole('button', { name, ...(typeof name === 'string' ? { exact: true } : {}) });
 
-/** The list of the shown Bot's tasks. */
-export const tasksList = (page: Page) => page.getByRole('region', { name: 'Tasks', exact: true });
+/** One list of the shown Bot's details. */
+export const tasksList = (page: Page) => page.getByRole('tabpanel', { name: 'Tasks', exact: true });
+export const artifactsList = (page: Page) => page.getByRole('tabpanel', { name: 'Artifacts', exact: true });
 
-/** Opens a task, or a page the Bot made, from the list of the Bot whose conversation shows. */
+/** The details of the Bot whose conversation shows, at one tab. */
+export async function openDetails(page: Page, tab: 'Tasks' | 'Artifacts' | 'Settings') {
+  const tabs = page.getByRole('tablist', { name: 'Details', exact: true }).filter({ visible: true });
+  const button = page.locator('.bot-mode__caption:visible').getByRole('button', { name: / details$/ }).first();
+  if (!(await tabs.count())) {
+    // Over another page the button first shuts that.
+    if (await button.getAttribute('aria-pressed') === 'true') await button.click();
+    await button.click();
+  }
+  await tabs.getByRole('tab', { name: tab, exact: true }).click();
+}
+
+/** Opens a task from the list of the Bot whose conversation shows. */
 export async function openFromTasks(page: Page, title: string) {
-  if (!(await tasksList(page).isVisible())) await page.locator('.bot-mode__caption:visible').getByRole('button', { name: / tasks$/ }).first().click();
-  await tasksList(page).locator('.bot-tasks__open, .bot-made').filter({ hasText: title }).click();
+  if (!(await tasksList(page).isVisible())) await openDetails(page, 'Tasks');
+  await tasksList(page).locator('.bot-tasks__open').filter({ hasText: title }).click();
+}
+
+/** Opens a page the Bot made, from the same details. */
+export async function openFromArtifacts(page: Page, title: string) {
+  if (!(await artifactsList(page).isVisible())) await openDetails(page, 'Artifacts');
+  await artifactsList(page).getByRole('button', { name: title, exact: true }).click();
 }
 
 /** Opens the Bots area and one Bot's conversation. */

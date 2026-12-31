@@ -154,7 +154,7 @@ describe('AtWorkCard', () => {
     const steps = within(screen.getByRole('list', { name: 'Latest steps' })).getAllByRole('listitem');
     expect(steps.map((item) => item.firstChild!.textContent)).toEqual(['Read 2.ts', 'Read 3.ts', 'Read 4.ts']);
     expect(opened).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
     expect(opened).toEqual([{ nodeId: 'n1', focus: { kind: 'subagent', sessionId: 'a' } }]);
     fireEvent.click(head('Check b'));
     expect(body(rows()[1]).querySelector('.at-work__words')?.textContent).toBe('Context limit reached\ntrace');
@@ -177,7 +177,7 @@ describe('AtWorkCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     expect(stopBackgroundTask).toHaveBeenCalledWith('ws', 'n1', 'build');
     await act(async () => {});
-    fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
     expect(opened).toEqual([{ nodeId: 'n1', focus: { kind: 'command', taskId: 'build' } }]);
   });
 
@@ -223,15 +223,13 @@ describe('AtWorkCard', () => {
     } as agentDomain.AgentDomainContextValue);
     render(<AtWorkCard nodeId="n1" agents={[agent('agent-run:local:run-1')]} />);
     expect(said()).toEqual([['waiting', 'Map the prefs', 'Waiting for you: npm test']]);
-    // Opened, it offers what the drawer does, by the same handlers.
-    const open = vi.fn(), stop = vi.fn();
-    vi.spyOn(runActions, 'useOpenRunAsChat').mockReturnValue({ open, opening: false, error: null });
+    // Opened, it stops by the drawer's handler; Open as chat is in the drawer only.
+    const stop = vi.fn();
     vi.spyOn(runActions, 'useStopRun').mockReturnValue({ stop, stopping: false, error: { headline: 'Couldn’t confirm the stop', detail: 'offline' } });
     fireEvent.click(head('Map the prefs'));
-    expect(within(body(rows()[0])).getAllByRole('button').map((button) => button.textContent)).toEqual(['Open as chat', 'Stop', 'Open in Background work']);
-    fireEvent.click(screen.getByRole('button', { name: 'Open as chat' }));
+    expect(within(body(rows()[0])).getAllByRole('button').map((button) => button.textContent)).toEqual(['Stop', 'View details']);
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
-    expect([open.mock.calls.length, stop.mock.calls.length]).toEqual([1, 1]);
+    expect(stop).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm the stop');
   });
 });
@@ -281,12 +279,31 @@ describe('the one card of a conversation', () => {
 
   it('keeps the line of an agent the card does not show', () => {
     withTasks([]);
-    // The turn waited for `w`; only `b` went to the background.
-    render(list(conversation([agent('w', { background: undefined, outcome: 'completed', result: 'Two readers' }), agent('b')])));
+    // An earlier turn waited for `w`; the newest one started `b`.
+    const earlier = conversation([agent('w', { background: undefined, outcome: 'completed', result: 'Two readers' })]);
+    const [ask, first] = earlier.messages;
+    const newest = conversation([agent('b')]).messages.map((message) => ({ ...message, id: `${message.id}-next` }));
+    render(list({ ...earlier, messages: [ask, first, ...newest] }));
     expect(said().map(([, name]) => name)).toEqual(['Check b']);
     const lines = screen.getAllByTestId('subagent-card');
     expect(lines).toHaveLength(1);
     expect(lines[0].textContent).toContain('Two readers');
+  });
+
+  it('has a seat for each agent the streaming turn waits for, with no line among its steps', () => {
+    withTasks([]);
+    const waited = ['a', 'b'].map((id) => agent(id, { background: undefined, status: 'working' }));
+    render(list(conversation([], { status: 'streaming', subagents: waited, messages: [
+      { id: 'u1', role: 'user', text: 'Look.', toolCalls: [] },
+      { id: 'a1', role: 'assistant', text: '', streaming: true, subagents: waited, toolCalls: ['a', 'b'].map((id) => ({ ...call(id), status: 'in_progress' })),
+        blocks: ['a', 'b'].map((id) => ({ id: `b-${id}`, kind: 'tool', toolCallId: `t-${id}`, section: 'answer', rawOffset: 0 })) },
+    ] })));
+    expect(placed()).toEqual(['a1']);
+    expect(said().map(([, name]) => name)).toEqual(['Check a', 'Check b']);
+    expect(screen.queryByTestId('agent-stack')).toBeNull();
+    expect(screen.queryByTestId('subagent-card')).toBeNull();
+    // Its seats' marks are still: the activity row is the one turn signal (UX-AG-03).
+    expect(screen.getAllByText(/^Working/)).toHaveLength(1);
   });
 
   it('while a reply streams, stands on no commands alone and leaves the activity row as the one turn signal', () => {

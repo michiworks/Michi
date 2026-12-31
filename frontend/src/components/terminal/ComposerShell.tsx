@@ -15,7 +15,8 @@ import React, {
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { useKeyboardDismiss } from '../../hooks/useKeyboardDismiss';
 import { onScreenKeyboardUp } from '../../hooks/useKeyboardInset';
-import { isIOS, useKeyboardLift } from '../../hooks/useKeyboardLift';
+import { useKeyboardLift } from '../../hooks/useKeyboardLift';
+import { isIOS, keyboardSlideOffset } from '../../motion/keyboardSlide';
 import { DUR, EASE, KEYBOARD_MOVE } from '../../motion/tokens';
 import { boxOf, composerGhost, type Box, composerMotionAllowed, morphComposer, snapshotComposer, type ComposerSnapshot } from './composerMorph';
 
@@ -323,7 +324,7 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
         const field = root.querySelector<HTMLElement>('.ProseMirror');
         if (!field) return;
         const top = Math.max(window.visualViewport?.offsetTop ?? 0, root.offsetParent?.getBoundingClientRect().top ?? 0) + COMPOSER_EDGE_GAP;
-        const room = root.getBoundingClientRect().bottom - top;
+        const room = root.getBoundingClientRect().bottom - keyboardSlideOffset(root) - top;
         const chrome = root.offsetHeight - field.offsetHeight;
         root.style.setProperty(FIELD_ROOM_VAR, `${Math.max(MIN_FIELD_ROOM, Math.floor(room - chrome))}px`);
       };

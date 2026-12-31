@@ -262,6 +262,6 @@ describe('the page', () => {
     const made = [['pg-task', 'n-home'], ['pg-step', 'n-flights'], ['pg-other', 'n-norway'], ['pg-chat', 'n-travel']]
       .map(([id, nodeId]) => ({ id, nodeId, title: id, botId: 'travel', workspaceId: 'w-michi', file: null, updatedAt: 1 }));
     await open({ ...snapshot(), made });
-    expect(within(screen.getByRole('group', { name: 'Made' })).getAllByRole('button').map((one) => one.textContent)).toEqual(['pg-taskPage', 'pg-stepPage']);
+    expect(within(screen.getByRole('group', { name: 'Artifacts' })).getAllByRole('button').map((one) => one.textContent)).toEqual(['pg-task', 'pg-step']);
   });
 });

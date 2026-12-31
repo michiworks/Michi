@@ -75,35 +75,28 @@ test('OpenRouter Argon has only its supported effort levels and retains live lim
   assert.equal(model.cost.input, 2);
 });
 
-test("Cerebras model catalog returns qwen-3.8-27b and gpt-oss-120b, excluding decommissioned gemma-4-31b", async () => {
-  const { listPiModels, resolvePiModel, resolveProviderModel, getModelAttemptIds } = require("../src/agents/pi/piProviders") as typeof import("../src/agents/pi/piProviders");
+test("Cerebras follows its live catalog: a new model is listed and runs, and offline the SDK list answers", async () => {
+  const { listPiModels, resolvePiModel, resolveProviderModel } = require("../src/agents/pi/piProviders") as typeof import("../src/agents/pi/piProviders");
+  global.fetch = async (url: unknown) => {
+    if (String(url).startsWith("https://pi.dev/")) return new Response("not found", { status: 404 });
+    assert.equal(String(url), "https://api.cerebras.ai/v1/models");
+    return Response.json({ data: [{ id: "gpt-oss-120b" }, { id: "vendor-new-model" }] });
+  };
+  const ids = (await listPiModels("cerebras")).map((m) => m.model_id);
+  assert.ok(ids.includes("gpt-oss-120b"));
+  assert.ok(ids.includes("vendor-new-model"), "the live catalog adds the new id");
+  assert.equal(await resolveProviderModel("cerebras", "vendor-new-model"), "vendor-new-model");
+  const model = await resolvePiModel("cerebras", "vendor-new-model");
+  assert.equal(model.id, "vendor-new-model");
+  assert.equal(model.provider, "cerebras");
+  assert.equal(model.baseUrl, "https://api.cerebras.ai/v1");
 
-  const models = await listPiModels("cerebras");
-  const modelIds = models.map((m) => m.model_id);
-
-  assert.ok(modelIds.includes("qwen-3.8-27b"), "Should include qwen-3.8-27b");
-  assert.ok(modelIds.includes("gpt-oss-120b"), "Should include gpt-oss-120b");
-  assert.ok(!modelIds.includes("gemma-4-31b"), "Should not include decommissioned gemma-4-31b");
-
-  // Resolving qwen-3.8-27b
-  const qwenModel = await resolvePiModel("cerebras", "qwen-3.8-27b");
-  assert.equal(qwenModel.id, "qwen-3.8-27b");
-  assert.equal(qwenModel.provider, "cerebras");
-  assert.equal(qwenModel.api, "openai-completions");
-
-  // Resolving decommissioned gemma-4-31b automatically aliases to defaultModel
-  const aliasedModel = await resolvePiModel("cerebras", "gemma-4-31b");
-  assert.equal(aliasedModel.id, "gpt-oss-120b");
-
-  // Model resolution and attempt IDs fallback for gemma-4-31b
-  const resolved = await resolveProviderModel("cerebras", "gemma-4-31b");
-  assert.equal(resolved, "gpt-oss-120b");
-
-  const resolvedQwen = await resolveProviderModel("cerebras", "qwen-3.8-27b");
-  assert.equal(resolvedQwen, "qwen-3.8-27b");
-
-  const attemptIds = getModelAttemptIds("cerebras", "gemma-4-31b");
-  assert.deepEqual(attemptIds, ["gpt-oss-120b"]);
+  discovery.resetModelDiscoveryForTests();
+  global.fetch = async () => { throw new Error("offline"); };
+  const offline = (await listPiModels("cerebras")).map((m) => m.model_id);
+  assert.ok(offline.includes("gpt-oss-120b"));
+  assert.ok(!offline.includes("vendor-new-model"));
+  assert.equal((await resolvePiModel("cerebras", "vendor-new-model")).id, "vendor-new-model", "a chosen model still runs when the catalogs are unreachable");
 });
 
 test("DeepSeek's default is its floating alias and survives an offline catalog", async () => {
@@ -297,6 +290,19 @@ test("concurrent OpenRouter reads share one download, and a failure is not retri
   const { resolvePiModel } = require("../src/agents/pi/piProviders") as typeof import("../src/agents/pi/piProviders");
   await resolvePiModel("openrouter", "vendor/brand-new");
   assert.equal(calls, 1);
+});
+
+test("a live catalog is read again only after an hour", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  let calls = 0;
+  const read = () => discovery.discoverCatalog("test-catalog", async () => { calls += 1; return [{ id: "model" }]; });
+  await read();
+  t.mock.timers.tick(59 * 60_000);
+  await read();
+  assert.equal(calls, 1);
+  t.mock.timers.tick(60_000);
+  await read();
+  assert.equal(calls, 2);
 });
 
 test("the catalog timeout covers the whole read, body included", async (t) => {

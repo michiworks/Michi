@@ -1,5 +1,5 @@
 import type { ChatNodeState, SubagentActivity, SubagentInfo, ToolCallState } from '../../../state/chatTypes';
-import { conversationSubagents, type ConversationSubagentState } from '../../../state/backgroundWork';
+import { conversationSubagents, isSubagentActive, type ConversationSubagentState } from '../../../state/backgroundWork';
 import { RUN_STATUS_WORD } from '../backgroundWork/runNesting';
 import {
   delegationToolInfo,
@@ -369,29 +369,28 @@ export function sameRoster(a: readonly SubagentInfo[] | undefined, b: readonly S
 }
 
 /**
- * The conversation's one inline roster: the agents its tool chips do not
- * show in full, each once as the conversation knows it, in first-seen
- * order. Those are background agents, which outlive the turn their chip ran
- * in, and agents no tool call of the conversation claims (a crew's stages,
- * a chip on a page not loaded). It sits under the newest message that
- * reports any of them; a copy that only repeats an end recorded earlier
- * does not move it (ConversationSubagentEntry.reportMessageId). The
- * Background work drawer opened from it lists the same agents.
+ * The conversation's one inline roster, each agent once as the conversation
+ * knows it, in first-seen order. It sits under the newest message that
+ * reports any agent; a copy that only repeats an end recorded earlier does
+ * not move it (ConversationSubagentEntry.reportMessageId). The Background
+ * work drawer opened from it lists the same agents.
+ *
+ * Whether the turn waits for an agent makes no difference to being in it
+ * (owner 2026-12-28), only to how long: background agents, which outlive the
+ * turn their chip ran in, and agents no tool call of the conversation claims
+ * (a crew's stages, a chip on a page not loaded) stay in it as it moves on.
+ * One its turn waits for is that message's own: a later message's roster
+ * leaves it to its line there, unless it is a Run still working.
  *
  * `runs` are the conversation's Agent Runs by the message whose turn
- * started them (agentRunRosterByMessage). Those the turn did not wait for
- * (SubagentInfo.background) are background agents too, reported by that
- * message: their spawn line only says they started (owner 2026-12-09).
+ * started them (agentRunRosterByMessage), which reports them.
  */
 export function inlineSubagentRoster(
   node: ChatNodeState,
   runs?: ReadonlyMap<string, readonly SubagentInfo[]>,
 ): { messageId: string; subagents: SubagentInfo[] } | undefined {
   const entries = conversationSubagents(node);
-  const launched: Array<{ subagent: SubagentInfo; messageId: string }> = [];
-  for (const [messageId, roster] of runs ?? []) {
-    for (const subagent of roster) if (subagent.background) launched.push({ subagent, messageId });
-  }
+  const launched = [...runs ?? []].flatMap(([messageId, roster]) => roster.map((subagent) => ({ subagent, messageId })));
   if (entries.length === 0 && launched.length === 0) return undefined;
   const toolIds = new Set<string>();
   const delegationTools: ToolCallState[] = [];
@@ -404,11 +403,14 @@ export function inlineSubagentRoster(
   const claimed = (entry: SubagentInfo) => (entry.parentToolCallId
     ? toolIds.has(entry.parentToolCallId)
     : delegationTools.some((tool) => subagentTitleMatches(tool, entry)));
-  const listed = entries.filter((entry) => entry.backgrounded || !claimed(entry.subagent));
-  const reports = new Set([...listed.map((entry) => entry.reportMessageId), ...launched.map((run) => run.messageId)]);
-  for (let index = node.messages.length - 1; index >= 0; index -= 1) {
-    const messageId = node.messages[index].id;
-    if (reports.has(messageId)) return { messageId, subagents: [...listed.map((entry) => entry.subagent), ...launched.map((run) => run.subagent)] };
-  }
-  return undefined;
+  const reports = new Set([...entries.map((entry) => entry.reportMessageId), ...launched.map((run) => run.messageId)]);
+  const messageId = node.messages.findLast((message) => reports.has(message.id))?.id;
+  if (messageId === undefined) return undefined;
+  return {
+    messageId,
+    subagents: [
+      ...entries.filter((entry) => entry.reportMessageId === messageId || entry.backgrounded || !claimed(entry.subagent)),
+      ...launched.filter((run) => run.messageId === messageId || run.subagent.background || isSubagentActive(run.subagent)),
+    ].map((entry) => entry.subagent),
+  };
 }

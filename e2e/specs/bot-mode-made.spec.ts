@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { bootBots, BOTS_WORKSPACE, createBotsMock, openBots, type BotsMock, openFromTasks } from '../fixtures/botsFixtures';
+import { bootBots, BOTS_WORKSPACE, createBotsMock, openBots, type BotsMock, openFromArtifacts } from '../fixtures/botsFixtures';
 
 /**
  * Comments on a page a Bot made (docs/features/bots.md, E1–E6): what is
@@ -24,7 +24,7 @@ const made = () => createBotsMock({ made: [{ id: 'pg-home', botId: 'travel', tit
 async function openMade(page: Page, mock: BotsMock) {
   await bootBots(page, mock);
   await openBots(page);
-  await openFromTasks(page, 'Kettle home');
+  await openFromArtifacts(page, 'Kettle home');
   await expect(title(page)).toHaveText(BEFORE);
 }
 
@@ -111,7 +111,7 @@ test('a Markdown page keeps its place while versions are tried and picked', asyn
   mock.answerComment('pg-brief', 'soon', ['on **March 3**', 'this spring']);
   await bootBots(page, mock);
   await openBots(page);
-  await openFromTasks(page, 'Kettle brief');
+  await openFromArtifacts(page, 'Kettle brief');
   const doc = viewer(page).locator('.pv-doc');
   await expect(doc).toContainText('Kettle ships on March 3');
   await doc.evaluate((element) => { element.scrollTop = 700; });

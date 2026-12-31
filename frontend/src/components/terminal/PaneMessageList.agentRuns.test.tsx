@@ -36,6 +36,8 @@ const run: LocatedAgentResource<AgentRunDtoV1> = {
     status: AgentRunStatus.Running, task: 'Move Steer left of Stop', resultBundle: null,
   } as AgentRunDtoV1,
 };
+/** Once Done it leaves the card, and its call has its line again. */
+const doneRun: LocatedAgentResource<AgentRunDtoV1> = { ...run, value: { ...run.value, status: AgentRunStatus.Completed, completedAt: 5_000 } };
 const runKey = agentResourceKey({ backendConnectionId: 'local', id: 'run-1' });
 const events: AgentRunEventV1[] = [{
   version: 1, runId: 'run-1', seq: 1, attemptId: 'a-1', type: AgentRunEventType.ToolCall, createdAt: 2,
@@ -89,34 +91,33 @@ describe('PaneMessageList Agent Runs', () => {
     expect(() => renderHook(() => chatStore.useChatActions())).toThrow('useChatActions must be used within ChatProvider');
   });
 
-  it('shows the Run as a native subagent line among its turn\'s steps, where spawn_agent ran', () => {
-    withRun();
+  it('shows a Run that is Done as a native subagent line among its turn\'s steps, where spawn_agent ran', () => {
+    withRun(doneRun);
     render(list());
-    // The spawn_agent call stays in its run with the turn's other calls, as a Claude Task does:
-    // live while the Run works, its line one of the run's steps.
+    // The spawn_agent call stays in its run with the turn's other calls, as a Claude Task does.
     expect(screen.queryByTestId('subagent-card')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
+    fireEvent.click(screen.getByRole('button', { name: /exec agent/ }));
     const line = screen.getByTestId('subagent-card');
-    // Its agent's name, then its task while it works, as a native subagent line.
+    // Its agent's name, then its task, as a native subagent line.
     expect(line.querySelector('[data-subagent-name]')?.textContent).toBe('Exec');
     expect(line.textContent).toContain('Steer button redesign');
     expect(screen.queryByTestId('agent-run-card')).toBeNull();
   });
 
   it('puts a Run whose runtime sent no call id (Codex) on the spawn_agent call whose result names it', () => {
-    withRun({ ...run, value: { ...run.value, parentToolCallId: null } });
+    withRun({ ...doneRun, value: { ...doneRun.value, parentToolCallId: null } });
     // Codex's result envelope: the Run inside a text part, its quotes escaped.
     const output = JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ version: 1, run: { id: 'run-1', agent: { name: 'exec' } } }) }] });
     const codex: ChatMessage = { ...answer, toolCalls: answer.toolCalls.map((t) => (t.id === 'call-1' ? { ...t, output } : t)) };
     render(list({ ...node, messages: [codex] }));
     // Not under the reply's body as a Run no call claims: on its call, among the turn's steps.
     expect(screen.queryByTestId('message-agent-runs')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
+    fireEvent.click(screen.getByRole('button', { name: /exec agent/ }));
     expect(screen.getByTestId('subagent-card').querySelector('[data-subagent-name]')?.textContent).toBe('Exec');
   });
 
   it('keeps a thought\'s Run among the thought\'s steps, as a native subagent', () => {
-    withRun();
+    withRun(doneRun);
     const thought: ChatMessage = {
       ...answer,
       blocks: [
@@ -133,13 +134,13 @@ describe('PaneMessageList Agent Runs', () => {
   });
 
   it('opens the Background work drawer on the Run, as the conversation\'s subagent', () => {
-    withRun();
+    withRun(doneRun);
     const opened = vi.fn();
     const listener = (event: Event) => opened(readOpenBackgroundWorkDetail(event));
     window.addEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
     try {
       render(list());
-      fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
+      fireEvent.click(screen.getByRole('button', { name: /exec agent/ }));
       fireEvent.click(screen.getByTestId('subagent-card').querySelector('button[data-subagent-id]')!);
       expect(opened).toHaveBeenCalledWith({ nodeId: 'node-1', focus: { kind: 'subagent', sessionId: 'agent-run:local:run-1' } });
     } finally {
@@ -147,45 +148,39 @@ describe('PaneMessageList Agent Runs', () => {
     }
   });
 
-  // Owner 2026-12-09: a Run its turn did not wait for is not a running step of that turn; 2026-12-24: the card has it.
-  it('shows a Run its turn did not wait for in the card under the reply, and on its call once it is Done', () => {
-    const wake = { ...run.value, completionMode: AgentRunCompletionMode.Wake };
-    withRun({ ...run, value: wake });
-    const woken = render(list());
+  // Owner 2026-12-24: the card has the agents at work; 2026-12-28: also those the turn waits for.
+  it.each([
+    [AgentRunCompletionMode.Wait, 'Done'],
+    [AgentRunCompletionMode.Wake, 'started'],
+  ])('shows a Run spawned to %s in the card under the reply, and on its call once it is Done', (completionMode, word) => {
+    withRun({ ...run, value: { ...run.value, completionMode } });
+    const working = render(list());
     const card = screen.getByTestId('at-work-card');
     // What it does now comes from the Run's own feed.
     expect(card.querySelector('.seat__name')?.textContent).toBe('In progress: Steer button redesign');
     expect(card.querySelector('.seat__second')?.textContent).toContain('Read');
     // The call that started it has no line: only the turn's other step is left of its run.
     expect(screen.queryByRole('button', { name: /exec agent/ })).toBeNull();
-    woken.unmount();
+    working.unmount();
     vi.restoreAllMocks();
 
-    withRun({ ...run, value: { ...wake, status: AgentRunStatus.Completed, completedAt: 5_000 } });
-    const done = render(list());
-    expect(screen.queryByTestId('at-work-card')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /exec agent/ }));
-    expect(screen.getByTestId('subagent-card').textContent).toContain('started');
-    done.unmount();
-    vi.restoreAllMocks();
-
-    // One it waits for stays the turn's own step, with no card under the reply.
-    withRun({ ...run, value: { ...run.value, completionMode: AgentRunCompletionMode.Wait } });
+    withRun({ ...doneRun, value: { ...doneRun.value, completionMode } });
     render(list());
     expect(screen.queryByTestId('at-work-card')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
-    expect(screen.getByTestId('subagent-card').textContent).toContain('Running');
+    expect(screen.getByTestId('message-subagents-meta').getAttribute('aria-label')).toBe('1 subagent');
+    fireEvent.click(screen.getByRole('button', { name: /exec agent/ }));
+    expect(screen.getByTestId('subagent-card').textContent).toContain(word);
   });
 
   it('leaves an earlier message\'s Run line alone while a later reply streams', () => {
-    withRun();
+    withRun(doneRun);
     const streaming = (text: string): ChatNodeState => ({
       ...node,
       status: 'streaming',
       messages: [...node.messages, { id: 'u2', role: 'user', text: 'And now?', toolCalls: [] }, { id: 'tail', role: 'assistant', text, toolCalls: [], streaming: true }],
     });
     const { rerender } = render(list(streaming('Look')));
-    fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
+    fireEvent.click(screen.getByRole('button', { name: /exec agent/ }));
     const rendered = fades.count;
     expect(rendered).toBeGreaterThan(0);
     rerender(list(streaming('Looking')));

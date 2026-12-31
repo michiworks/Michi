@@ -65,29 +65,36 @@ function runDay(run: BotRoutineRun, runs: readonly BotRoutineRun[]): string {
   return new Date(run.at).toLocaleString('en-US', { month: 'short', day: 'numeric', ...(often && { hour: 'numeric', minute: '2-digit' }) });
 }
 
-/** One routine: when it runs, how its last runs went, and Run now. */
-export function BotRoutineCard({ routine, onToggle, onRun, onOpen }: {
-  routine: BotRoutine;
+interface RoutineActions {
   /** Both reject with an Error whose message says why it did not happen. */
   onToggle: (on: boolean) => Promise<void> | void;
   onRun: () => Promise<void> | void;
-  /** In the conversation: its name opens the Bot's routines. */
-  onOpen?: () => void;
-}) {
-  const runs = routine.runs.slice(-CELLS);
-  const [openId, setOpenId] = React.useState<string | null>(null);
+}
+
+/** Its switch and Run now: which is on its way, and why the last one failed. */
+export function useRoutineActions({ onToggle, onRun }: RoutineActions) {
   const [busy, setBusy] = React.useState<'toggle' | 'run' | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
-  const open = runs.find((run) => run.id === openId);
-  // One stop for Tab; arrows go along the runs.
-  const stop = open?.id ?? runs.at(-1)?.id;
-  const words = (run: BotRoutineRun) => `${runDay(run, runs)}: ${run.note ?? OUTCOME_WORDS[run.outcome]}`;
-
   const act = async (what: 'toggle' | 'run', send: () => Promise<void> | void) => {
     setBusy(what);
     setProblem(null);
     try { await send(); } catch (reason) { setProblem(reasonOf(reason, what === 'run' ? 'Couldn’t run it.' : 'Couldn’t save.')); } finally { setBusy(null); }
   };
+  return { busy, problem, toggle: (on: boolean) => { void act('toggle', () => onToggle(on)); }, run: () => { void act('run', onRun); } };
+}
+
+export function RoutineSwitch({ routine, actions }: { routine: BotRoutine; actions: ReturnType<typeof useRoutineActions> }) {
+  return <span className="bot-routine__switch"><Switch on={routine.on} busy={actions.busy === 'toggle'} aria-label={routine.name} onChange={actions.toggle} /></span>;
+}
+
+/** How its last runs went, one of them in words, and Run now. */
+export function RoutineRuns({ routine, actions, children }: { routine: BotRoutine; actions: ReturnType<typeof useRoutineActions>; children?: React.ReactNode }) {
+  const runs = routine.runs.slice(-CELLS);
+  const [openId, setOpenId] = React.useState<string | null>(null);
+  const open = runs.find((run) => run.id === openId);
+  // One stop for Tab; arrows go along the runs.
+  const stop = open?.id ?? runs.at(-1)?.id;
+  const words = (run: BotRoutineRun) => `${runDay(run, runs)}: ${run.note ?? OUTCOME_WORDS[run.outcome]}`;
   const move = (event: React.KeyboardEvent<HTMLButtonElement>, i: number) => {
     const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: runs.length - 1 }[event.key];
     if (to === undefined || !runs[to]) return;
@@ -95,15 +102,8 @@ export function BotRoutineCard({ routine, onToggle, onRun, onOpen }: {
     setOpenId(runs[to].id);
     event.currentTarget.parentElement?.querySelectorAll('button')[to]?.focus();
   };
-
   return (
-    <article className="bot-card bot-routine" data-off={routine.on ? undefined : ''} aria-label={routine.name}>
-      <div className="bot-routine__head">
-        <ClockIcon size="lg" />
-        <h3 className="bot-routine__name">{onOpen ? <button type="button" className="bot-routine__open" onClick={onOpen}>{routine.name}</button> : routine.name}</h3>
-        <span className="bot-routine__when">{routine.schedule}</span>
-        <span className="bot-routine__switch"><Switch on={routine.on} busy={busy === 'toggle'} aria-label={routine.name} onChange={(on) => { void act('toggle', () => onToggle(on)); }} /></span>
-      </div>
+    <>
       {runs.length > 0 && (
         <div className="bot-routine__runs" role="group" aria-label="Runs">
           {runs.map((run, i) => (
@@ -115,10 +115,31 @@ export function BotRoutineCard({ routine, onToggle, onRun, onOpen }: {
         </div>
       )}
       <div className="bot-routine__foot">
-        {problem ? <span className="bot-surface__error" role="alert">{problem}</span>
+        {actions.problem ? <span className="bot-surface__error" role="alert">{actions.problem}</span>
           : <span className="bot-routine__line">{open ? words(open) : routine.on ? runsLine(runs) : 'Paused'}</span>}
-        <Button variant="ghost" size="sm" busy={busy === 'run' || routine.running} busyLabel="Running…" onClick={() => { void act('run', onRun); }}>Run now</Button>
+        <Button variant="ghost" size="sm" busy={actions.busy === 'run' || routine.running} busyLabel="Running…" onClick={actions.run}>Run now</Button>
+        {children}
       </div>
+    </>
+  );
+}
+
+/** One routine in the conversation: when it runs, how its last runs went, and Run now. */
+export function BotRoutineCard({ routine, onOpen, ...send }: RoutineActions & {
+  routine: BotRoutine;
+  /** Its name opens the Bot's routines. */
+  onOpen: () => void;
+}) {
+  const actions = useRoutineActions(send);
+  return (
+    <article className="bot-card bot-routine" data-off={routine.on ? undefined : ''} aria-label={routine.name}>
+      <div className="bot-routine__head">
+        <ClockIcon size="lg" />
+        <h3 className="bot-routine__name"><button type="button" className="bot-routine__open" onClick={onOpen}>{routine.name}</button></h3>
+        <span className="bot-routine__when">{routine.schedule}</span>
+        <RoutineSwitch routine={routine} actions={actions} />
+      </div>
+      <RoutineRuns routine={routine} actions={actions} />
     </article>
   );
 }

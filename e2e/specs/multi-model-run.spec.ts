@@ -227,7 +227,7 @@ async function openInDrawer(page: Page, card: Locator, key: string): Promise<voi
   await seat.click();
   await expect(seat).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('dialog', { name: 'Background work' })).toHaveCount(0);
-  await card.getByRole('button', { name: 'Open in Background work' }).click();
+  await card.getByRole('button', { name: 'View details' }).click();
 }
 
 test('the plan card starts the run and turns into progress; a branch approval is answered on its seat', async ({ page }, info) => {

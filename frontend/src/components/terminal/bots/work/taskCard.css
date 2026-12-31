@@ -48,6 +48,14 @@
 .work-card[data-closed] .work-line__value { max-width: 100%; color: var(--term-mid); line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
 .work-card[data-closed] .work-line:not([data-bare]) > .work-card__go { align-self: flex-start; margin-top: 4px; }
 
+/* What it made: over the button that covers the card, each opens its page. */
+.work-card__made { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 12px; }
+.work-card[data-closed] .work-card__made { margin-top: -2px; padding-left: 40px; }
+.work-card__chip { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 220px; height: 28px; padding: 0 9px; border: 0; border-radius: var(--ui-radius); background: var(--term-alt2); color: var(--term-mid); font: inherit; font-size: var(--fs-md); cursor: pointer; }
+.work-card__chip > svg { flex: none; color: var(--term-muted); }
+.work-card__chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-card__chip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
 /* A line that asks, and its question open under it: a shade up from the card, so the two read as one part of it. */
 .work-question { position: relative; z-index: 1; border-radius: var(--ui-radius); }
 .work-question[data-open] { background: color-mix(in srgb, var(--term-alt2) 55%, var(--term-alt)); }
@@ -67,6 +75,7 @@
   .work-question__body .decision-card__option:hover { background: var(--term-alt2); }
   .work-card .work-card__step:hover { background: var(--term-alt2); }
   .work-card__open:hover .work-card__go { color: var(--term-fg); }
+  .work-card__chip:hover { color: var(--term-fg); }
 }
 .work-card .work-card__step:active { background: var(--term-alt2); }
 .work-card__step:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
@@ -84,6 +93,7 @@
   .work-question__chev-g { transition: none; }
 }
 @media (pointer: coarse) {
+  .work-card__chip { height: 44px; padding: 0 12px; }
   .work-card__head { min-height: 44px; }
   .work-line { min-height: 44px; }
 }

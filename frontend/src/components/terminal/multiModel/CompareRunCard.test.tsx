@@ -411,7 +411,7 @@ describe('CompareRunCard: progress', () => {
     expect(says(seat)).toBe('Idle batching. - dedupe - save tokens');
     const inside = opened(seat);
     expect([...inside.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['dedupe', 'save tokens']);
-    expect(within(inside).queryByRole('button', { name: 'Open in Background work' })).toBeNull();
+    expect(within(inside).queryByRole('button', { name: 'View details' })).toBeNull();
   });
 });
 

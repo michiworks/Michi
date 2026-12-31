@@ -127,6 +127,7 @@ describe('TPane capabilities', () => {
     expect(seen.list.onBranchFromMessage).toBeTypeOf('function');
     expect(seen.list.onBranchFollowUp).toBeTypeOf('function');
     expect(seen.list.messageTimes).toBeUndefined();
+    expect(seen.list.usage).toBeUndefined();
     expect(seen.selection.branchAs).toBe('branch');
     // The editor gets the pane's agents for its /agent menu (none on this runtime here).
     expect(seen.editor.availableModes).toEqual([]);
@@ -138,6 +139,7 @@ describe('TPane capabilities', () => {
     await type('look at this');
     expect(switchers()).toEqual({ permission: false, model: false, agent: false });
     expect(seen.list.messageTimes).toBe('between');
+    expect(seen.list.usage).toBe('hidden');
     expect(seen.editor.availableModes).toBeUndefined();
     // Still an ordinary chat's composer: attachments and mentions, and Send.
     expect(screen.getByRole('button', { name: 'Attach file' })).toBeTruthy();

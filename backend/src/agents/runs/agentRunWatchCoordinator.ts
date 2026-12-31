@@ -40,6 +40,9 @@ function questionWakeId(interactionId: string): string {
   return `agent-attention-${interactionId}`;
 }
 
+/** A Parent chat's turn that read results of a wake Watch's Runs. */
+export interface WatchReader { ownerUserId: string; nodeId: string; turnId: string }
+
 interface ClaimedWatch {
   watch: AgentRunWatchDtoV1;
   runs: AgentRunDtoV1[];
@@ -76,6 +79,14 @@ export class AgentRunWatchCoordinator {
   private readonly spawnWatches = new Map<string, string>();
   private readonly evaluations = new Map<string, WatchEvaluation>();
   private readonly delivering = new Set<string>();
+  /**
+   * The Run results each running turn read, by the Watch that holds the Runs,
+   * and those the chat's completed turns read, by the wake they were read
+   * ahead of. Memory only: after a restart a wake brings its results again,
+   * which loses nothing.
+   */
+  private readonly turnReads = new Map<string, { reader: WatchReader; watches: Map<string, Set<string>> }>();
+  private readonly completedReads = new Map<string, Set<string>>();
   private recovery: Promise<WatchRecovery> | null = null;
 
   constructor(
@@ -122,13 +133,48 @@ export class AgentRunWatchCoordinator {
   }
 
   /**
-   * wait_agent returned a fired wake Watch's result to the Parent turn the
-   * Watch wakes: that turn has it, so the wake is withdrawn rather than
-   * delivered again after it.
+   * wait_agent or check_agent returned these members' final results to a turn
+   * of the chat a wake Watch wakes. Once the chat has read every member's, the
+   * wake would only bring them again, so it is withdrawn: at once when the
+   * turn is the one the Watch wakes (its parentTurnId), else when the turn
+   * completes (turnFinalized), as one that is stopped or fails may never have
+   * used what it read.
    */
-  consumed(ownerUserId: string, watchId: string): void {
-    const watch = this.repository.getWatch(ownerUserId, watchId);
-    if (!watch || watch.status !== 'fired' || watch.completionMode !== 'wake' || !watch.parentNodeId) return;
+  async resultsRead(reader: WatchReader, watchId: string, runIds: readonly string[]): Promise<void> {
+    let watch = this.repository.getWatch(reader.ownerUserId, watchId);
+    if (!watch || watch.completionMode !== 'wake' || watch.parentNodeId !== reader.nodeId) return;
+    const turn = this.turnReads.get(reader.turnId) ?? { reader, watches: new Map<string, Set<string>>() };
+    this.turnReads.set(reader.turnId, turn);
+    const read = new Set([...turn.watches.get(watchId) ?? [], ...runIds]);
+    turn.watches.set(watchId, read);
+    if (watch.status === 'active') {
+      await this.evaluate(reader.ownerUserId, watchId);
+      watch = this.repository.getWatch(reader.ownerUserId, watchId) ?? watch;
+    }
+    if (watch.parentTurnId === reader.turnId) this.withdrawIfRead(watch, read);
+  }
+
+  /** A chat turn ended: what it read counts for the chat's later turns, and withdraws the wakes it completes, only if it completed. */
+  turnFinalized(turn: { turnId: string; completed: boolean }): void {
+    const reads = this.turnReads.get(turn.turnId);
+    this.turnReads.delete(turn.turnId);
+    if (reads && turn.completed) {
+      for (const [watchId, runIds] of reads.watches) {
+        const watch = this.repository.getWatch(reads.reader.ownerUserId, watchId);
+        if (!watch) continue;
+        this.completedReads.set(watch.requestedTurnId, new Set([...this.completedReads.get(watch.requestedTurnId) ?? [], ...runIds]));
+        this.withdrawIfRead(watch, runIds);
+      }
+    }
+    // The wake's own turn: its Watch has nothing left to withdraw.
+    this.completedReads.delete(turn.turnId);
+  }
+
+  /** Withdraws a fired Watch's wake once the turn (`read`) and the chat's completed turns have read every member. */
+  private withdrawIfRead(watch: AgentRunWatchDtoV1, read: ReadonlySet<string>): void {
+    const before = this.completedReads.get(watch.requestedTurnId);
+    if (watch.status !== 'fired' || !watch.runIds.every((id) => read.has(id) || before?.has(id))) return;
+    this.completedReads.delete(watch.requestedTurnId);
     this.wakes?.withdraw(watch.requestedTurnId, 'consumed_by_wait');
   }
 

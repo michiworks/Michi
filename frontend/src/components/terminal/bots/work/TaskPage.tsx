@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { botsOf, stepsOf, taskMap, type BotMadePage, type WorkState, type WorkTaskDto } from 'michi-shared';
+import { usePhoneLayout } from '../../../../hooks/usePhoneLayout';
 import { formatMessageTime } from '../../../../lib/messageTime';
 import MarkdownContent, { type MarkdownFeatureProfile } from '../../../MarkdownContent';
 import { TERM_PROSE_CLASS } from '../../../markdownProse';
@@ -7,7 +8,7 @@ import { HoverTip } from '../../../ui/Popover';
 import { BranchIcon, ChevronLeftIcon, CloseIcon, PlayIcon, StopIcon, TurningChevronRightIcon } from '../../icons';
 import { BotFace, type BotMood } from './BotFace';
 import { DecisionCard } from './DecisionCard';
-import { MadeRow } from './MadeRow';
+import { MadePreview, MadeRow } from './MadeRow';
 import { changedSteps, freshRuns, saidWords, type HeardWord, type SaidWord } from './taskPageText';
 import { anchorQuote } from '../../../../lib/noteAnchors';
 import { spotLabel } from '../../pageview/noteModel';
@@ -15,7 +16,8 @@ import { AttachmentPills } from '../../AttachmentPills';
 import { TaskRoom, type RoomMessage } from './TaskRoom';
 import { Did, TaskSteps, useIntoView, useStepRows } from './TaskSteps';
 import { botOf, nowOf, questionsOf, subtree, type WorkView } from './taskStepsView';
-import { madeKind } from './madeKind';
+import { firstOf, hasPreview, madeKind } from './madeKind';
+import { formatMichiAgo } from '../../content/michiFormat';
 import { WORK_STATE_WORDS, WorkGlyph } from './WorkGlyph';
 import { workLine } from './workLine';
 import './TaskPage.css';
@@ -45,6 +47,11 @@ export interface TaskPageProps extends WorkView {
   /** To the list it was opened from. */
   onBack?: () => void;
   onClose: () => void;
+}
+
+/** A phone page's way out is the shell's Back. */
+export function CloseAction({ onClose }: { onClose: () => void }) {
+  return usePhoneLayout() ? null : <Action label="Close" onClick={onClose}><CloseIcon size="lg" /></Action>;
 }
 
 export function BackAction({ onBack }: { onBack: () => void }) {
@@ -88,7 +95,7 @@ function Page({ task, focusStepId = null, heard = [], messages, made = [], compo
             </Action>
           )}
           {onBranch && <Action label="Branch" onClick={onBranch}><BranchIcon size="lg" /></Action>}
-          <Action label="Close" onClick={onClose}><CloseIcon size="lg" /></Action>
+          <CloseAction onClose={onClose} />
         </span>
       </header>
       <div className="task-page__scroll">
@@ -104,7 +111,7 @@ function Page({ task, focusStepId = null, heard = [], messages, made = [], compo
             </>
           ) : <><Goal {...goal} />{course}</>}
           <OwnWork view={view} task={task} alone={!steps.length} answered={ended !== null} focused={focusStepId === task.id} />
-          {!ended && <Made pages={made} onOpen={onOpenMade} />}
+          {!ended && <Made pages={made} at={task.outcome === null ? view.at : null} onOpen={onOpenMade} />}
         </div>
       </div>
       <div className="task-page__composer">{composer}</div>
@@ -150,11 +157,19 @@ function Answer({ text }: { text: string }) {
   return <div className="task-page__answer"><MarkdownContent text={text} size="sm" className={TERM_PROSE_CLASS} features={ANSWER_FEATURES} /></div>;
 }
 
-function Made({ pages, onOpen }: { pages: readonly BotMadePage[]; onOpen: (pageId: string) => void }) {
+/** What it made, the newest first: one large enough to read, the others in rows. `at`: now, while it is at work on them. */
+function Made({ pages, at = null, onOpen }: { pages: readonly BotMadePage[]; at?: number | null; onOpen: (pageId: string) => void }) {
+  const [all, setAll] = useState(false);
   if (!pages.length) return null;
+  const large = pages.find(hasPreview);
+  const others = pages.filter((page) => page !== large);
+  const { shown, more } = firstOf(others, all ? others.length : 3);
+  const line = (page: BotMadePage) => (at === null ? madeKind(page.file) : `${madeKind(page.file)} · Updated ${formatMichiAgo(page.updatedAt, at)}`);
   return (
-    <div className="task-page__made" role="group" aria-label="Made">
-      {pages.map(({ id, title, file }) => <MadeRow key={id} item={{ id, title: title || 'Page', line: madeKind(file) }} onOpen={() => onOpen(id)} />)}
+    <div className="task-page__made" role="group" aria-label="Artifacts">
+      {large && <MadePreview key={large.id} page={large} line={line(large)} live={at !== null} onOpen={() => onOpen(large.id)} />}
+      {shown.map((page) => <MadeRow key={page.id} page={page} line={line(page)} onOpen={() => onOpen(page.id)} />)}
+      {more > 0 && <button type="button" className="task-page__more" onClick={() => setAll(true)}>{more} more</button>}
     </div>
   );
 }

@@ -461,7 +461,7 @@ test.describe('the compare skin', () => {
 
   test('(f) the same run in the Background work drawer', async ({ page }) => {
     const { card, errors } = await open(page, failed());
-    await (await openSeat(card, 't1')).getByRole('button', { name: 'Open in Background work' }).click();
+    await (await openSeat(card, 't1')).getByRole('button', { name: 'View details' }).click();
     const drawer = page.getByRole('dialog', { name: 'Background work' });
     await expect(drawer).toBeVisible();
     const item = drawer.getByTestId('background-work-multi');
@@ -560,7 +560,7 @@ for (const width of WIDTHS) {
 
         feed.set(failed());
         await expect(card.getByRole('button', { name: 'Retry' })).toBeVisible({ timeout: 10_000 });
-        await (await openSeat(card, 't1')).getByRole('button', { name: 'Open in Background work' }).click();
+        await (await openSeat(card, 't1')).getByRole('button', { name: 'View details' }).click();
         const drawer = page.getByRole('dialog', { name: 'Background work' });
         await expect(drawer).toBeVisible();
         await expect(drawer.getByTestId('background-work-multi').getByTestId('multi-model-card')).toBeVisible();

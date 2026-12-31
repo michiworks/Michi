@@ -6,10 +6,10 @@ import { projectConnectionId } from '../../../config/backendConnections';
 import { entityConnectionId, LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendIdentity';
 import { isSystemWorkspace } from '../../../state/assistant/systemWorkspace';
 import { openBotTask, openDecision } from '../../../state/bots/botDestination';
-import { botRouteZoomed, dispatchBotRoute, useBotRoute, type BotRouteState, type BotSidePage } from '../../../state/bots/botRoute';
+import { botRouteHasList, botRouteZoomed, dispatchBotRoute, useBotRoute, type BotRouteState, type BotSidePage } from '../../../state/bots/botRoute';
 import { useBotMachineOf, useBotMachines } from '../../../state/bots/botMachines';
 import { useBotMemory } from '../../../state/bots/botMemory';
-import { useBot, useBotProfiles, useBotRoutines, useNeedsYou, useWorkMachines, useWorkOpen, useWorkStatus } from '../../../state/bots/workHooks';
+import { useBot, useBotProfiles, useNeedsYou, useWorkMachines, useWorkOpen, useWorkStatus } from '../../../state/bots/workHooks';
 import { getWorkStore, reloadWork, subscribeWorkStore, workActions, type WorkResult, type WorkStoreState } from '../../../state/bots/workStore';
 import { conversationTitle } from '../../../state/branchAnchors';
 import { shallowArrayEqual, useNodesSelector, useOptionalChatNodeReader, useOptionalChatProjects, useStructuralSelector } from '../../../state/chatStore';
@@ -22,8 +22,9 @@ import { Button } from '../../ui/controls';
 import { LoadingNote, SkeletonList } from '../../ui/Loading';
 import { HoverTip } from '../../ui/Popover';
 import { BaselineCloud } from '../../WorkspaceLocation';
-import { FolderIcon, FoldersIcon, ListChecksIcon, SlidersIcon } from '../icons';
+import { FolderIcon, FoldersIcon, PanelRightIcon } from '../icons';
 import { SidebarScroller } from '../SidebarScroller';
+import { BotDetails } from './BotDetails';
 import type { BotModeSlots } from './BotMode';
 import { SideCaption } from './SideCaption';
 import { BotConversation } from './work/BotConversation';
@@ -31,9 +32,7 @@ import { BotFace } from './work/BotFace';
 import { BotMadeView } from './work/BotMadeView';
 import { BotMemoryView } from './work/BotMemoryView';
 import { BotPage } from './work/BotPage';
-import { routineForCard } from './work/BotRoutineCard';
 import { placeName, type BotPlace } from './work/botScope';
-import { BotTasksView } from './work/BotTasksView';
 import { BotTaskView } from './work/BotTaskView';
 import { NewBot } from './work/NewBot';
 import { cardFor, cardsIn } from './work/questionsHere';
@@ -61,6 +60,8 @@ const goBack = () => dispatchBotRoute({ type: 'back' });
 const closeSide = () => dispatchBotRoute({ type: 'close' });
 const openNewBot = () => dispatchBotRoute({ type: 'new' });
 const openOver = (nodeId: string) => dispatchBotRoute({ type: 'over', page: { kind: 'conversation', nodeId } });
+/** They are with the Bot's tasks. */
+const openRoutines = (botId: string) => dispatchBotRoute({ type: 'details', tab: 'tasks', botId });
 const retry = () => { void reloadWork(); };
 const livesOn = (connectionId: string) => (bot: BotProfile) => entityConnectionId(bot.id) === connectionId;
 
@@ -114,7 +115,7 @@ export function BotSidebar() {
       // A phone's list is a page of its own: with nothing over it, nothing is open.
       current={phone && !route.inside ? null : currentRow(route, new Set(waiting.map((decision) => decision.id)))}
       onOpenDecision={(decision) => openDecision(decision, (nodeId) => cardFor(cardsIn(readNode?.(nodeId)?.messages ?? [], nodeId), snapshot.tasks, decision) !== null)}
-      onOpenBot={(botId) => dispatchBotRoute({ type: 'bot', botId, keepTasks: !phone })}
+      onOpenBot={(botId) => dispatchBotRoute({ type: 'bot', botId, keepDetails: !phone })}
       onNewBot={openNewBot} />
   );
 }
@@ -146,8 +147,7 @@ function MainChat({ botId }: { botId: string }) {
     );
   }
   if (!bot) return <SkeletonList label="Loading…" onRetry={retry} />;
-  const about = side.at(-1)?.kind === 'about';
-  const listed = side.at(-1)?.kind === 'tasks';
+  const open = side[0]?.kind === 'details';
   const where = bot.scope.map((scope) => placeName(scope, places)).join(', ');
   return (
     <>
@@ -157,18 +157,14 @@ function MainChat({ botId }: { botId: string }) {
         {machine.remote && <span className="bot-mode__machine" title={machine.name}><BaselineCloud /><span>{machine.name}</span></span>}
         {where && <span className="bot-mode__place" title={where}>{bot.scope[0].workspaceId === null ? <FoldersIcon /> : <FolderIcon />}<span>{where}</span></span>}
         <span className="bot-mode__actions">
-          <HoverTip label="Tasks">
-            <button type="button" className="t-icon-btn" aria-label={`${bot.name} tasks`} aria-pressed={side[0]?.kind === 'tasks'}
-              onClick={() => (listed ? closeSide() : dispatchBotRoute({ type: 'tasks' }))}><ListChecksIcon size="lg" /></button>
-          </HoverTip>
-          <HoverTip label="Settings">
-            <button type="button" className="t-icon-btn" aria-label={`${bot.name} settings`} aria-pressed={about}
-              onClick={() => (about ? closeSide() : dispatchBotRoute({ type: 'about', botId }))}><SlidersIcon size="lg" /></button>
+          <HoverTip label="Details">
+            <button type="button" className="t-icon-btn" aria-label={`${bot.name} details`} aria-pressed={open}
+              onClick={() => (open ? closeSide() : dispatchBotRoute({ type: 'details' }))}><PanelRightIcon size="lg" /></button>
           </HoverTip>
         </span>
       </header>
       <BotConversation as="main" nodeId={bot.nodeId} botId={botId} onOpenTask={(taskId, stepId) => openBotTask(taskId, stepId, botId)}
-        onOpenRoutines={() => dispatchBotRoute({ type: 'about', botId })} onOpenConversation={openOver} />
+        onOpenMade={(pageId) => dispatchBotRoute({ type: 'made', pageId, botId })} onOpenRoutines={() => openRoutines(botId)} onOpenConversation={openOver} />
     </>
   );
 }
@@ -179,16 +175,14 @@ function SidePage({ page }: { page: BotSidePage }) {
   const route = useBotRoute();
   const { botId, side } = route;
   const phone = usePhoneLayout();
-  if (page.kind === 'tasks') return botId ? <BotTasksView key={botId} botId={botId} /> : null;
-  if (page.kind === 'task') {
-    // A phone page's Back is the shell's, and a zoomed list is beside the task already.
-    const fromList = !phone && side[0]?.kind === 'tasks' && side[1] === page && !botRouteZoomed(route);
-    return <BotTaskView taskId={page.taskId} stepId={page.stepId} onOpenConversation={openOver} onBack={fromList ? goBack : undefined} onClose={closeSide} />;
-  }
-  if (page.kind === 'about') return botId ? <About botId={botId} /> : null;
+  if (page.kind === 'details') return botId ? <BotDetails key={botId} botId={botId} tab={page.tab} settings={<Settings botId={botId} />} /> : null;
+  // A phone page's Back is the shell's, and a zoomed list is beside the page opened from it already.
+  const under = side[side.indexOf(page) - 1];
+  const onBack = phone || !under || (under.kind === 'details' && botRouteHasList(route) && botRouteZoomed(route)) ? undefined : goBack;
+  if (page.kind === 'task') return <BotTaskView taskId={page.taskId} stepId={page.stepId} onOpenConversation={openOver} onBack={onBack} onClose={closeSide} />;
   if (page.kind === 'memory') return botId ? <Remembers key={botId} botId={botId} /> : null;
-  if (page.kind === 'made') return <BotMadeView pageId={page.pageId} onBack={side.length > 1 ? goBack : undefined} onClose={closeSide} />;
-  return <RawConversation nodeId={page.nodeId} />;
+  if (page.kind === 'made') return <BotMadeView pageId={page.pageId} taskId={under?.kind === 'task' ? under.taskId : null} onBack={onBack} onClose={closeSide} />;
+  return <RawConversation nodeId={page.nodeId} onBack={onBack} />;
 }
 
 const taskIn = (tasks: readonly WorkTaskDto[], nodeId: string) => tasks.find((task) => task.nodeId === nodeId && task.place === 'own');
@@ -198,8 +192,8 @@ const taskOf = (state: WorkStoreState, nodeId: string): WorkTaskDto | undefined 
   taskIn(state.snapshot.tasks, nodeId) ?? Object.values(state.trees).map((tree) => taskIn(tree.tasks, nodeId)).find(Boolean);
 
 /** How a task was worked, a routine's run, or a branch: all of it, step by step. */
-function RawConversation({ nodeId }: { nodeId: string }) {
-  const { botId: host, side } = useBotRoute();
+function RawConversation({ nodeId, onBack }: { nodeId: string; onBack?: () => void }) {
+  const { botId: host } = useBotRoute();
   const getTask = () => taskOf(getWorkStore(), nodeId);
   const task = useSyncExternalStore(subscribeWorkStore, getTask, getTask);
   const named = useNodesSelector((nodes) => (nodes[nodeId] ? conversationTitle(nodes[nodeId]) : null));
@@ -208,14 +202,15 @@ function RawConversation({ nodeId }: { nodeId: string }) {
   if (!botId) return null;
   return (
     <>
-      <SideCaption title={task?.title ?? named ?? 'Conversation'} onBack={side.length > 1 ? goBack : undefined} onClose={closeSide} />
-      <BotConversation as="raw" nodeId={nodeId} botId={botId} onOpenConversation={openOver} onOpenRoutines={() => dispatchBotRoute({ type: 'about', botId })}
+      <SideCaption title={task?.title ?? named ?? 'Conversation'} onBack={onBack} onClose={closeSide} />
+      <BotConversation as="raw" nodeId={nodeId} botId={botId} onOpenConversation={openOver} onOpenRoutines={() => openRoutines(botId)}
+        onOpenMade={(pageId) => dispatchBotRoute({ type: 'over', page: { kind: 'made', pageId } })}
         onOpenTask={(taskId, stepId) => dispatchBotRoute({ type: 'over', page: { kind: 'task', taskId, stepId: stepId ?? null } })} />
     </>
   );
 }
 
-// ---------------------------------------------------------------- a Bot's page, New Bot
+// ---------------------------------------------------------------- a Bot's settings, New Bot
 
 /** A workspace's other folders, as paths inside its own. */
 function foldersIn({ cwd, folders = [] }: Project): string[] {
@@ -239,27 +234,19 @@ function useBotPlaces(connectionId: string): BotPlace[] {
   }, [bots, recent]);
 }
 
-function About({ botId }: { botId: string }) {
+function Settings({ botId }: { botId: string }) {
   const bot = useBot(botId);
   const connectionId = entityConnectionId(botId);
   const bots = useBotProfiles().filter(livesOn(connectionId));
   const places = useBotPlaces(connectionId);
-  const { made } = useSnapshot();
-  const routines = useBotRoutines(botId);
-  const cards = useMemo(() => routines.routines.map(routineForCard), [routines.routines]);
   const { memory } = useBotMemory(botId);
   if (!bot) return <SkeletonList label="Loading…" onRetry={retry} />;
   return (
-    <BotPage bot={bot} bots={bots} places={places} routines={cards} routinesFailed={routines.status === 'error'}
-      made={made.filter((page) => page.botId === botId)}
+    <BotPage bot={bot} bots={bots} places={places}
       remembers={memory ? [...memory.topics.map((topic) => topic.name), ...memory.also] : []}
       onSave={(patch) => done(workActions.update(botId, patch))}
-      onToggleRoutine={(jobId, on) => done(workActions.setRoutine(botId, jobId, on))}
-      onRunRoutine={(jobId) => done(workActions.runRoutine(botId, jobId))}
-      onOpenMade={(pageId) => dispatchBotRoute({ type: 'over', page: { kind: 'made', pageId } })}
       onOpenMemory={() => dispatchBotRoute({ type: 'over', page: { kind: 'memory' } })}
-      onArchive={() => archive(bot)}
-      onClose={closeSide} />
+      onArchive={() => archive(bot)} />
   );
 }
 

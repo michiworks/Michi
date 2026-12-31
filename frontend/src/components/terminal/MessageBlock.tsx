@@ -446,8 +446,8 @@ function codexHeadings(text: string): string[] {
 }
 
 /**
- * Codex's reasoning headings. Between an opened run's steps they make one
- * subheading over the calls they led to ("Checking X · Choosing Y"); in a
+ * Codex's reasoning summary. Between an opened run's steps its headings make
+ * one row, a thought among the calls ("Checking X · Choosing Y"); in a
  * thought-only body, a line each (AgentLineBlocks.css). Not a checklist: they
  * say what Codex was thinking about, not tasks it finished.
  */

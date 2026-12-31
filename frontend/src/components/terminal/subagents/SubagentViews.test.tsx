@@ -712,10 +712,10 @@ describe('message-level roster', () => {
     messages: [{ id: 'a1', role: 'assistant', text: '', toolCalls, subagents }],
   } as ChatNodeState);
 
-  it('shows only agents no chip in the message claims', () => {
+  it('lists the agents a chip in the message claims with those none does', () => {
     const crewAgent = subagent({ sessionId: 'crew-1', agentName: 'researcher', source: 'crew' });
     const roster = inlineSubagentRoster(rosterNode([finished, crewAgent], [agentTool('toolu_1', 'completed')]));
-    expect(roster?.subagents.map((entry) => entry.sessionId)).toEqual(['crew-1']);
+    expect(roster?.subagents.map((entry) => entry.sessionId)).toEqual(['toolu_1', 'crew-1']);
   });
 
   // Owner 2026-12-15 (mocks/subagents-done-recede, B).
@@ -752,7 +752,7 @@ describe('message-level roster', () => {
     expect(requests).toEqual([{ nodeId: 'node-1', subagentIds: ['toolu_1'] }]);
   });
 
-  it('lists the Runs a turn did not wait for under the newest message that reports a background agent', () => {
+  it('lists the Runs of a turn, waited for or not, under the newest message that reports an agent', () => {
     const waited = subagent({ sessionId: 'agent-run:local:w', parentToolCallId: 'call-w', status: 'working' });
     const woken = subagent({ sessionId: 'agent-run:local:k', parentToolCallId: 'call-k', status: 'working', background: true });
     const messages: ChatMessage[] = [
@@ -761,16 +761,25 @@ describe('message-level roster', () => {
       { id: 'a2', role: 'assistant', text: '', toolCalls: [] },
     ];
     const node = { ...rosterNode([], []), messages } as ChatNodeState;
-    expect(inlineSubagentRoster(node, new Map([['a1', [waited, woken]]]))).toEqual({ messageId: 'a1', subagents: [woken] });
-    expect(inlineSubagentRoster(node, new Map([['a1', [waited]]]))).toBeUndefined();
+    expect(inlineSubagentRoster(node, new Map([['a1', [waited, woken]]]))).toEqual({ messageId: 'a1', subagents: [waited, woken] });
+    expect(inlineSubagentRoster(node, new Map([['a1', [waited]]]))).toEqual({ messageId: 'a1', subagents: [waited] });
 
     // A native background agent a later reply reports takes the line there, with the Run.
     const native = subagent({ sessionId: 'bg-1', parentToolCallId: 'toolu_9', status: 'terminated', background: true });
     const later = { ...node, messages: [...messages.slice(0, 2), { ...messages[2], subagents: [native] }] } as ChatNodeState;
     expect(inlineSubagentRoster(later, new Map([['a1', [woken]]]))).toEqual({ messageId: 'a2', subagents: [native, woken] });
+
+    // What an earlier turn waited for stays with that turn once it ended; a Run still working comes along.
+    const ended = { ...waited, sessionId: 'agent-run:local:e', status: 'terminated', outcome: 'failed' } as SubagentInfo;
+    expect(inlineSubagentRoster(later, new Map([['a1', [ended, waited]]]))).toEqual({ messageId: 'a2', subagents: [native, waited] });
+    expect(inlineSubagentRoster(node, new Map([['a1', [ended]], ['a2', [woken]]]))).toEqual({ messageId: 'a2', subagents: [woken] });
   });
 
-  it('has no roster when every agent is claimed', () => {
-    expect(inlineSubagentRoster(rosterNode([finished], [agentTool('toolu_1')]))).toBeUndefined();
+  it('leaves a native agent an earlier turn waited for to its chip there', () => {
+    const next = subagent({ sessionId: 'toolu_2', parentToolCallId: 'toolu_2', status: 'working' });
+    const first = rosterNode([finished], [agentTool('toolu_1', 'completed')]);
+    expect(inlineSubagentRoster(first)).toEqual({ messageId: 'a1', subagents: [finished] });
+    const node = { ...first, messages: [...first.messages, { id: 'a2', role: 'assistant', text: '', toolCalls: [agentTool('toolu_2')], subagents: [next] }] } as ChatNodeState;
+    expect(inlineSubagentRoster(node)).toEqual({ messageId: 'a2', subagents: [next] });
   });
 });

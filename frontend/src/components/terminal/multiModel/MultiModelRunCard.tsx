@@ -484,7 +484,7 @@ function AnswerSeat({ run, view, thread, spot, now, pending, controls, onAnswer,
               {openBranch && !waits && <SeatLink strong onClick={openBranch}>Open branch</SeatLink>}
               {!waits && stopLink}
               {!waits && !fixes && replaceLink}
-              {onOpenDrawer && <SeatLink end onClick={() => onOpenDrawer({ threadKey: thread.key, step })}>Open in Background work</SeatLink>}
+              {onOpenDrawer && <SeatLink end onClick={() => onOpenDrawer({ threadKey: thread.key, step })}>View details</SeatLink>}
             </SeatLinks>
           </>
         )}
@@ -560,7 +560,7 @@ function ChatSynthesis({ run, view, now, retry, onOpenDrawer }: {
           body={(
             <>
               {summary ? <div className="mm-said"><Prose text={summary} /></div> : error}
-              {onOpenDrawer && <SeatLinks><SeatLink end onClick={() => onOpenDrawer()}>Open in Background work</SeatLink></SeatLinks>}
+              {onOpenDrawer && <SeatLinks><SeatLink end onClick={() => onOpenDrawer()}>View details</SeatLink></SeatLinks>}
             </>
           )}
         >

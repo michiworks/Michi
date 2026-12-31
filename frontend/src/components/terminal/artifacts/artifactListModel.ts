@@ -7,18 +7,21 @@ import type { ArtifactEntry } from '../../../state/chatTypes';
  * "the mocks from Friday", and its type rides on the row instead of a group.
  */
 
-export interface ArtifactGroup {
+/** What the calendar groups read of a row. */
+type Touched = Partial<Pick<ArtifactEntry, 'createdAt' | 'updatedAt' | 'pinnedAt'>>;
+
+export interface ArtifactGroup<T = ArtifactEntry> {
   key: string;
   label: string;
   /** Rows in a day group show a clock time; the others show a date. */
   byDay: boolean;
-  rows: ArtifactEntry[];
+  rows: T[];
 }
 
 const DAY_GROUPS = 7;
 
 /** Created, or updated since: the moment the artifact was last touched. */
-export function artifactTouchedAt(c: ArtifactEntry): number {
+export function artifactTouchedAt(c: Touched): number {
   return Math.max(c.createdAt ?? 0, c.updatedAt ?? 0);
 }
 
@@ -46,9 +49,9 @@ function monthLabel(at: number, now: number): string {
   return d.getFullYear() === new Date(now).getFullYear() ? month : `${month} ${d.getFullYear()}`;
 }
 
-export function groupArtifactsByTime(rows: readonly ArtifactEntry[], now: number): ArtifactGroup[] {
+export function groupArtifactsByTime<T extends Touched>(rows: readonly T[], now: number): ArtifactGroup<T>[] {
   const newestFirst = [...rows].sort((a, b) => artifactTouchedAt(b) - artifactTouchedAt(a));
-  const groups: ArtifactGroup[] = [];
+  const groups: ArtifactGroup<T>[] = [];
   const favorites = newestFirst.filter((c) => c.pinnedAt);
   if (favorites.length) groups.push({ key: 'favorites', label: 'Favorites', byDay: false, rows: favorites });
   for (const c of newestFirst) {

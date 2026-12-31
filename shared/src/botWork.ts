@@ -386,6 +386,8 @@ export interface BotMadePage {
   nodeId: string;
   /** The file an Artifact shows; null for a page written in Michi. */
   file: string | null;
+  /** The top task it was made for; absent when that is none. Its task may be older than what the snapshot carries. */
+  task?: { id: string; title: string };
   updatedAt: number;
 }
 

@@ -639,7 +639,10 @@ export class AgentRunAssembly {
     const startPromise = (async () => {
       this.accepting = true;
       const stopEvents = this.coordinator.events.subscribeAll((event) => this.scheduleWatchEvaluation(event));
-      const stopTurns = this.hub.onTurnFinalized((turn) => this.wakeWaitRunsAfter(turn));
+      const stopTurns = this.hub.onTurnFinalized((turn) => {
+        this.watches.turnFinalized({ turnId: turn.turnId, completed: turn.outcome === 'completed' });
+        this.wakeWaitRunsAfter(turn);
+      });
       const unsubscribe = () => { stopEvents(); stopTurns(); };
       try {
         const summary = await this.recoverStartup();

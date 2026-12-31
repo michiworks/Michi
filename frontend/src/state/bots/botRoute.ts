@@ -9,14 +9,14 @@ import { useSyncExternalStore } from 'react';
  * main column; a phone shows one page: the last of `side`, else the Bot's
  * conversation while `inside`, else the sidebar's list.
  */
+export type BotDetailsTab = 'tasks' | 'artifacts' | 'settings';
+
 export type BotSidePage =
-  /** Every task of the Bot, in one list. Zoomed, the page opened from it shows beside it. */
-  | { kind: 'tasks' }
+  /** The Bot's details: its tasks, what it made or its settings. Zoomed, the page opened from a list shows beside it. */
+  | { kind: 'details'; tab: BotDetailsTab }
   /** A top task's page, open at one of its steps. */
   | { kind: 'task'; taskId: string; stepId: string | null; decisionId?: string }
-  /** The Bot's own page. */
-  | { kind: 'about' }
-  /** What that Bot remembers, opened from its page. */
+  /** What the Bot remembers, opened from its settings. */
   | { kind: 'memory' }
   /** A page a Bot made. */
   | { kind: 'made'; pageId: string }
@@ -37,11 +37,13 @@ export interface BotRouteState {
   decisionId: string | null;
   /** The page on the right fills the area, over the main column, until it is put back or closed (botRouteZoomed). */
   zoomed?: true;
+  /** The details open here again, on any Bot; absent while that is its tasks. */
+  tab?: BotDetailsTab;
 }
 
 export type BotRouteAction =
-  /** `keepTasks`: the list of tasks stays open, now that Bot's. */
-  | { type: 'bot'; botId: string; decisionId?: string; keepTasks?: boolean }
+  /** `keepDetails`: the details stay open, now that Bot's. */
+  | { type: 'bot'; botId: string; decisionId?: string; keepDetails?: boolean }
   /** Opens a question in the main column, or shuts the open one. What is on the right stays. */
   | { type: 'ask'; decisionId: string | null }
   /** `botId` is the one the top task belongs to: the main column turns to it. */
@@ -50,11 +52,12 @@ export type BotRouteAction =
   | { type: 'conversation'; nodeId: string; botId: string; task?: { taskId: string; stepId: string | null }; decisionId?: string }
   /** Over what is on the right, and Back returns to that. The main column stays. */
   | { type: 'over'; page: BotSidePage }
-  /** The list of the Bot's tasks, back to it when a page lies over it. */
-  | { type: 'tasks' }
-  /** Opens a page from the list of tasks, in place of the one opened from it before. */
+  /** The details of the Bot, or of `botId`; back to them when a page lies over them; without a tab, at the one last open. */
+  | { type: 'details'; tab?: BotDetailsTab; botId?: string }
+  /** Opens a page from a list in the details, in place of the one opened from it before. */
   | { type: 'pick'; page: BotSidePage }
-  | { type: 'about'; botId: string }
+  /** Another page in place of the last one, with the same way back. */
+  | { type: 'turn'; page: BotSidePage }
   | { type: 'made'; pageId: string; botId: string }
   | { type: 'new' }
   /** Closes the right column; on a phone, returns to the Bot's conversation. Beside a zoomed list, only the page opened from it. */
@@ -87,11 +90,14 @@ const isFor = (side: readonly BotSidePage[], decisionId: string | null) =>
 const withSide = ({ zoomed, ...state }: BotRouteState, side: BotSidePage[]): BotRouteState =>
   ({ ...state, ...(zoomed && side.length ? { zoomed } : {}), side, decisionId: isFor(state.side, state.decisionId) && !isFor(side, state.decisionId) ? null : state.decisionId });
 
-const fromTasks = (side: readonly BotSidePage[]) => side[0]?.kind === 'tasks';
+const tabOf = (side: readonly BotSidePage[]): BotDetailsTab | null => (side[0]?.kind === 'details' ? side[0].tab : null);
 
-/** What is on the right can fill the area: a page a Bot made, a conversation, or the list of tasks with the page opened from it. */
+/** The details show a list that a page opened from it can stand beside. */
+export const botRouteHasList = ({ side }: Pick<BotRouteState, 'side'>): boolean => ['tasks', 'artifacts'].includes(tabOf(side) ?? '');
+
+/** What is on the right can fill the area: a page a Bot made, a conversation, or a list with the page opened from it. */
 export const botRouteCanZoom = ({ side, making }: BotRouteState): boolean =>
-  !making && (fromTasks(side) || ['made', 'conversation'].includes(side.at(-1)?.kind ?? ''));
+  !making && (botRouteHasList({ side }) || ['made', 'conversation'].includes(side.at(-1)?.kind ?? ''));
 
 /** It fills the area now. A task's page that Back returned to stands beside the main column again. */
 export const botRouteZoomed = (state: BotRouteState): boolean => !!state.zoomed && botRouteCanZoom(state);
@@ -106,11 +112,15 @@ function reduce(state: BotRouteState, action: BotRouteAction): BotRouteState {
   const asked = 'decisionId' in action && action.decisionId ? { decisionId: action.decisionId } : {};
   switch (action.type) {
     case 'bot':
-      return show(action.botId, action.keepTasks && fromTasks(state.side) ? [{ kind: 'tasks' }] : [], action.decisionId);
-    case 'tasks':
-      return state.botId ? { ...withSide(state, [{ kind: 'tasks' }]), inside: true, making: false } : state;
+      return show(action.botId, action.keepDetails && state.side[0]?.kind === 'details' ? [state.side[0]] : [], action.decisionId);
+    case 'details': {
+      const from = action.botId && action.botId !== state.botId ? show(action.botId, []) : state;
+      return from.botId ? { ...withSide(from, [{ kind: 'details', tab: action.tab ?? state.tab ?? 'tasks' }]), inside: true, making: false } : state;
+    }
+    case 'turn':
+      return state.side.length ? withSide(state, withPage(state.side.slice(0, -1), action.page)) : state;
     case 'pick':
-      return fromTasks(state.side) ? withSide(state, [state.side[0], action.page]) : state;
+      return botRouteHasList(state) ? withSide(state, [state.side[0], action.page]) : state;
     case 'ask':
       // The question is in the main column, so that has to be there to see.
       return { ...(action.decisionId ? zoom(state, false) : state), decisionId: action.decisionId };
@@ -120,14 +130,12 @@ function reduce(state: BotRouteState, action: BotRouteAction): BotRouteState {
       return show(action.botId, [...(action.task ? [{ kind: 'task' as const, ...action.task }] : []), { kind: 'conversation', nodeId: action.nodeId, ...asked }], action.decisionId);
     case 'over':
       return state.botId ? { ...state, inside: true, making: false, side: withPage(state.side, action.page) } : state;
-    case 'about':
-      return show(action.botId, [{ kind: 'about' }]);
     case 'made':
       return show(action.botId, [{ kind: 'made', pageId: action.pageId }]);
     case 'new':
       return { ...state, making: true };
     case 'close':
-      return withSide(state, botRouteZoomed(state) && fromTasks(state.side) && state.side.length > 1 ? [state.side[0]] : []);
+      return withSide(state, botRouteZoomed(state) && botRouteHasList(state) && state.side.length > 1 ? [state.side[0]] : []);
     case 'zoom':
       return zoom(state, action.on && botRouteCanZoom(state));
     case 'back': {
@@ -145,7 +153,10 @@ function reduce(state: BotRouteState, action: BotRouteAction): BotRouteState {
 
 /** The next state; the same object when the action changes nothing. */
 export function botRouteReducer(state: BotRouteState, action: BotRouteAction): BotRouteState {
-  const next = reduce(state, action);
+  const { tab: _, ...reduced } = reduce(state, action);
+  // The tab stays known through every page and Bot.
+  const tab = tabOf(reduced.side) ?? state.tab;
+  const next = tab && tab !== 'tasks' ? { ...reduced, tab } : reduced;
   return JSON.stringify(next) === JSON.stringify(state) ? state : next;
 }
 
@@ -160,9 +171,12 @@ export const BOT_ROUTE_STORAGE_KEY = 'michi:bots:route';
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const idOf = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
+const isTab = (value: unknown): value is BotDetailsTab => value === 'tasks' || value === 'artifacts' || value === 'settings';
+
 function parsePage(value: unknown): BotSidePage | null {
   if (!isRecord(value)) return null;
-  if (value.kind === 'about' || value.kind === 'memory' || value.kind === 'tasks') return { kind: value.kind };
+  if (value.kind === 'memory') return { kind: 'memory' };
+  if (value.kind === 'details') return isTab(value.tab) ? { kind: 'details', tab: value.tab } : null;
   const decisionId = idOf(value.decisionId);
   const asked = decisionId ? { decisionId } : {};
   const taskId = value.kind === 'task' ? idOf(value.taskId) : null;
@@ -186,7 +200,8 @@ export function parseBotRoute(value: unknown): BotRouteState {
     side = withPage(side, page);
   }
   return { botId, inside: value.inside === true || side.length > 0, making, side, decisionId: idOf(value.decisionId),
-    ...(value.zoomed === true && side.length ? { zoomed: true as const } : {}) };
+    ...(value.zoomed === true && side.length ? { zoomed: true as const } : {}),
+    ...(isTab(value.tab) && value.tab !== 'tasks' ? { tab: value.tab } : {}) };
 }
 
 function readStored(): BotRouteState {

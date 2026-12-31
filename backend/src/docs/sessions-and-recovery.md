@@ -10,7 +10,7 @@ Applies to: ordinary desktop/web chats, including remote workspaces. Agent Runs 
 | Active tool call | Command, network request or tool running | Inspect that call's output/duration |
 | Approval card; the work line says **Waiting for you** | Permission decision needed | Review and answer it, in the chat or the Needs you queue |
 | Ask User card | Information needed | Answer the question, or write your answer as a message (the card then reads **Answered in chat**); Trust does not answer it for you |
-| A row in the card under the last reply naming a command | A shell command the agent left running in the background (Claude) | Open it for its latest output; **Open in Background work** also shows the command line and **Stop** |
+| A row in the card under the last reply naming a command | A shell command the agent left running in the background (Claude) | Open it for its latest output; **View details** also shows the command line and **Stop** |
 | Queued message | Input awaits a boundary or later turn | Check the queue before sending a copy |
 | Failed line with a clock (**Usage limit reached · resumes at …**, **Throttled · retrying in …**) | Michi will carry the turn on by itself | Wait, or use its button; see below |
 | Disconnected view | Lost backend/stream connection | Reopen the same chat; check the connection |

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkTaskDto } from 'michi-shared';
 import { TaskCard, type TaskCardProps } from './TaskCard';
@@ -6,7 +6,7 @@ import { NOW, decision, fixtureSnapshot } from './workFixtures';
 
 function open(taskId: string, change: (task: WorkTaskDto) => Partial<WorkTaskDto> = () => ({}), over: Partial<TaskCardProps> = {}) {
   const snapshot = fixtureSnapshot();
-  const props = { onOpen: vi.fn(), onToggleQuestion: vi.fn(), onAnswer: vi.fn(async () => {}), onOpenConversation: vi.fn() };
+  const props = { onOpen: vi.fn(), onOpenMade: vi.fn(), onToggleQuestion: vi.fn(), onAnswer: vi.fn(async () => {}), onOpenConversation: vi.fn() };
   render(<TaskCard snapshot={{ ...snapshot, tasks: snapshot.tasks.map((task) => ({ ...task, ...change(task) })) }} taskId={taskId} now={NOW} {...props} {...over} />);
   return { ...props, rows: screen.getAllByRole('button').map((row) => row.textContent) };
 }
@@ -80,6 +80,21 @@ describe('TaskCard', () => {
   it('folds a finished task to one line with its result', () => {
     const { rows } = open('drafts', (task) => (task.id === 'drafts' ? { outcome: 'done', state: 'done', result: 'Drafts are kept now.' } : {}));
     expect(rows).toEqual(['Done: Comment drafts survive a restartDrafts are kept now.']);
+  });
+
+  it('names what the task and its steps made: up to three, else two and how many more, which opens the task', () => {
+    const made = (ids: string[]) => ids.map((id, i) => ({ id, title: id, botId: 'travel', workspaceId: 'w-michi', nodeId: i ? 'n-home' : 'n-flights', file: null, updatedAt: 1 }));
+    const chips = () => within(screen.getByRole('group', { name: 'Artifacts' })).getAllByRole('button').map((one) => one.textContent);
+    const other = { ...made(['x'])[0], nodeId: 'n-norway' };
+    const { onOpenMade } = open('home', undefined, { snapshot: { ...fixtureSnapshot(), made: [...made(['a', 'b', 'c']), other] } });
+    expect(chips()).toEqual(['a', 'b', 'c']);
+    fireEvent.click(screen.getByRole('button', { name: 'b' }));
+    expect(onOpenMade).toHaveBeenCalledWith('b');
+    cleanup();
+    const { onOpen } = open('home', undefined, { snapshot: { ...fixtureSnapshot(), made: made(['a', 'b', 'c', 'd']) } });
+    expect(chips()).toEqual(['a', 'b', '+2']);
+    fireEvent.click(screen.getByRole('button', { name: '2 more artifacts' }));
+    expect(onOpen).toHaveBeenCalledWith('home');
   });
 
   it('says that a task failed when it left no words', () => {

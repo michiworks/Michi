@@ -3,7 +3,7 @@ import { taskMap, topTask } from 'michi-shared';
 import { toast } from 'sonner';
 import { useBotMachineOf } from '../../../../state/bots/botMachines';
 import { useBot, useBotRoutines } from '../../../../state/bots/workHooks';
-import { workActions, type WorkResult } from '../../../../state/bots/workStore';
+import { workActions } from '../../../../state/bots/workStore';
 import { useShownInBotMode } from '../../../../state/bots/botModeShown';
 import { useOptionalChatProjects } from '../../../../state/chatStore';
 import type { ToolCallState } from '../../../../state/chatTypes';
@@ -20,7 +20,7 @@ import { BotRoutineCard, routineForCard } from './BotRoutineCard';
 import type { QuestionHere } from './questionsHere';
 import { SinceYouLeft } from './SinceYouLeft';
 import { NamedCard, TaskCard } from './TaskCard';
-import { reasonOf, taskDraftKey } from './taskTalk';
+import { orThrow, reasonOf, taskDraftKey } from './taskTalk';
 import { AsksContext, useAsks, useAsksHere } from './useAsks';
 import { useWorkSnapshot } from './useWorkSnapshot';
 import '../../chatBubbles.css';
@@ -35,6 +35,8 @@ export interface BotConversationProps {
   as: 'main' | 'raw';
   onOpenTask: (taskId: string, stepId?: string) => void;
   onOpenRoutines: () => void;
+  /** A page a Bot made. */
+  onOpenMade: (pageId: string) => void;
   /** Where a question was asked. */
   onOpenConversation: (nodeId: string) => void;
 }
@@ -66,15 +68,15 @@ function Raw({ nodeId, botId }: BotConversationProps) {
 }
 
 /** The talk with the Bot: its work shows as cards, and what it asks is answered in them. */
-function Main({ nodeId, botId, onOpenTask, onOpenRoutines, onOpenConversation }: BotConversationProps) {
+function Main({ nodeId, botId, onOpenTask, onOpenRoutines, onOpenMade, onOpenConversation }: BotConversationProps) {
   const label = useLabel(botId);
   const asks = useAsks(nodeId);
   // Stable, as the pane asks; what changes with a question comes by context.
   const composer = useCallback((parts: PaneComposerParts) => <Reachable nodeId={nodeId} parts={parts}><Composer label={label} parts={parts} /></Reachable>, [nodeId, label]);
   const cards = useCallback((tools: readonly ToolCallState[]): RevealRow[] => botCards(tools, nodeId).map((card) => ({
     key: card.id,
-    node: <div role="listitem"><Card card={card} botId={botId} onOpenTask={onOpenTask} onOpenRoutines={onOpenRoutines} onOpenConversation={onOpenConversation} /></div>,
-  })), [nodeId, botId, onOpenTask, onOpenRoutines, onOpenConversation]);
+    node: <div role="listitem"><Card card={card} botId={botId} onOpenTask={onOpenTask} onOpenRoutines={onOpenRoutines} onOpenMade={onOpenMade} onOpenConversation={onOpenConversation} /></div>,
+  })), [nodeId, botId, onOpenTask, onOpenRoutines, onOpenMade, onOpenConversation]);
   const news = useMemo(() => <News botId={botId} onOpenTask={onOpenTask} />, [botId, onOpenTask]);
   return (
     <div ref={asks.root} className="chat-bubbles bot-talk" data-asking={asks.here.length > 0 || undefined} style={{ display: 'contents' }}>
@@ -133,15 +135,15 @@ function News({ botId, onOpenTask }: Pick<BotConversationProps, 'botId' | 'onOpe
   );
 }
 
-type CardActions = Pick<BotConversationProps, 'botId' | 'onOpenTask' | 'onOpenRoutines' | 'onOpenConversation'>;
+type CardActions = Pick<BotConversationProps, 'botId' | 'onOpenTask' | 'onOpenRoutines' | 'onOpenMade' | 'onOpenConversation'>;
 
-function Card({ card, botId, onOpenTask, onOpenRoutines, onOpenConversation }: { card: BotCard } & CardActions) {
-  return card.kind === 'task' ? <Task card={card} onOpen={onOpenTask} onOpenConversation={onOpenConversation} />
+function Card({ card, botId, onOpenTask, onOpenRoutines, onOpenMade, onOpenConversation }: { card: BotCard } & CardActions) {
+  return card.kind === 'task' ? <Task card={card} onOpen={onOpenTask} onOpenMade={onOpenMade} onOpenConversation={onOpenConversation} />
     : <Routine card={card} botId={botId} onOpen={onOpenRoutines} />;
 }
 
-function Task({ card: { id: cardId, task }, onOpen, onOpenConversation }: {
-  card: BotCard & { kind: 'task' }; onOpen: CardActions['onOpenTask']; onOpenConversation: CardActions['onOpenConversation'];
+function Task({ card: { id: cardId, task }, onOpen, onOpenMade, onOpenConversation }: {
+  card: BotCard & { kind: 'task' }; onOpen: CardActions['onOpenTask']; onOpenMade: CardActions['onOpenMade']; onOpenConversation: CardActions['onOpenConversation'];
 }) {
   const { snapshot, open: question, openCardId, heard, toggle, answer } = useAsksHere();
   const open = (id: string, stepId?: string) => {
@@ -151,14 +153,11 @@ function Task({ card: { id: cardId, task }, onOpen, onOpenConversation }: {
     if (at) onOpen(top, at); else onOpen(top);
   };
   return (
-    <TaskCard snapshot={snapshot} taskId={task.taskId} title={task.title || 'Task'} onOpen={open}
+    <TaskCard snapshot={snapshot} taskId={task.taskId} title={task.title || 'Task'} onOpen={open} onOpenMade={onOpenMade}
       openQuestionId={question && openCardId === cardId ? question.decision.id : null} onToggleQuestion={(decisionId) => toggle(decisionId, cardId)}
       onAnswer={answer} onOpenConversation={onOpenConversation} heard={heard} />
   );
 }
-
-/** The card shows why it failed itself. */
-const orThrow = (result: WorkResult<unknown>) => { if (!result.ok) throw new Error(result.error); };
 
 function Routine({ card, botId, onOpen }: { card: BotCard & { kind: 'routine' }; botId: string; onOpen: () => void }) {
   const routine = useBotRoutines(botId).routines.find((one) => one.jobId === card.jobId);

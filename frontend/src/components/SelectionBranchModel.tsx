@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import type { BranchModelSelection } from 'michi-shared';
 import { fetchRuntimeCatalog, type AgentStatus } from '../services/api';
+import { peekRuntimeCatalog } from '../services/api/agentRuntime';
+import { useAuthSession } from '../services/auth';
+import { useBackendScope } from '../hooks/useBackendScope';
 import { useRuntimeCatalog } from '../hooks/useRuntimeCatalog';
 import { resolveNodeBinding, type ResolvedNodeBinding } from '../state/nodeBindingResolution';
 import { modelDisplayLabel } from '../lib/modelLabel';
@@ -27,6 +30,8 @@ export function SelectionBranchModel({ source, value, onChange }: {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const binding: ResolvedNodeBinding = value ? { runtime: value.runtimeId, provider: value.providerId,
     model: value.modelId, reasoning: value.reasoning ?? undefined, source: 'pending' } : source.binding;
+  const scope = useBackendScope(source.connectionId);
+  const userId = useAuthSession()?.user.id;
   const catalog = useRuntimeCatalog({ enabled: true, pickerOpen: !!anchor, runtime: binding.runtime,
     provider: binding.provider, connectionId: source.connectionId, revalidateKey: !!anchor });
   const effort = resolveComposerReasoning(binding, source.agentStatus, catalog.capabilities, catalog.models, catalog.providers);
@@ -36,6 +41,9 @@ export function SelectionBranchModel({ source, value, onChange }: {
   const shownEffort = effort.known ? effort.value : binding.reasoning;
   const tip = `Model for this branch · ${label} · ${shownEffort ? REASONING_LABELS[shownEffort] : 'Default'}`;
 
+  // A list this window holds is enough to switch by; only an unknown one is waited for.
+  const catalogOf = async (runtime: string, provider?: string) => peekRuntimeCatalog(scope.base, runtime, provider, userId)
+    ?? await fetchRuntimeCatalog(runtime, provider, { connectionId: source.connectionId, userId });
   const selectBinding = (next: ResolvedNodeBinding, nextCatalog = catalog) => {
     const model = resolveComposerModel(next, source.agentStatus, nextCatalog.models, nextCatalog.providers);
     if (!model) throw new Error('Choose an available model for this branch.');
@@ -65,11 +73,11 @@ export function SelectionBranchModel({ source, value, onChange }: {
       providers={catalog.providers} modelsLoading={catalog.loading} modelsWaiting={catalog.waiting} modelsError={catalog.error}
       onSwitchRuntime={async (runtime) => {
         const next = resolveNodeBinding(null, source.agentStatus, { runtime });
-        const loaded = await fetchRuntimeCatalog(runtime, next.provider, { connectionId: source.connectionId });
+        const loaded = await catalogOf(runtime, next.provider);
         selectBinding({ ...next, model: loaded.models.some(model => model.id === next.model) ? next.model : undefined }, { ...catalog, ...loaded });
       }}
       onSaveProvider={async (provider) => {
-        const loaded = await fetchRuntimeCatalog(binding.runtime, provider, { connectionId: source.connectionId });
+        const loaded = await catalogOf(binding.runtime, provider);
         selectBinding({ ...binding, provider, model: undefined }, { ...catalog, ...loaded });
       }}
       onSaveModel={(model) => selectBinding({ ...binding, model })}

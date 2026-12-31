@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { botPageKey, botRouteZoomed, type BotRouteState, type BotSidePage } from '../../../state/bots/botRoute';
+import { botPageKey, botRouteHasList, botRouteZoomed, type BotRouteState, type BotSidePage } from '../../../state/bots/botRoute';
 import { PaneShownContext, createPaneShownStore, setPaneHidden, type PaneShownStore } from '../../../hooks/paneShown';
 import { usePanelWidth } from '../../../state/prefs';
 import ResizeHandle from '../../ResizeHandle';
@@ -34,8 +34,8 @@ const MAIN_MIN = 400;
 
 /**
  * Bot mode's main area. Desktop: the Bot's conversation, and on its right the
- * last page opened; zoomed, the list of tasks stands beside the page opened
- * from it. Phone: one page at a time; Back is the shell's.
+ * last page opened; zoomed, a list of its details stands beside the page
+ * opened from it. Phone: one page at a time; Back is the shell's.
  */
 export function BotMode(props: BotModeProps) {
   return props.phone ? <BotModePhone {...props} /> : <BotModeDesktop {...props} />;
@@ -54,7 +54,7 @@ function BotModeDesktop({ route, slots, reduceMotion }: BotModeProps) {
   const solo = open && room > 0 && room < SIDE_MIN + MAIN_MIN;
   const zoomed = botRouteZoomed(route);
   const covers = open && (solo || zoomed);
-  const split = zoomed && !solo && side.length > 1 && side[0].kind === 'tasks';
+  const split = zoomed && !solo && side.length > 1 && botRouteHasList(route);
   const mainRef = useRef<HTMLElement>(null);
   const [mainShown] = useState(createPaneShownStore);
   useLayoutEffect(() => {

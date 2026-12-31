@@ -206,7 +206,7 @@ describe('MultiModelReceipt', () => {
       setup([tool()], { runs: [run()] });
       fireEvent.click(screen.getByTestId('mm-row'));
       expect(opened).toEqual([]);
-      fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
+      fireEvent.click(screen.getByRole('button', { name: 'View details' }));
       expect(opened).toEqual([{ nodeId: 'caller', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']), threadKey: 't1', step: 0 } }]);
     } finally {
       stop();

@@ -67,6 +67,34 @@ describe('useKeyboardLift', () => {
     expect(result.current.keyboard).toBeNull();
   });
 
+  it('lays the surface out once and slides it there', async () => {
+    delete document.documentElement.dataset.reduceMotion;
+    const el = document.createElement('div');
+    const played: { keyframes: Keyframe[]; startTime: number | null; cancel: () => void }[] = [];
+    el.animate = ((keyframes: Keyframe[]) => {
+      const animation = { keyframes, startTime: null, cancel: vi.fn(), ready: Promise.resolve(), effect: { getComputedTiming: () => ({ progress: 0 }) } };
+      played.push(animation);
+      return animation;
+    }) as unknown as typeof el.animate;
+    const ref = { current: el };
+    const lifts: (number | undefined)[] = [];
+    const { result, rerender } = renderHook(({ active }) => {
+      const lift = useKeyboardLift(active, ref);
+      lifts.push(lift.keyboard?.bottom);
+      return lift;
+    }, { initialProps: { active: true } });
+    act(() => viewport.keyboard(336));
+    // The field has the caret: the slide is written to the element.
+    expect(result.current.keyboard?.bottom).toBe(336);
+    expect(el.style.transform).toBe('translateY(336px)');
+    expect(played).toHaveLength(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(el.style.transform).toBe('');
+    rerender({ active: false });
+    expect(played.map(a => a.keyframes[0].transform)).toEqual(['translateY(-336px)']);
+    expect([...new Set(lifts)]).toEqual([undefined, 336]);
+  });
+
   it('leaves non-iOS geometry immediate and does not predict a keyboard for it', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Android');
     const { result } = renderHook(() => useKeyboardLift(true, NO_SURFACE));

@@ -115,8 +115,9 @@ const taskPage = () => document.querySelector<HTMLElement>('[data-task][data-ste
 const currentRows = () => [...document.querySelectorAll('.work-side [aria-current="true"]')].map((row) => row.getAttribute('aria-label') ?? row.textContent);
 const bots = () => within(screen.getByRole('region', { name: 'Bots' }));
 const row = (name: string) => bots().getByText(name).closest<HTMLElement>('.bot-row')!;
-const tasksButton = () => document.querySelector<HTMLElement>('.bot-mode__caption [aria-label$=" tasks"]')!;
-const list = () => within(screen.getByRole('region', { name: 'Tasks' }));
+const detailsButton = () => document.querySelector<HTMLElement>('.bot-mode__caption [aria-label$=" details"]')!;
+const tab = (name: string) => screen.getByRole('tab', { name });
+const list = () => within(screen.getByRole('tabpanel'));
 const pick = (name: string) => fireEvent.click(list().getByText(name).closest('button')!);
 
 beforeEach(() => {
@@ -158,11 +159,11 @@ describe('what a click in the sidebar shows', () => {
     expect(currentRows()).toEqual([expect.stringContaining('Builder')]);
   });
 
-  it('Tasks opens a Bot’s list beside its conversation; a task lies over it with Back, and another Bot brings its own list', async () => {
+  it('Details opens a Bot’s tasks beside its conversation; a task lies over it with Back, and another Bot brings its own list', async () => {
     await open();
     fireEvent.click(row('Builder'));
-    fireEvent.click(tasksButton());
-    expect(tasksButton().getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(detailsButton());
+    expect(detailsButton().getAttribute('aria-pressed')).toBe('true');
     pick('Comment drafts survive a restart');
     expect(conversation('main').dataset.conversation).toBe('n-builder');
     expect(taskPage().dataset).toMatchObject({ task: 'drafts', step: '' });
@@ -172,13 +173,13 @@ describe('what a click in the sidebar shows', () => {
     fireEvent.click(row('Travel'));
     expect(list().getByText('Norway, next summer')).toBeTruthy();
     expect(list().queryByText('Comment drafts survive a restart')).toBeNull();
-    fireEvent.click(tasksButton());
+    fireEvent.click(detailsButton());
     expect(side()).toBeNull();
   });
 
   it('zoomed, the list stands beside the task that needs its person, and Close of the task leaves the list', async () => {
     await open();
-    fireEvent.click(tasksButton());
+    fireEvent.click(detailsButton());
     fireEvent.click(screen.getByRole('button', { name: 'Zoom' }));
     expect(taskPage().dataset.task).toBe('home');
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
@@ -187,9 +188,9 @@ describe('what a click in the sidebar shows', () => {
     expect(taskPage().dataset.task).toBe('norway');
     expect(getBotRoute().side).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Close task' }));
-    expect(getBotRoute()).toMatchObject({ side: [{ kind: 'tasks' }], zoomed: true });
+    expect(getBotRoute()).toMatchObject({ side: [{ kind: 'details', tab: 'tasks' }], zoomed: true });
     fireEvent.click(screen.getByRole('button', { name: 'Exit zoom' }));
-    expect(getBotRoute()).toMatchObject({ side: [{ kind: 'tasks' }] });
+    expect(getBotRoute()).toMatchObject({ side: [{ kind: 'details', tab: 'tasks' }] });
     expect(getBotRoute().zoomed).toBeUndefined();
   });
 
@@ -224,13 +225,29 @@ describe('what a click in the sidebar shows', () => {
     expect(getBotRoute().decisionId).toBe('d-flight');
   });
 
-  it('opens what a Bot made from its list, over it', async () => {
-    serve({ made: [{ id: 'p-two', botId: 'travel', title: 'Two' }] as BotsSnapshot['made'] });
+  it('lists what a Bot made under Artifacts, opens it over the list, and comes back to that tab', async () => {
+    const made = (id: string, botId: string, title: string) => ({ id, botId, title, workspaceId: 'w-michi', nodeId: `n-${botId}`, file: null, updatedAt: 1 });
+    serve({ made: [made('p-two', 'travel', 'Two'), made('p-far', 'builder', 'Far')] });
     await open();
-    fireEvent.click(tasksButton());
+    fireEvent.click(detailsButton());
+    fireEvent.keyDown(tab('Tasks'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tab('Artifacts'));
+    expect(list().queryByText('Far')).toBeNull();
     pick('Two');
     expect(within(side()!).getByTestId('made').textContent).toBe('p-two');
     expect(conversation('main').dataset.conversation).toBe('n-travel');
+    // The button shuts all of it, and opens it where it was.
+    fireEvent.click(detailsButton());
+    expect(side()).toBeNull();
+    fireEvent.click(detailsButton());
+    expect(tab('Artifacts').getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom' }));
+    expect(within(side()!).getByTestId('made').textContent).toBe('p-two');
+    // Both lists keep the choice of whose they show.
+    fireEvent.click(screen.getByRole('button', { name: 'Every Bot' }));
+    expect(list().getByText('Far')).toBeTruthy();
+    fireEvent.click(tab('Tasks'));
+    expect(screen.getByRole('button', { name: 'Every Bot' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('says it could not load, and Retry reads again', async () => {
@@ -259,16 +276,14 @@ describe('the conversation’s head', () => {
     expect(document.querySelector('.bot-mode__place')?.textContent).toBe('michi');
   });
 
-  it('opens the Bot’s own page beside it, and closes it again', async () => {
+  it('has the Bot’s settings in its details, with no Zoom; its routines are with its tasks', async () => {
     await open();
-    const settings = () => screen.getByRole('button', { name: 'Travel settings' });
-    fireEvent.click(settings());
+    fireEvent.click(detailsButton());
+    fireEvent.click(tab('Settings'));
     expect(within(side()!).getByRole('textbox', { name: 'Name' })).toBeTruthy();
-    expect(settings().getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(settings());
-    expect(side()).toBeNull();
+    expect(within(side()!).queryByRole('button', { name: 'Zoom' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'main opens routines' }));
-    expect(getBotRoute().side).toEqual([{ kind: 'about' }]);
+    expect(getBotRoute().side).toEqual([{ kind: 'details', tab: 'tasks' }]);
   });
 });
 
@@ -310,7 +325,7 @@ describe('a window that comes back', () => {
   });
 
   it('falls back to the first Bot when its own is gone, and when it was archived since', async () => {
-    stored({ botId: 'nobody', side: [{ kind: 'about' }] });
+    stored({ botId: 'nobody', side: [{ kind: 'details', tab: 'settings' }] });
     await open();
     expect(getBotRoute()).toMatchObject({ botId: 'travel', side: [] });
     fireEvent.click(row('Builder'));
@@ -338,15 +353,15 @@ describe('a window that comes back', () => {
   });
 });
 
-describe('a Bot’s own page', () => {
-  const about = async (botId: string) => {
+describe('a Bot’s settings', () => {
+  const settings = async (botId: string) => {
     await open();
-    act(() => dispatchBotRoute({ type: 'about', botId }));
+    act(() => dispatchBotRoute({ type: 'details', botId, tab: 'settings' }));
     await act(async () => {});
   };
 
   it('sends only what changed, on the revision this window has, and says why it was not saved', async () => {
-    await about('travel');
+    await settings('travel');
     api.updateBotProfile.mockRejectedValue(new HttpResponseError('taken', 409, undefined, 'Another Bot has that name.'));
     const name = screen.getByRole('textbox', { name: 'Name' });
     act(() => name.focus());
@@ -357,7 +372,7 @@ describe('a Bot’s own page', () => {
   });
 
   it('asks before it archives, says how much stops, and offers Undo', async () => {
-    await about('travel');
+    await settings('travel');
     shell.confirmDialog.mockResolvedValue(false);
     const archive = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Archive/ })); });
     await archive();
@@ -377,18 +392,18 @@ describe('a Bot’s own page', () => {
 
   it('Michi keeps its name and face, and is not archived', async () => {
     serve({ bots: [MICHI, ...snapshot.bots] });
-    await about('michi');
+    await settings('michi');
     expect(within(side()!).queryByRole('textbox', { name: 'Name' })).toBeNull();
     expect(within(side()!).queryByRole('button', { name: 'Change its face' })).toBeNull();
     expect(within(side()!).queryByRole('button', { name: /^Archive/ })).toBeNull();
   });
 
-  it('reads the routines only when it opens', async () => {
+  it('leaves the routines to the tasks, which read them only when they open', async () => {
     const routine = { jobId: 'j1', name: 'Morning fares', schedule: 'Every day at 8', enabled: true, runs: [] } as unknown as BotRoutine;
     api.fetchBotRoutines.mockResolvedValue([routine]);
     await open();
     expect(api.fetchBotRoutines).not.toHaveBeenCalled();
-    act(() => dispatchBotRoute({ type: 'about', botId: 'travel' }));
+    act(() => dispatchBotRoute({ type: 'details', botId: 'travel' }));
     expect(await screen.findByText('Morning fares')).toBeTruthy();
     expect(api.fetchBotRoutines).toHaveBeenCalledWith('travel');
   });
@@ -496,7 +511,12 @@ describe('with a remote machine', () => {
     expect(surface.getByRole('button', { name: 'far' }).getAttribute('aria-pressed')).toBe('false');
     // This machine has a Travel; that one does not.
     fireEvent.change(surface.getByRole('textbox', { name: 'Name' }), { target: { value: 'Travel' } });
-    api.createBotProfile.mockResolvedValue(bot(far('travel'), 'Travel', 2));
+    // Its machine lists it from then on: the read that follows would otherwise say that it is gone.
+    api.createBotProfile.mockImplementation(async () => {
+      const made = bot(far('travel'), 'Travel', 2);
+      remote = { ...empty, bots: [DOT, made] };
+      return made;
+    });
     await act(async () => { fireEvent.click(surface.getByRole('button', { name: /^Create/ })); });
     expect(api.createBotProfile.mock.calls[0]).toEqual(['remote-1', expect.not.objectContaining({ scope: expect.anything() })]);
     expect(getBotRoute().botId).toBe(far('travel'));
@@ -511,8 +531,8 @@ describe('on a phone', () => {
     expect(shownPage()).toBe('list');
     expect(currentRows()).toEqual([]);
     fireEvent.click(row('Builder'));
-    fireEvent.click(tasksButton());
-    expect(shownPage()).toBe('tasks');
+    fireEvent.click(detailsButton());
+    expect(shownPage()).toBe('details');
     expect(within(top()).queryByRole('button', { name: /^(Back|Close|Zoom)$/ })).toBeNull();
     pick('Comment drafts survive a restart');
     expect(shownPage()).toBe('task');
@@ -520,8 +540,8 @@ describe('on a phone', () => {
     expect(shownPage()).toBe('conversation');
     expect(within(top()).getByRole('heading', { name: 'Show the saved draft' })).toBeTruthy();
     expect(within(top()).queryByRole('button', { name: /^(Back|Close)$/ })).toBeNull();
-    act(() => dispatchBotRoute({ type: 'about', botId: 'builder' }));
-    expect(shownPage()).toBe('about');
+    act(() => dispatchBotRoute({ type: 'details', botId: 'builder', tab: 'settings' }));
+    expect(shownPage()).toBe('details');
     expect(within(top()).queryByRole('button', { name: /^(Back|Close)$/ })).toBeNull();
   });
 

@@ -732,7 +732,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // keeps room for the card where it is: its height plus the lift.
   const [composerLift, setComposerLift] = useState(0);
   const composerRoom = composerHeight + composerLift;
-  const recordSlotSwap = usePaneComposerScroll(transcriptScroll.core, { composerMounted, composerHeight, composerRoom });
+  const recordSlotSwap = usePaneComposerScroll(transcriptScroll.core, { composerMounted, composerHeight, composerLift });
   // Width-driven compaction tier for the toolbar:
   // 0 = full labels, 1 = compact model settings and agent glyph,
   // 2 = hide the agent chip; model settings remain reachable.
@@ -2042,6 +2042,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         <PaneMessageList
           node={shownNode ?? n}
           messageTimes={capabilities?.messageTimes}
+          usage={capabilities?.usage}
           threadTurns={capabilities?.threadTurns}
           unreadFrom={unreadStart?.firstId}
           mountFrom={mount.from}

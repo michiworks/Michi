@@ -291,6 +291,8 @@ describe('commands that only read (readsOnly: what a read-only workflow step may
       'git log -5': ['local', true], 'rg foo': ['local', true], 'cat a | head': ['local', true], 'cd repo && git diff HEAD~1': ['local', true],
       'sed -n 1,20p a.ts': ['local', true], 'find . -name "*.ts"': ['local', true], 'git branch -av': ['local', true], 'git tag': ['local', true],
       'rg foo 2>/dev/null': ['local', true], 'bash -c "git status | head"': ['local', true],
+      'which python3.11 2>/dev/null': ['local', true], 'which': ['local', false], 'which -a node': ['local', false],
+      'which ./node': ['local', false], 'which node > result.txt': ['local', false],
       'gh pr view 1': ['network_read', true], 'curl -sSL https://x | jq .': ['network_read', true], 'git ls-remote origin': ['network_read', true],
       'cat a > b': ['local', false], 'cat a | tee b': ['local', false], 'sed -n "w out" a': ['local', false], 'find . -delete': ['local', false],
       'git branch -D x': ['local', false], 'git tag v1': ['local', false], 'git -c core.pager=x log': ['local', false], 'git diff --output=x': ['local', false],

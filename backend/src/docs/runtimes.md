@@ -38,7 +38,7 @@ Crew Memory modes are Read & learn, Read only and Off. The default applies to ne
 
 ## Pi
 
-Pi calls provider APIs in-process and does not require a separate agent CLI. Configure the selected provider in Settings or through the supported environment variables. The picker lists every provider the bundled Pi SDK registers; one with no chat models shows **No chat models** and cannot be chosen for new chats, and with more than seven providers it offers **Search providers**.
+Pi calls provider APIs in-process and does not require a separate agent CLI. Configure the selected provider in Settings or through the supported environment variables. The picker lists every provider the bundled Pi SDK registers; one with no chat models shows **No chat models** and cannot be chosen for new chats, and with more than seven providers it offers **Search providers**. Pi caches live model catalogs for one hour and falls back to its last successful lookup if a refresh fails.
 
 API-key providers need credentials. Amazon Bedrock supports an AWS Profile, Bearer Token, Access Keys, or the SDK default credential chain, with a region and optional credential refresh command. Existing AWS credential environment variables take precedence over saved Bedrock configuration. Do not request secrets in chat; use the provider settings or local credential mechanism.
 

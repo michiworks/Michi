@@ -83,7 +83,7 @@ export function createWorkSnapshots(live: WorkLiveFacts = workLiveFacts): WorkSn
         const tasks = taskDtos(owner, all.filter(task => included.has(task.id)), decisions, live);
         return { bots, tasks, decisions: decisions.filter(d => d.status === 'open' || (d.answeredBy === 'bot' && (d.seenAt === null || d.answeredAt! >= recent)) || (d.taskId !== null && included.has(d.taskId))),
           now: Object.fromEntries(tasks.flatMap(task => { const now = this.now(task.id); return now ? [[task.id, now]] : []; })),
-          made: madeBy(owner), talk: talkOf(tasks), suggestions: suggestionsFor(owner) };
+          made: madeBy(owner, all), talk: talkOf(tasks), suggestions: suggestionsFor(owner) };
       });
     },
     tree(owner, taskId) {

@@ -1,4 +1,5 @@
 import { prefersReducedMotion } from '../hooks/useReducedMotion';
+import { keyboardSlideOffset } from '../motion/keyboardSlide';
 
 /**
  * Phones show toasts at the bottom, where the thumb reaches Undo (owner,
@@ -15,8 +16,10 @@ export function phoneToastClearance(root: ParentNode = document, viewportHeight 
   for (const region of root.querySelectorAll<HTMLElement>('[data-notice-avoid]')) {
     if (region.closest('[inert]')) continue;
     const box = region.getBoundingClientRect();
-    if (box.height === 0 || box.top >= viewportHeight || box.bottom < viewportHeight * DOCKED_FROM) continue;
-    top = Math.min(top, box.top);
+    // Where a Composer riding the keyboard comes to rest.
+    const slide = keyboardSlideOffset(region);
+    if (box.height === 0 || box.top - slide >= viewportHeight || box.bottom - slide < viewportHeight * DOCKED_FROM) continue;
+    top = Math.min(top, box.top - slide);
   }
   return Math.max(0, Math.round(viewportHeight - top));
 }

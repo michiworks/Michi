@@ -114,7 +114,8 @@ function harness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', w
   const answers: any[] = [];
   const interactions = new Map<string, AgentRunInteractionDtoV1[]>();
   const cancels: any[] = [];
-  const consumed: string[] = [];
+  /** What the bridge told the coordinator a turn read: turn, Watch, Runs. */
+  const reads: Array<[string, string, string[]]> = [];
   const emitter = new EventEmitter();
   let spawned = 0;
   const coordinator = {
@@ -193,7 +194,11 @@ function harness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', w
         : null;
     },
     spawnWatchHolding: () => null,
-    consumed(_owner: string, id: string) { consumed.push(id); },
+    async resultsRead(reader: { nodeId: string; turnId: string }, id: string, runIds: readonly string[]) {
+      assert.equal(reader.nodeId, 'node-a');
+      reads.push([reader.turnId, id, [...runIds]]);
+      await watchCoordinator.evaluate('owner-a', id);
+    },
     async evaluate(_owner: string, id: string) {
       const current = watches.get(id);
       if (!current || !current.runIds.length) return false;
@@ -212,7 +217,7 @@ function harness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', w
     watches: watchCoordinator as any,
     maxWaitMs: 25,
   });
-  return { bridge, runs, watches, interactions, spawnInputs, waits, inputs, answers, cancels, consumed, emitter, definitions, coordinator, repository, watchCoordinator };
+  return { bridge, runs, watches, interactions, spawnInputs, waits, inputs, answers, cancels, reads, emitter, definitions, coordinator, repository, watchCoordinator };
 }
 
 describe('generic Agent Run tools', () => {
@@ -450,67 +455,41 @@ describe('generic Agent Run tools', () => {
     assert.equal(h.cancels.length, 0);
   });
 
-  test('wait_agent that returns a fired wake Watch to the turn it wakes withdraws the wake; another turn\'s wait does not', async () => {
-    for (const [parentTurnId, expected] of [['turn-a', ['watch-w']], ['turn-earlier', []]] as const) {
-      const h = harness();
-      h.runs.set('done', run('done', { status: AgentRunStatus.Completed, completedAt: 2 }));
-      h.watches.set('watch-w', {
-        version: 1, id: 'watch-w', ownerUserId: 'owner-a', workspaceId: 'ws-a', runIds: ['done'],
-        condition: { version: 1, kind: 'all' }, completionMode: 'wake', status: 'active', deliveryId: 'delivery-w',
-        requestedTurnId: 'agent-watch-watch-w', parentRunId: null, parentNodeId: 'node-a', parentTurnId, createdAt: 1, firedAt: null,
-      });
-      const result = await h.bridge.invoke('wait_agent', { watchId: 'watch-w', timeoutMs: 25 }, { runtimeToolCallId: 'wait-1' });
-      assert.equal((result.watch as AgentRunWatchDtoV1).status, 'fired');
-      assert.deepEqual(h.consumed, expected, parentTurnId);
-      // Waiting on it again from the same turn finds it fired already and asks again (a withdrawal is a CAS).
-      await h.bridge.invoke('wait_agent', { watchId: 'watch-w', timeoutMs: 25 }, { runtimeToolCallId: 'wait-2' });
-      assert.deepEqual(h.consumed, expected.length ? ['watch-w', 'watch-w'] : [], parentTurnId);
-    }
+  /** A Parent chat's wake Watch over `runIds`; `turn-a` is the turn the harness's calls come from. */
+  const wakeWatch = (id: string, runIds: string[], parentTurnId = 'turn-a'): AgentRunWatchDtoV1 => ({
+    version: 1, id, ownerUserId: 'owner-a', workspaceId: 'ws-a', runIds, condition: { version: 1, kind: 'all' }, completionMode: 'wake',
+    status: 'active', deliveryId: `delivery-${id}`, requestedTurnId: `agent-watch-${id}`, parentRunId: null, parentNodeId: 'node-a',
+    parentTurnId, createdAt: 1, firedAt: null,
   });
 
-  test('wait_agent or check_agent on an ended Run returns its result to the turn its wake Watch wakes: that wake is withdrawn, unless the Watch holds more', async () => {
-    const cases = [
-      { name: 'same turn', parentTurnId: 'turn-a', members: ['done'], expected: ['watch-w'], status: 'fired' },
-      { name: 'earlier turn', parentTurnId: 'turn-earlier', members: ['done'], expected: [], status: 'fired' },
-      { name: 'sibling still running', parentTurnId: 'turn-a', members: ['done', 'sibling'], expected: [], status: 'active' },
-    ] as const;
-    for (const item of cases) {
+  test('wait_agent on a wake Watch that fired tells the coordinator which turn read all its results', async () => {
+    const h = harness();
+    h.runs.set('done', run('done', { status: AgentRunStatus.Completed, completedAt: 2 }));
+    h.watches.set('watch-w', wakeWatch('watch-w', ['done'], 'turn-earlier'));
+    const result = await h.bridge.invoke('wait_agent', { watchId: 'watch-w', timeoutMs: 25 }, { runtimeToolCallId: 'wait-1' });
+    assert.equal((result.watch as AgentRunWatchDtoV1).status, 'fired');
+    assert.deepEqual(h.reads, [['turn-a', 'watch-w', ['done']]]);
+    // One still active returned no final result.
+    h.runs.set('going', run('going'));
+    h.watches.set('watch-g', wakeWatch('watch-g', ['going']));
+    await h.bridge.invoke('wait_agent', { watchId: 'watch-g', timeoutMs: 25 }, { runtimeToolCallId: 'wait-2' });
+    assert.equal(h.reads.length, 1);
+  });
+
+  test('wait_agent and check_agent tell the coordinator of an ended Run\'s result, for every wake Watch that holds it, and of none still going', async () => {
+    for (const tool of ['wait_agent', 'check_agent'] as const) {
       const h = harness();
       h.runs.set('done', run('done', { status: AgentRunStatus.Completed, completedAt: 2 }));
-      h.runs.set('sibling', run('sibling'));
-      h.watches.set('watch-w', {
-        version: 1, id: 'watch-w', ownerUserId: 'owner-a', workspaceId: 'ws-a', runIds: [...item.members],
-        condition: { version: 1, kind: 'all' }, completionMode: 'wake', status: 'active', deliveryId: 'delivery-w',
-        requestedTurnId: 'agent-watch-watch-w', parentRunId: null, parentNodeId: 'node-a', parentTurnId: item.parentTurnId,
-        createdAt: 1, firedAt: null,
-      });
-      const result = await h.bridge.invoke('wait_agent', { runId: 'done', timeoutMs: 25, untilTerminal: true }, { runtimeToolCallId: 'wait-1' });
-      assert.equal(result.stillRunning, false, item.name);
-      assert.deepEqual(h.consumed, item.expected, item.name);
-      assert.equal(h.watches.get('watch-w')?.status, item.status, item.name);
+      h.runs.set('going', run('going'));
+      h.watches.set('watch-1', wakeWatch('watch-1', ['done']));
+      h.watches.set('watch-2', wakeWatch('watch-2', ['done', 'going'], 'turn-earlier'));
+      await h.bridge.invoke(tool, { runId: 'going', ...(tool === 'wait_agent' ? { timeoutMs: 25 } : {}) }, { runtimeToolCallId: 'read-1' });
+      assert.equal(h.reads.length, 0, tool);
+      await h.bridge.invoke(tool, { runId: 'done', ...(tool === 'wait_agent' ? { timeoutMs: 25, untilTerminal: true } : {}) }, { runtimeToolCallId: 'read-2' });
+      assert.deepEqual(h.reads.map(([turn, watch, runIds]) => [turn, watch, [...new Set(runIds)]]),
+        [['turn-a', 'watch-1', ['done']], ['turn-a', 'watch-2', ['done']]], tool);
+      assert.equal(h.watches.get('watch-2')?.status, 'active', tool);
     }
-    // check_agent shows an ended Run's result too: the same turn is not woken with it again.
-    const checked = harness();
-    checked.runs.set('done', run('done', { status: AgentRunStatus.Completed, completedAt: 2 }));
-    checked.watches.set('watch-c', {
-      version: 1, id: 'watch-c', ownerUserId: 'owner-a', workspaceId: 'ws-a', runIds: ['done'],
-      condition: { version: 1, kind: 'all' }, completionMode: 'wake', status: 'active', deliveryId: 'delivery-c',
-      requestedTurnId: 'agent-watch-watch-c', parentRunId: null, parentNodeId: 'node-a', parentTurnId: 'turn-a', createdAt: 1, firedAt: null,
-    });
-    await checked.bridge.invoke('check_agent', { runId: 'done' }, { runtimeToolCallId: 'check-1' });
-    assert.deepEqual(checked.consumed, ['watch-c']);
-    // A Run still going leaves its wake owed.
-    const h = harness();
-    h.runs.set('going', run('going'));
-    h.watches.set('watch-g', {
-      version: 1, id: 'watch-g', ownerUserId: 'owner-a', workspaceId: 'ws-a', runIds: ['going'],
-      condition: { version: 1, kind: 'all' }, completionMode: 'wake', status: 'active', deliveryId: 'delivery-g',
-      requestedTurnId: 'agent-watch-watch-g', parentRunId: null, parentNodeId: 'node-a', parentTurnId: 'turn-a', createdAt: 1, firedAt: null,
-    });
-    await h.bridge.invoke('wait_agent', { runId: 'going', timeoutMs: 25 }, { runtimeToolCallId: 'wait-2' });
-    await h.bridge.invoke('check_agent', { runId: 'going' }, { runtimeToolCallId: 'check-2' });
-    assert.deepEqual(h.consumed, []);
-    assert.equal(h.watches.get('watch-g')?.status, 'active');
   });
 
   test('empty historical Watch is inert and non-fireable', async () => {

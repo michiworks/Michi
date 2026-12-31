@@ -21,6 +21,9 @@
 .task-page__answer .prose > :first-child { margin-top: 0; }
 .task-page__answer .prose table { width: 100%; font-size: max(13px, 0.9333em); line-height: 1.45; }
 .task-page__made { display: grid; gap: 6px; }
+.task-page__made > .made-row { padding-inline: 12px; background: var(--term-alt); }
+.task-page__more { justify-self: start; min-height: 30px; padding: 0 13px; border: 0; border-radius: var(--ui-radius); background: none; color: var(--term-muted); font: inherit; font-size: var(--fs-md); cursor: pointer; }
+.task-page__more:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .task-page__course { margin: 0 -10px; }
 .task-page__count { color: var(--term-muted); }
 .task-page__course-body { display: grid; gap: 14px; padding: 6px 10px 0; }
@@ -78,6 +81,10 @@ button.task-goal__text:active { background: var(--term-hover-bg, var(--term-alt)
 .task-goal__reply { grid-column: 2 / -1; }
 .task-goal__reply { white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-goal__on { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: var(--term-muted); font: inherit; font-size: var(--fs-md); line-height: 20px; text-align: start; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; cursor: pointer; }
+@media (hover: hover) {
+  .task-page__made > .made-row:hover { background: var(--term-alt2); }
+  .task-page__more:hover { color: var(--term-fg); }
+}
 @media (hover: hover) { .task-goal__on:hover { color: var(--term-fg); } }
 .task-goal__on:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .task-goal__said > .t-att-chips { margin: 6px 0 0 !important; }
@@ -89,5 +96,5 @@ button.task-goal__text:active { background: var(--term-hover-bg, var(--term-alt)
 @media (hover: none) and (pointer: coarse) {
   .task-page__action { min-width: 44px; min-height: 44px; }
   .task-page__actions { gap: 0; }
-  button.task-goal__text, .task-goal__on { min-height: 44px; }
+  button.task-goal__text, .task-goal__on, .task-page__more { min-height: 44px; }
 }

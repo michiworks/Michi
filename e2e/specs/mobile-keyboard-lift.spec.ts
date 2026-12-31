@@ -123,6 +123,45 @@ for (const reduceMotion of [false, true]) {
   });
 }
 
+test('a send lays the pane out for the lowered keyboard once, and the card and the lines slide down together', async ({ browser, baseURL }) => {
+  const { context, page } = await bootIPhone(browser, baseURL, false);
+  try {
+    await scrollTo(page, 'end');
+    await field(page).tap();
+    await keyboard(page, KEYBOARD);
+    await expect.poll(() => composerBottom(page)).toBe(HEIGHT - KEYBOARD - 12);
+    await page.keyboard.type('Go on');
+    await page.evaluate(({ composer, transcript }) => {
+      const seen = { rooms: new Set<string>(), starts: [] as unknown[][] };
+      (window as unknown as { seen: typeof seen }).seen = seen;
+      const pane = document.querySelector<HTMLElement>(transcript)!;
+      const card = document.querySelector<HTMLElement>(composer)!;
+      const slides = (el: Element) => el.getAnimations().filter((a) => (a.effect as KeyframeEffect).getKeyframes().some((k) => 'transform' in k));
+      const watch = () => {
+        seen.rooms.add(pane.style.paddingBottom);
+        const running = [card, pane.firstElementChild!].map((el) => slides(el)[0]?.startTime ?? null);
+        if (running.every((start) => start !== null)) seen.starts.push(running);
+        requestAnimationFrame(watch);
+      };
+      watch();
+    }, { composer: COMPOSER, transcript: TRANSCRIPT });
+    await page.locator(`${COMPOSER} button[aria-label^="Send"]`).tap();
+    await keyboard(page, 0);
+    await expect(page.locator(COMPOSER)).toHaveAttribute('data-collapsed', 'true');
+    await expect.poll(() => composerBottom(page)).toBe(HEIGHT - 12);
+    const { rooms, starts } = await page.evaluate(() => {
+      const { seen } = window as unknown as { seen: { rooms: Set<string>; starts: number[][] } };
+      return { rooms: [...seen.rooms], starts: seen.starts };
+    });
+    // Lifted, lowered, and lowered with the card back at one row.
+    expect(rooms.length).toBeLessThanOrEqual(3);
+    expect(starts.length).toBeGreaterThan(0);
+    for (const [card, lines] of starts) expect(lines).toBe(card);
+  } finally {
+    await context.close();
+  }
+});
+
 /**
  * WebKit's push to the caret: it scrolls the page itself, though a page as
  * tall as its window has nowhere to scroll. Chromium will not, so a spacer

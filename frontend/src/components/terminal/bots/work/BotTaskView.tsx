@@ -9,9 +9,9 @@ import { reloadWork, workActions, type WorkTreeEntry } from '../../../../state/b
 import { useChatActions, useOptionalChatProjects } from '../../../../state/chatStore';
 import { Button } from '../../../ui/controls';
 import { SkeletonList } from '../../../ui/Loading';
-import { CloseIcon } from '../../icons';
 import { BotComposer, OfflineComposer, type BotMessage } from './BotComposer';
-import { BackAction, TaskPage } from './TaskPage';
+import { BackAction, CloseAction, TaskPage } from './TaskPage';
+import { madeIn } from './madeKind';
 import { answerQuestion, reasonOf, taskDraftKey, useSaying } from './taskTalk';
 import { botOf, questionsOf, subtree } from './taskStepsView';
 import { useWorkSnapshot } from './useWorkSnapshot';
@@ -65,7 +65,7 @@ function Placeholder({ onBack, onClose, children }: Pick<BotTaskViewProps, 'onBa
       <header className="task-page__head">
         {onBack && <BackAction onBack={onBack} />}
         <span className="task-page__actions">
-          <button type="button" className="t-icon-btn t-rest-ink task-page__action" aria-label="Close" onClick={onClose}><CloseIcon size="lg" /></button>
+          <CloseAction onClose={onClose} />
         </span>
       </header>
       <div className="task-page__state">{children}</div>
@@ -112,10 +112,7 @@ function Open({ tree, top, stepId, onOpenConversation, onBack, onClose }: Omit<B
   const { heard, say: sayTo } = useSaying(setProblem);
 
   const { tasks, decisions, talk } = tree;
-  const mine = useMemo(() => {
-    const nodes = new Set(tasks.map((task) => task.nodeId));
-    return made.filter((page) => nodes.has(page.nodeId));
-  }, [made, tasks]);
+  const mine = useMemo(() => madeIn(made, tasks), [made, tasks]);
   const open = questionsOf({ decisions }, tasks).filter((one) => one.status === 'open' && one.source !== 'approval' && (picked === null || one.botId === picked));
   const inFocus = new Set(stepId ? subtree(tasks, stepId).map((task) => task.id) : []);
   // Words under a question answer it: the one in the step this was opened at, else the oldest.

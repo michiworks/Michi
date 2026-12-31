@@ -44,6 +44,7 @@ import {
 } from './toolCallGrouping';
 import { namesAnotherMachine } from './toolCallGrouping/toolMemo';
 import { LineDrawerBody, LineGlyphSwap, LineSwap, useLineDrawer } from './agentBlockMotion';
+import { keepDisclosureRoom, keepsDisclosureRow, trimDisclosureRoom } from './disclosureHold';
 import { CopyFeedbackGlyph } from './CopyFeedbackGlyph';
 import { FindHiddenContext, type FindProbe } from './findFolds';
 import { SubagentSummaryLine } from './subagents/SubagentRoster';
@@ -696,7 +697,7 @@ function linesOutsideCard(lines: AgentLineProps[], atWork: AtWorkIds): AgentLine
 }
 
 /** The conversation's card shows every agent this call started: the call has no line. */
-function isInCard(tool: ToolCallState, subagents: readonly SubagentInfo[] | undefined, atWork: AtWorkIds): boolean {
+export function isInCard(tool: ToolCallState, subagents: readonly SubagentInfo[] | undefined, atWork: AtWorkIds): boolean {
   if (atWork.size === 0) return false;
   const linked = subagentsForTool(tool, subagents);
   return linked.length > 0 && linked.every((entry) => atWork.has(entry.sessionId));
@@ -860,7 +861,7 @@ interface LineRunProps {
   /** Renders a thought chunk (Markdown / Codex steps), from TermThoughtBlock. */
   renderProse?: (text: string, streaming: boolean, key: string) => React.ReactNode;
   /** `headings`: the thought is short headings (Codex's reasoning summaries), each
-   *  run of them a subheading over the steps it led to, not prose between them. */
+   *  run of them one row between the steps, not prose. */
   thoughtStyle?: 'headings';
   /** A thought block that started streaming on screen fades in. */
   enter?: boolean;
@@ -1065,16 +1066,20 @@ function ThoughtBody({ text, streaming, renderProse }: {
   );
 }
 
-/** Step rows with the thought prose between them. Rows that arrive while it is open fade in. */
 /**
  * The edges of a capped step list that hide more ("up", "down", "up down",
  * or "" when it all shows), re-read on scroll, resize and new items. A live
  * run follows its newest step until the reader scrolls away from the end.
  * The bottom edge is read from the list itself: a closed payload slides out
  * as an absolute ghost that still adds to scrollHeight, and no resize
- * follows when it leaves.
+ * follows when it leaves. `newest` changes as the list grows at its end.
+ *
+ * Where rows stay, a click that opens or shuts one is the
+ * reader reading there: the list follows again once its end shows, and as it
+ * gets shorter it keeps the room below that row until the reader scrolls back
+ * up, so the browser does not clamp the row to another place.
  */
-function useStepScroll(ref: React.RefObject<HTMLDivElement | null>, live: boolean, count: number) {
+function useStepScroll(ref: React.RefObject<HTMLDivElement | null>, live: boolean, newest: number | string) {
   const [more, setMore] = useState('');
   const followRef = useRef(live);
   const measure = useCallback(() => {
@@ -1084,6 +1089,7 @@ function useStepScroll(ref: React.RefObject<HTMLDivElement | null>, live: boolea
     const end = list instanceof HTMLElement ? list.offsetHeight : el.scrollHeight;
     const up = el.scrollTop > 1;
     const down = el.scrollTop + el.clientHeight < end - 1;
+    if (!down && keepsDisclosureRow(el)) followRef.current = true;
     const next = up && down ? 'up down' : up ? 'up' : down ? 'down' : '';
     setMore((prev) => (prev === next ? prev : next));
   }, [ref]);
@@ -1091,7 +1097,7 @@ function useStepScroll(ref: React.RefObject<HTMLDivElement | null>, live: boolea
     const el = ref.current;
     if (el && live && followRef.current) el.scrollTop = el.scrollHeight;
     measure();
-  }, [ref, live, count, measure]);
+  }, [ref, live, newest, measure]);
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
@@ -1103,10 +1109,20 @@ function useStepScroll(ref: React.RefObject<HTMLDivElement | null>, live: boolea
   const onScroll = useCallback(() => {
     const el = ref.current;
     if (!el) return;
+    const list = el.firstElementChild;
+    if (list instanceof HTMLElement && list.style.minHeight) trimDisclosureRoom(el, list);
     followRef.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
     measure();
   }, [ref, measure]);
-  return { more, onScroll };
+  const onClickCapture = useCallback((e: React.MouseEvent) => {
+    const el = ref.current;
+    const list = el?.firstElementChild;
+    const toggle = e.target instanceof Element ? e.target.closest('[aria-expanded]') : null;
+    if (!el || !(list instanceof HTMLElement) || !toggle || !keepsDisclosureRow(toggle)) return;
+    followRef.current = false;
+    if (toggle.getAttribute('aria-expanded') === 'true') keepDisclosureRoom(el, list);
+  }, [ref]);
+  return { more, onScroll, onClickCapture };
 }
 
 type StepEntry =
@@ -1146,7 +1162,7 @@ interface StepRowsProps {
   streamingText?: (key: string) => boolean;
 }
 
-/** A run's steps as rows, each call opening its payload in place. */
+/** A run's steps as rows, each call opening its payload in place. Rows that arrive while it is open fade in. */
 export function StepRows({ items, recovered, subagents, clockKey, renderProse, thoughtStyle, streamingText }: StepRowsProps) {
   const [atMount] = useState(() => new Set(items.map((i) => i.key)));
   const atWork = useContext(AtWorkAgentsContext);
@@ -1184,9 +1200,10 @@ export function StepRows({ items, recovered, subagents, clockKey, renderProse, t
   );
 }
 
-function StepList({ live, ...rows }: StepRowsProps & { live: boolean }) {
+/** A run's steps in a box a few rows high, which scrolls. `newest`: see useStepScroll; default, how many items it has. */
+export function StepList({ live, newest, ...rows }: StepRowsProps & { live: boolean; newest?: number | string }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { more, onScroll } = useStepScroll(scrollRef, live, rows.items.length);
+  const { more, onScroll, onClickCapture } = useStepScroll(scrollRef, live, newest ?? rows.items.length);
   // Scrollable, the list is a named region a keyboard can scroll; short, it adds no tab stop.
   const region = more !== '';
   return (
@@ -1199,6 +1216,7 @@ function StepList({ live, ...rows }: StepRowsProps & { live: boolean }) {
         role={region ? 'region' : undefined}
         aria-label={region ? 'Steps' : undefined}
         onScroll={onScroll}
+        onClickCapture={onClickCapture}
       >
         <StepRows {...rows} />
       </div>

@@ -59,15 +59,15 @@ test.describe('desktop', () => {
 test.describe('phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('the notice leaves the caption’s Settings usable', async ({ page }) => {
+  test('the notice leaves the caption’s Details usable', async ({ page }) => {
     await bootBots(page, createBotsMock({ approval: true }));
     await openBots(page);
     const main = page.locator('[data-bot-page="chat"]');
     const notice = page.getByRole('region', { name: 'Needs you queue' });
     await expect(notice).toContainText('Publish 0.2');
-    const settings = main.getByRole('button', { name: 'Travel settings', exact: true });
-    expect((await box(notice)).top).toBeGreaterThanOrEqual((await box(settings)).bottom);
-    await settings.tap();
-    await expect(page.locator('[data-bot-page="about"]')).toHaveAttribute('data-shown', 'true');
+    const details = main.getByRole('button', { name: 'Travel details', exact: true });
+    expect((await box(notice)).top).toBeGreaterThanOrEqual((await box(details)).bottom);
+    await details.tap();
+    await expect(page.locator('[data-bot-page="details"]')).toHaveAttribute('data-shown', 'true');
   });
 });

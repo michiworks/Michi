@@ -191,8 +191,7 @@ const MICHI_PROVIDERS: PiProviderInfo[] = [
         apiKeyLabel: "Cerebras API key",
         envVars: ["CEREBRAS_API_KEY"],
         defaultModel: "gpt-oss-120b",
-        // No discovery: CEREBRAS_MODELS below is the authority for this catalog
-        // (it removes a decommissioned model and adds one pi-ai never had).
+        discovery: "openai",
         supportsReasoning: true,
         keyUrl: "https://cloud.cerebras.ai",
     },
@@ -340,9 +339,6 @@ export function getModelAttemptIds(provider: string, requested?: string | null):
             ? [info.defaultModel, info.fallbackModel]
             : [info.defaultModel];
     }
-    if (provider === "cerebras" && requested === "gemma-4-31b") {
-        return [info.defaultModel];
-    }
     return [requested || selectDefaultModelId(info)];
 }
 
@@ -403,12 +399,6 @@ export async function listPiModels(provider: string, userId?: string): Promise<P
         const piMod = await loadPiAi();
         const model = (piMod as any).getModel(upstreamProvider, info.defaultModel);
         return [toPiModelInfo(piMod, model, info.supportsReasoning)];
-    }
-
-    // Cerebras: override stale pi-ai static catalog (removes decommissioned gemma-4-31b, adds qwen-3.8-27b)
-    if (provider === "cerebras") {
-        const piMod = await loadPiAi();
-        return Object.values(CEREBRAS_MODELS).map((m) => toPiModelInfo(piMod, m, info.supportsReasoning));
     }
 
     // OpenRouter: prefer dynamic fetch from live API, fall back to static list
@@ -663,59 +653,6 @@ function acceptsUnlistedModel(info: PiProviderInfo, modelId: string): boolean {
     return info.discovery === "openai";
 }
 
-const CEREBRAS_MODELS: Record<string, Record<string, unknown>> = {
-    "gpt-oss-120b": {
-        id: "gpt-oss-120b",
-        name: "GPT OSS 120B",
-        api: "openai-completions",
-        provider: "cerebras",
-        baseUrl: "https://api.cerebras.ai/v1",
-        reasoning: true,
-        input: ["text"],
-        cost: { input: 0.35, output: 0.75, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 131_072,
-        maxTokens: 40_960,
-        compat: {
-            supportsStore: false,
-            supportsDeveloperRole: false,
-        },
-        thinkingLevelMap: {
-            off: null,
-            minimal: null,
-            low: "low",
-            medium: "medium",
-            high: "high",
-            xhigh: null,
-            max: null,
-        },
-    },
-    "qwen-3.8-27b": {
-        id: "qwen-3.8-27b",
-        name: "Qwen 3.8 27B",
-        api: "openai-completions",
-        provider: "cerebras",
-        baseUrl: "https://api.cerebras.ai/v1",
-        reasoning: true,
-        input: ["text"],
-        cost: { input: 0.20, output: 0.60, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 131_072,
-        maxTokens: 8_192,
-        compat: {
-            supportsStore: false,
-            supportsDeveloperRole: false,
-        },
-        thinkingLevelMap: {
-            off: null,
-            minimal: null,
-            low: "low",
-            medium: "medium",
-            high: "high",
-            xhigh: null,
-            max: null,
-        },
-    },
-};
-
 const OPENROUTER_MODEL_DEFAULTS = {
     api: "openai-completions",
     provider: "openrouter",
@@ -777,12 +714,6 @@ export async function resolvePiModel(provider: string, modelId: string, endpoint
     const upstreamProvider = getUpstreamProviderId(provider);
 
     if (upstreamProvider === 'google' && modelId === GEMINI_ARGON_ID) return geminiArgonModel();
-
-    if (upstreamProvider === "cerebras") {
-        const targetModelId = modelId === "gemma-4-31b" ? info.defaultModel : modelId;
-        const overridden = CEREBRAS_MODELS[targetModelId];
-        if (overridden) return overridden;
-    }
 
     const piMod = await loadPiAi();
     const builtin = (piMod as any).getModel(upstreamProvider, modelId);

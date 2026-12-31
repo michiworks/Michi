@@ -800,6 +800,8 @@ function withReadsOnly(result: CallVerdict, argv: readonly string[], segment: Se
 
 function readsOnlyCommand(cmd: string, args: readonly string[], segment: Segment): boolean {
   switch (cmd) {
+    case 'which':
+      return !segment.expands && args.length > 0 && args.every((name) => /^[\w.][\w.-]*$/.test(name));
     case 'git': return gitReadsOnly(args, segment);
     // Expanded arguments can carry data out with the request.
     case 'gh': {

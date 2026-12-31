@@ -318,7 +318,8 @@ test('a scoped Run runs the shell reads a read-only Run runs, and still asks bef
       };
       const readOnly = await broker({ access: 'read_only' });
       const scoped = await broker({ access: 'read_write', writable: ['docs'] });
-      for (const command of ['wc -l AGENTS.md', 'git log --oneline -3', 'ls docs', "sed -n '1,5p' AGENTS.md", 'node -v', 'python3 --version']) {
+      for (const command of ['wc -l AGENTS.md', 'git log --oneline -3', 'ls docs', "sed -n '1,5p' AGENTS.md", 'node -v', 'python3 --version',
+        'ls docs && which node chromium google-chrome']) {
         assert.equal(await readOnly(command), 'allow_once', `${runtimeId}, read-only: ${command}`);
         assert.equal(await scoped(command), 'allow_once', `${runtimeId}, scoped: ${command}`);
       }

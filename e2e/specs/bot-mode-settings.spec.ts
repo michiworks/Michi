@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { bootBots, createBotsMock, openBots } from '../fixtures/botsFixtures';
+import { bootBots, createBotsMock, openBots, openDetails } from '../fixtures/botsFixtures';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -70,13 +70,13 @@ test('a Bot’s page saves a field as it is left, with the revision it read; Mic
   await bootBots(page, mock);
   await openBots(page, 'Michi');
   const side = page.getByRole('complementary', { name: 'Details' });
-  await page.getByRole('button', { name: 'Michi settings', exact: true }).click();
-  await expect(side.getByRole('heading', { name: 'Michi', exact: true })).toBeVisible();
+  await openDetails(page, 'Settings');
+  await expect(side.getByRole('textbox', { name: 'What it looks after', exact: true })).toHaveValue('Talks about anything.');
   await expect(side.getByRole('textbox', { name: 'Name', exact: true })).toHaveCount(0);
   await expect(side.getByRole('button', { name: /Change its face|Archive/ })).toHaveCount(0);
 
   await openBots(page, 'Travel');
-  await page.getByRole('button', { name: 'Travel settings', exact: true }).click();
+  await openDetails(page, 'Settings');
   const charter = side.getByRole('textbox', { name: 'What it looks after', exact: true });
   await charter.fill('Plans every trip.');
   await charter.blur();
@@ -89,7 +89,7 @@ test('a Bot’s page saves a field as it is left, with the revision it read; Mic
 test('Archive says what stops, takes the Bot out of the list, and Undo brings it back', async ({ page }) => {
   await bootBots(page, createBotsMock());
   await openBots(page, 'Travel');
-  await page.getByRole('button', { name: 'Travel settings', exact: true }).click();
+  await openDetails(page, 'Settings');
   await page.getByRole('complementary', { name: 'Details' }).getByRole('button', { name: /Archive/ }).click();
   const ask = page.getByRole('dialog', { name: 'Archive Travel?' }).or(page.getByRole('alertdialog', { name: 'Archive Travel?' }));
   await expect(ask).toContainText('2 open tasks stop with it.');

@@ -4,6 +4,7 @@ import { blurWithin } from '../../hooks/useDismissKeyboardOnDrag';
 import { useHoldScrollOnKeyboard } from '../../hooks/useHoldScrollOnKeyboard';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { frameDeadline } from '../../lib/frameDeadline';
+import { joinKeyboardMove, keyboardMoving } from '../../motion/keyboardSlide';
 import { KEYBOARD_MOVE } from '../../motion/tokens';
 import { onRerun, type ChildAnchor, type RerunReplacement } from '../../state/branchAnchors';
 import type { ChatNodeState, useChatActions, useOptionalChatNodeReader } from '../../state/chatStore';
@@ -12,7 +13,7 @@ import { isCountedReply } from '../../state/completionFacts';
 import { isUnreadCandidate } from '../../state/sidebarSelectors';
 import { interruptDisclosureReveal } from './agentBlockMotion';
 import type { ComposerShellHandle } from './ComposerShell';
-import { holdForDisclosure } from './disclosureHold';
+import { holdForDisclosure, keepDisclosureRoom, keepsDisclosureRow, trimDisclosureRoom } from './disclosureHold';
 import { isLeftOutOfList, isPersonTranscriptMessage, messageRunPositions } from './messageRuns';
 import { useProgressiveMount } from './progressiveMount';
 import { quoteLandingTop, quoteMarksIn } from './quoteLanding';
@@ -586,6 +587,11 @@ export function usePaneTranscriptScroll({ nodeId, n, nLatestRef, quiet, composer
     };
   }, []);
   const cancelDisclosureRef = useRef<(() => void) | null>(null);
+  const stepReadingRoom = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => () => {
+    if (stepReadingRoom.current) stepReadingRoom.current.style.minHeight = '';
+    stepReadingRoom.current = null;
+  }, [nodeId]);
   const beginDisclosure = useCallback((el: HTMLElement, toggle: Element, controlled: HTMLElement | null) => {
     // A message clips its paint to its frame. Keep the room there so the sliding
     // answer remains visible. Pane-level disclosures such as follow-ups use the column.
@@ -594,7 +600,19 @@ export function usePaneTranscriptScroll({ nodeId, n, nLatestRef, quiet, composer
     if (!(box instanceof HTMLElement)) return;
     // The tap changed the layout. A subsequent wheel or drag marks fresh scroll intent.
     userScrollIntentUntilRef.current = 0;
-    const unshownRoom = toggle.getAttribute('aria-expanded') === 'true' ? interruptDisclosureReveal(toggle, controlled, el) : 0;
+    const closing = toggle.getAttribute('aria-expanded') === 'true';
+    if (keepsDisclosureRow(toggle)) {
+      cancelDisclosureRef.current?.();
+      cancelDisclosureRef.current = null;
+      followRef.current = false;
+      const list = transcriptList(el);
+      if (closing && list instanceof HTMLElement) {
+        keepDisclosureRoom(el, list);
+        stepReadingRoom.current = list;
+      }
+      return;
+    }
+    const unshownRoom = closing ? interruptDisclosureReveal(toggle, controlled, el) : 0;
     const previous = cancelDisclosureRef.current;
     // Read the displayed height before cancelling a close interrupted by another tap.
     cancelDisclosureRef.current = !prefersReducedMotion() && typeof box.animate === 'function'
@@ -959,6 +977,7 @@ export function usePaneTranscriptScroll({ nodeId, n, nLatestRef, quiet, composer
       // unmount) still restores to the latest position.
       schedulePaneScrollSave();
       const el = e.currentTarget;
+      if (stepReadingRoom.current) trimDisclosureRoom(el, stepReadingRoom.current);
       // The width changed under the reader: the layout moved the view
       // (a clamp, a rewrap), not the reader, and the resize observer
       // puts it back (keepReadingPosition).
@@ -1014,11 +1033,13 @@ export function usePaneTranscriptScroll({ nodeId, n, nLatestRef, quiet, composer
 type PaneScrollCore = ReturnType<typeof usePaneTranscriptScroll>['core'];
 
 /** Keeps the view through what the composer's slot does: the banner's swap for the composer, and the card growing. */
-export function usePaneComposerScroll({ refs }: PaneScrollCore, { composerMounted, composerHeight, composerRoom }: {
+export function usePaneComposerScroll({ refs }: PaneScrollCore, { composerMounted, composerHeight, composerLift }: {
   composerMounted: boolean;
   composerHeight: number;
-  composerRoom: number;
+  /** How far a phone keyboard lifts the card. */
+  composerLift: number;
 }) {
+  const composerRoom = composerHeight + composerLift;
   // The commit that swaps the leaving banner for the composer still has the
   // banner's 12px clearance (composerMounted flips in the next, synchronous
   // render). Anything that reads layout in that commit (the phone composer
@@ -1053,6 +1074,8 @@ export function usePaneComposerScroll({ refs }: PaneScrollCore, { composerMounte
   // last lines under the card. A transcript read above its bottom stays
   // where it is. Shrinking needs nothing: the browser clamps.
   // The first measurement replaces the initial 96px guess and is not growth.
+  // The room changes at once. While a keyboard moves the card, the lines
+  // slide with it from where they were (keyboardSlide).
   const prevComposerRoomRef = useRef<number | 'guess'>('guess');
   useLayoutEffect(() => {
     const { scrollRef, programmaticScrollUntilRef, prevScrollTopRef } = refs;
@@ -1061,15 +1084,23 @@ export function usePaneComposerScroll({ refs }: PaneScrollCore, { composerMounte
     if (prev === 'guess') return;
     const grew = composerRoom - prev;
     const el = scrollRef.current;
-    if (!el || grew <= 0 || !composerMounted) return;
-    // The bottom padding has already grown by `grew`; measure against the old end.
-    const fromOldBottom = el.scrollHeight - grew - el.clientHeight - el.scrollTop;
-    if (fromOldBottom > 24) return;
+    if (!el || !grew || !composerMounted) return;
+    const riding = keyboardMoving();
+    if (grew < 0 && !riding) return;
+    // A clamp has already moved the scroll: the last known place is where the lines were drawn.
+    const from = grew > 0 ? el.scrollTop : prevScrollTopRef.current;
+    if (grew > 0) {
+      // The bottom padding has already grown by `grew`; measure against the old end.
+      const fromOldBottom = el.scrollHeight - grew - el.clientHeight - from;
+      if (fromOldBottom > 24) return;
+      // An offset keeps whole pixels: at the end, go to the end, or it falls a little short.
+      el.scrollTop = fromOldBottom < 2 ? el.scrollHeight - el.clientHeight : from + grew;
+    }
     programmaticScrollUntilRef.current = performance.now() + PROGRAMMATIC_SCROLL_WINDOW_MS;
-    // The keyboard lifts the card by fractions of a pixel, and an offset keeps
-    // whole ones: at the end, go to the end, or each step falls a little short.
-    el.scrollTop = fromOldBottom < 2 ? el.scrollHeight - el.clientHeight : el.scrollTop + grew;
+    const moved = el.scrollTop - from;
     prevScrollTopRef.current = el.scrollTop;
+    if (!riding || !moved) return;
+    for (const child of el.children) if (child instanceof HTMLElement) joinKeyboardMove(child, moved);
   }, [composerHeight, composerRoom, composerMounted, refs]);
   return recordSlotSwap;
 }

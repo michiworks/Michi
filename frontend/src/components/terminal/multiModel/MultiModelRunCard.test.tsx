@@ -329,15 +329,15 @@ describe('MultiModelRunCard: progress', () => {
     expect(within(card).getByRole('button', { name: 'Stop all' })).toBeTruthy();
   });
 
-  it('a click on a seat opens it in place; Open in Background work, the last link in it, opens the drawer on its step', () => {
+  it('a click on a seat opens it in place; View details, the last link in it, opens the drawer on its step', () => {
     const onOpenDrawer = vi.fn();
     const { card } = renderCard(run(running()), { onOpenDrawer });
     const seat = within(card).getAllByTestId('mm-row')[1];
     fireEvent.click(seat);
     expect(seat.getAttribute('aria-expanded')).toBe('true');
     expect(onOpenDrawer).not.toHaveBeenCalled();
-    expect(labels(panel(seat))).toEqual(['Open branch', 'Open in Background work']);
-    fireEvent.click(within(panel(seat)).getByRole('button', { name: 'Open in Background work' }));
+    expect(labels(panel(seat))).toEqual(['Open branch', 'View details']);
+    fireEvent.click(within(panel(seat)).getByRole('button', { name: 'View details' }));
     expect(onOpenDrawer.mock.calls).toEqual([[{ threadKey: 't2', step: 0 }]]);
     fireEvent.click(within(panel(seat)).getByRole('button', { name: 'Open branch' }));
     expect(chat.actions!.openPanesSideBySide).toHaveBeenLastCalledWith('caller', ['c2'], { focusNodeId: 'c2' });
@@ -626,7 +626,7 @@ describe('MultiModelRunCard: ended runs', () => {
       // Opened, the whole text as it was written, and the way to its step in the drawer.
       fireEvent.click(columns[2]);
       expect([...panel(columns[2]).querySelectorAll('li')].map((item) => item.textContent)).toEqual(['idle', 'merge']);
-      fireEvent.click(within(panel(columns[2])).getByRole('button', { name: 'Open in Background work' }));
+      fireEvent.click(within(panel(columns[2])).getByRole('button', { name: 'View details' }));
       expect(onOpenDrawer.mock.calls).toEqual([[{ threadKey: 't3', step: 1 }]]);
       onOpenDrawer.mockClear();
       // The synthesis is below: its seat scrolls the chat there and does not open the drawer.

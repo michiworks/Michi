@@ -49,6 +49,7 @@ import { failureSettled, lastQuestion, serverLiveWait, STALLED_AFTER_MS, type Ho
 import { pendingWakeSql } from '../../wakes/wakeStore';
 import { stableHash } from '../observations';
 import { itemWorkNodeIdsSince } from '../itemWorkStore';
+import { laterTurnInRunThread } from '../../scheduledJobs/runContinuation';
 import { getItemByKey, listDelegationsSince, resolveItems } from '../repository';
 import type {
   CompanionDraftInput,
@@ -496,15 +497,6 @@ interface JobRow {
   node_id: string | null;
   retrying: number;
 }
-
-/**
- * A turn in the failed run's own thread after the run ended (a Continue, a
- * Resume, or anything the user wrote there): the run is being tried again
- * where it stopped, as a new run tries it again from the start. Completed is
- * what a run's turn needs to succeed (chatExecutor's outcome).
- */
-const laterTurnInRunThread = (status: 'active' | 'completed') => `EXISTS(SELECT 1 FROM turns t WHERE t.node_id=r.node_id
-  AND t.turn_id IS NOT r.turn_id AND t.started_at>=COALESCE(r.finished_at,r.started_at) AND t.status='${status}')`;
 
 /**
  * The user's enabled jobs and finished one-shot Unattended jobs (never maintenance) whose latest

@@ -1,3 +1,4 @@
+import { keepsDisclosureRow } from './disclosureHold';
 import { PaneReadingContext } from './PaneReadingContext';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionGlobalConfig, PresenceContext, motion, useIsPresent, usePresenceData, useReducedMotionConfig, type TargetAndTransition, type Transition } from 'motion/react';
@@ -577,11 +578,14 @@ interface DrawerSnapshot {
   bodyHeight: number;
   inner: { transform: string; opacity: string } | null;
   followers: Array<{ el: HTMLElement; top: number }>;
+  /** The raised grounds it stands in, and how tall each was drawn. */
+  grounds: Array<{ el: HTMLElement; height: number }>;
 }
 
 const MAX_FOLLOWERS = 40;
 
-function scrollParentOf(el: Element): HTMLElement | null {
+/** The nearest box around `el` that scrolls. */
+export function scrollParentOf(el: Element): HTMLElement | null {
   for (let n = el.parentElement; n; n = n.parentElement) {
     const overflow = getComputedStyle(n).overflowY;
     if (overflow === 'auto' || overflow === 'scroll') return n;
@@ -648,6 +652,19 @@ function followersOf(el: HTMLElement): HTMLElement[] {
   return out;
 }
 
+/** The painted boxes around `el` inside its scroller: their bottom edge is the drawer's to move too. */
+function groundsOf(el: HTMLElement): HTMLElement[] {
+  const stop = scrollParentOf(el);
+  const out: HTMLElement[] = [];
+  for (let n = el.parentElement; n && n !== stop && n !== document.body; n = n.parentElement) {
+    if (n.matches('.chat-ground, .steps-card__run')) out.push(n);
+  }
+  return out;
+}
+
+/** A box's height as CSS `height` would set it, mid-animation included. */
+const cssHeight = (el: HTMLElement) => parseFloat(getComputedStyle(el).height) || 0;
+
 export interface LineDrawer {
   open: boolean;
   /** While closing, the body is an absolutely positioned, inert ghost at this top. */
@@ -666,25 +683,35 @@ export interface LineDrawer {
  * where it was). Then only transforms move: the body slides out from under its
  * row (260ms) or back under it (180ms) on the drawer curve, clipped to its own
  * box, and the blocks below follow its edge (FLIP from where they were drawn,
- * composited, so a toggle mid-way reverses from where things are). Under
- * reduced motion an open and a close are both instant. Opening
- * scrolls the body into view (revealOpened); closing scrolls nothing back.
+ * composited, so a toggle mid-way reverses from where things are). A raised
+ * ground around it keeps its bottom edge on the drawer's: its height moves and
+ * its bottom margin gives back the difference, so nothing else is laid out
+ * anew. Under reduced motion an open and a close are both instant. Opening
+ * scrolls the body into view (revealOpened) unless its row stays
+ * at the click position; closing scrolls nothing back.
  * With a `foldKey` the pane remembers it open; `startOpen` opens it as it
- * first shows.
+ * first shows, unless the reader shut it here before.
  */
 export function useLineDrawer(foldKey?: string, startOpen?: () => boolean): LineDrawer {
   const openFolds = useContext(PaneReadingContext)?.openFolds;
   const reduce = !!useReducedMotionConfig();
-  /** `quiet`: find opened it (reveal), and find scrolls to its match. */
-  const [state, setState] = useState<{ open: boolean; ghostTop: number | null; quiet?: boolean }>(() => ({
-    open: (!!foldKey && !!openFolds?.has(foldKey)) || !!startOpen?.(),
+  const shutKey = `shut ${foldKey}`;
+  /** `quiet`: find opened it (reveal), and find scrolls to its match. `byHand`: the reader shut it. */
+  const [state, setState] = useState<{ open: boolean; ghostTop: number | null; quiet?: boolean; byHand?: boolean }>(() => ({
+    open: (!!foldKey && !!openFolds?.has(foldKey)) || (!(foldKey && openFolds?.has(shutKey)) && !!startOpen?.()),
     ghostTop: null,
   }));
+  const shutByHand = !state.open && !!state.byHand;
   useEffect(() => {
     if (!foldKey || !openFolds) return;
-    if (state.open) openFolds.add(foldKey);
-    else openFolds.delete(foldKey);
-  }, [foldKey, openFolds, state.open]);
+    if (state.open) {
+      openFolds.add(foldKey);
+      openFolds.delete(shutKey);
+    } else {
+      openFolds.delete(foldKey);
+      if (shutByHand) openFolds.add(shutKey);
+    }
+  }, [foldKey, shutKey, openFolds, state.open, shutByHand]);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const snapRef = useRef<DrawerSnapshot | null>(null);
   const animsRef = useRef<Animation[]>([]);
@@ -707,11 +734,12 @@ export function useLineDrawer(foldKey?: string, startOpen?: () => boolean): Line
         followers: followers
           .map((el, i) => ({ el, top: rects[i].top }))
           .filter((_, i) => rects[i].bottom > -64 && rects[i].top < vh + 64),
+        grounds: reduce ? [] : groundsOf(body).map((el) => ({ el, height: cssHeight(el) })),
       };
     }
     snapRef.current = snap;
     setState((s) => (s.open
-      ? { open: false, ghostTop: snap && !snap.reduce ? snap.bodyTop : null }
+      ? { open: false, ghostTop: snap && !snap.reduce ? snap.bodyTop : null, byHand: true }
       : { open: true, ghostTop: null }));
   }, [reduce]);
 
@@ -748,7 +776,15 @@ export function useLineDrawer(foldKey?: string, startOpen?: () => boolean): Line
     const easing = cssBezier(EASE.drawer);
     // Reads (where layout put the followers), then writes.
     const moved = snap.followers.map(({ el, top }) => ({ el, dy: top - el.getBoundingClientRect().top }));
+    const grounds = snap.grounds.map(({ el, height: from }) => ({ el, from, to: cssHeight(el), margin: parseFloat(getComputedStyle(el).marginBottom) || 0 }));
     const anims: Animation[] = [];
+    for (const { el, from, to, margin } of grounds) {
+      if (Math.abs(from - to) < 0.5) continue;
+      anims.push(el.animate(
+        [{ height: `${from}px`, marginBottom: `${margin + to - from}px` }, { height: `${to}px`, marginBottom: `${margin}px` }],
+        { duration, easing },
+      ));
+    }
     for (const { el, dy } of moved) {
       if (Math.abs(dy) < 0.5) continue;
       anims.push(el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0px)' }], { duration, easing, composite: 'add' }));
@@ -786,7 +822,7 @@ export function useLineDrawer(foldKey?: string, startOpen?: () => boolean): Line
     const opened = state.open && !shownRef.current;
     shownRef.current = state.open;
     const body = bodyRef.current;
-    if (opened && body && !state.quiet) revealOpened(body, !reduce && !MotionGlobalConfig.skipAnimations);
+    if (opened && body && !state.quiet && !keepsDisclosureRow(body)) revealOpened(body, !reduce && !MotionGlobalConfig.skipAnimations);
   }, [state.open, state.quiet, reduce]);
 
   useEffect(() => () => { for (const a of animsRef.current) a.cancel(); }, []);

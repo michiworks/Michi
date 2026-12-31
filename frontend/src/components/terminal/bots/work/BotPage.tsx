@@ -17,10 +17,8 @@ import { BotFacePicker } from './BotFacePicker';
 import { BotModelRow } from './BotModelRow';
 import { BotPageField } from './BotPageField';
 import { BotPlaces } from './BotPlaces';
-import { BotRoutineCard, type BotRoutine } from './BotRoutineCard';
 import { placeName, type BotPlace } from './botScope';
 import { BotSurface } from './BotSurface';
-import { MadeRow, type BotMadeItem } from './MadeRow';
 import { charterProblem, nameProblem, reasonOf } from './botWords';
 
 export interface BotPageProps {
@@ -28,29 +26,22 @@ export interface BotPageProps {
   /** Every Bot of its machine; this one may be among them. */
   bots: readonly BotProfile[];
   places: readonly BotPlace[];
-  routines: readonly BotRoutine[];
-  routinesFailed?: boolean;
-  made: readonly BotMadeItem[];
   /** What its memory is about, by topic; none, and there is no row for it. */
   remembers?: readonly string[];
   /** Stores what changed. Each callback that returns a promise rejects with an Error whose message says why it failed. */
   onSave: (patch: Partial<BotProfileInput>) => Promise<void> | void;
-  onToggleRoutine: (routineId: string, on: boolean) => Promise<void> | void;
-  onRunRoutine: (routineId: string) => Promise<void> | void;
-  onOpenMade: (id: string) => void;
   onOpenMemory?: () => void;
   /** Asks first. */
   onArchive: () => Promise<void> | void;
-  onClose: () => void;
 }
 
-/** One Bot, all in one place. Everything is changed where it stands and applies at once; there is no Save. */
+/** Who a Bot is and how it works. Everything is changed where it stands and applies at once; there is no Save. */
 export function BotPage(props: BotPageProps) {
   // Another Bot is another page: no typed text or open picker goes along.
   return <Page key={props.bot.id} {...props} />;
 }
 
-function Page({ bot: stored, bots, places, routines, routinesFailed = false, made, remembers = [], onSave, onToggleRoutine, onRunRoutine, onOpenMade, onOpenMemory, onArchive, onClose }: BotPageProps) {
+function Page({ bot: stored, bots, places, remembers = [], onSave, onOpenMemory, onArchive }: BotPageProps) {
   const id = React.useId();
   const connectionId = entityConnectionId(stored.id);
   const { bot, problems, change } = useBotChanges(stored, onSave);
@@ -59,7 +50,7 @@ function Page({ bot: stored, bots, places, routines, routinesFailed = false, mad
   const problem = (key: ChangeKey) => problems[key] && <p className="bot-surface__error" role="alert">{problems[key]}</p>;
 
   return (
-    <BotSurface label={bot.name} onClose={onClose}>
+    <BotSurface label={bot.name}>
       <div className="bot-page__who">
         {bot.builtin ? <BotFace seed={bot.seed} hue={bot.hue} builtin size={64} /> : (
           <HoverTip label="Change its face">
@@ -86,29 +77,7 @@ function Page({ bot: stored, bots, places, routines, routinesFailed = false, mad
         {problem('scope')}
       </section>
 
-      {(routines.length > 0 || routinesFailed) && (
-        <section className="bot-surface__section" aria-labelledby={`${id}-routines`}>
-          <h2 id={`${id}-routines`} className="t-small-heading">Routines</h2>
-          <div className="bot-page__cards">
-            {routines.map((routine) => (
-              <BotRoutineCard key={routine.id} routine={routine} onToggle={(on) => onToggleRoutine(routine.id, on)} onRun={() => onRunRoutine(routine.id)} />
-            ))}
-          </div>
-          {routinesFailed && <p className="bot-surface__error" role="status">Couldn’t load them.</p>}
-        </section>
-      )}
-
-      {made.length > 0 && (
-        <section className="bot-surface__section" aria-labelledby={`${id}-made`}>
-          <h2 id={`${id}-made`} className="t-small-heading">Made</h2>
-          <div className="bot-page__cards">
-            {made.map((item) => <MadeRow key={item.id} item={item} onOpen={() => onOpenMade(item.id)} />)}
-          </div>
-        </section>
-      )}
-
-      <section className="bot-surface__section" aria-labelledby={`${id}-settings`}>
-        <h2 id={`${id}-settings`} className="t-small-heading">Settings</h2>
+      <div className="bot-surface__section">
         <div className="bot-surface__rows">
           <BotModelRow connectionId={connectionId} runtime={bot.runtime} onChange={(runtime) => change({ runtime })} error={problems.runtime} />
           <PermissionsRow connectionId={connectionId} runtimeId={bot.runtime.runtimeId} tier={bot.permissionTier} onChange={(permissionTier) => change({ permissionTier })}>
@@ -119,7 +88,7 @@ function Page({ bot: stored, bots, places, routines, routinesFailed = false, mad
           )}
           {!bot.builtin && <ArchiveRow name={stored.name} onArchive={onArchive} />}
         </div>
-      </section>
+      </div>
     </BotSurface>
   );
 }
