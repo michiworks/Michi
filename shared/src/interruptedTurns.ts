@@ -28,7 +28,7 @@ const CREDENTIAL_FAILURE = new RegExp([
   'invalidgrantexception',
   'unauthorizedclientexception',
   'security token included in the request is (?:expired|invalid)',
-  'failed to load aws credentials',
+  '(?:failed to|could not) load (?:aws )?credentials',
   'credential export command',
   'credentials? (?:have|has)? ?expired',
   'not (?:logged|signed) in',

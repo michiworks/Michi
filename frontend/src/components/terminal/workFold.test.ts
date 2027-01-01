@@ -91,6 +91,9 @@ describe('splitFinishedTurn', () => {
       ['a schema load, a plan card and a memory (Codex, Pi)', [answer('a2', ANSWER), tool('l1', ANSWER.length), tool('p1', ANSWER.length),
         tool('m1', ANSWER.length), answer('a3', CLOSE)],
         [michiCall('l1', 'tool_search'), michiCall('p1', 'michi_internal____propose_delegation_policy'), michiCall('m1', 'memory_save')]],
+      // 2026-12-31: the script's own row counted as work.
+      ['a Code Mode script that only asked (Claude)', [answer('a2', ANSWER), tool('r1', ANSWER.length), tool('q1', ANSWER.length), answer('a3', CLOSE)],
+        [michiCall('r1', 'REPL'), michiCall('q1', 'mcp____michi_internal____ask_user')]],
     ];
     for (const [name, after, calls] of cases) {
       const split = splitFinishedTurn([...work, ...after], [bash('t1'), bash('t2'), ...calls], true);

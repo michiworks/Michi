@@ -9,7 +9,6 @@ import { formatMessageTime } from '../../../lib/messageTime';
 import { CheckIcon, CloseIcon, ShieldIcon, SubagentIcon, TurningChevronRightIcon } from '../icons';
 import { ModelAvatar } from '../multiModel/ModelAvatar';
 import { Seat, SeatFold, SeatGrid } from '../Seat';
-import { MarkIcon } from '../WorkRow';
 import {
   ACCESS_HELP, ACCESS_ICON, FULL_ACCESS_NOTE, NATIVE_LABEL, NATIVE_MODES, SCOPE_LABEL, accessSummary, limitParts, policyChanges, taskClassLabel, unusedProfiles,
   type DelegationChange,
@@ -168,7 +167,7 @@ export function DelegationPolicyCard({ draft, current, connectionId, pending, er
     <section className="chat-ground seat-ground dp-card" data-testid="delegation-policy-card" data-state="pending"
       aria-label={`Delegation policy for ${scope.toLowerCase()}, needs you`}>
       <div className="seat-ground__head">
-        <span className="dp-wait"><MarkIcon mark="waiting" /><span className="sr-only">Needs you</span></span>
+        <span className="sr-only">Needs you</span>
         <h3 className="title">Delegation<span className="scope"> · {scope}</span></h3>
         {current && !stale && <span className="gmeta">Replaces version {current.revision}</span>}
       </div>

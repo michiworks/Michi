@@ -190,7 +190,7 @@ function compose(wake: WakeRecord): RenderedWake | WakeVerdict {
             : answered.length ? 'Go on with this task.'
               : waited.length ? `You were waiting for ${waited.join(', ')}. Look again now; if it is still not there, say so with task_wait.`
                 : wake.id.startsWith(NUDGE) ? 'This task is open and nobody is working on it. Go on with the next step, or say what it waits for with task_ask or task_wait, or end it with task_finish.'
-                  : 'Go on with this task.'}`,
+                  : 'Go on with this task. If the user had stopped it, that is over: do not ask them whether to go on.'}`,
     ].join('\n\n');
     // What the person said or answered reads as theirs in the conversation; what its Bot passed on, as a message from there.
     const byUser = news.words.filter(({ word }) => word.by === 'user');

@@ -1,9 +1,10 @@
-import { didReplyWork, isLiftedBlock, liftedRun, tailRun } from 'michi-shared';
+import { didReplyWork, isCodeModeScript, isLiftedBlock, liftedRun, tailRun } from 'michi-shared';
 import type { AssistantBlock, SubagentInfo, ToolCallState } from '../../state/chatTypes';
 import { answerBlockShowsText, projectAnswerRun } from '../../state/streamingProjection';
 import { michiToolName } from './michiToolCopy';
 import { filterSubagentRelayedTools, isFailedStatus, isHiddenInternalTool } from './toolCallGrouping';
 import { parseDetailObject } from './toolCallGrouping/toolInput';
+import { withoutCalls } from './withoutCalls';
 
 /**
  * A reply whose agent listed its steps (backend/src/agents/stepsTool.ts), cut
@@ -62,8 +63,7 @@ const STATUSES: ReadonlySet<unknown> = new Set<StepStatus>(['pending', 'in_progr
 type ListedStep = Pick<ReplyStep, 'text' | 'status' | 'note'>;
 
 const isSteps = (tool: ToolCallState) => michiToolName(tool.title) === 'steps';
-/** A Code Mode script's row: it stands right before the first call the script made (runtime claudeCodeMode.ts). */
-const isScript = (tool: ToolCallState | undefined) => !!tool && michiToolName(tool.title) === 'REPL';
+const isScript = (tool: ToolCallState | undefined) => !!tool && isCodeModeScript(tool);
 
 /** The list a steps call wrote; null for a call that failed or whose input is not whole yet. */
 function listOf(tool: ToolCallState): ListedStep[] | null {
@@ -210,7 +210,7 @@ export function splitSteps(
     before: outside.slice(plain),
     rows: rows.map(({ part: _part, ...row }) => row),
     lifted,
-    rest: tailRun(blocks.slice(0, answerAt), blocks.slice(answerAt).filter((block) => block.kind !== 'tool' || !own.has(block.toolCallId))),
+    rest: tailRun(blocks.slice(0, answerAt), withoutCalls(blocks.slice(answerAt), toolCalls, own)),
     tools,
   };
 }

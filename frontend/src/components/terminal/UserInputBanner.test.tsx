@@ -344,11 +344,11 @@ describe('UserInputBanner answering', () => {
     expect(rows.map((row) => row.querySelector('.t-cb-row__a')!.hasAttribute('data-quiet'))).toEqual([false, true]);
   });
 
-  it('waits on the person with the yellow mark before the question, read as Needs you', () => {
+  it('heads the question with no mark, read as Needs you once', () => {
     const { container } = render(<UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />);
-    const head = container.querySelector('.ask-card .work-row')!;
-    expect(head.getAttribute('data-mark')).toBe('waiting');
-    expect(head.querySelector('.sr-only')!.textContent).toBe('Needs you: ');
+    expect(container.querySelector('.ask-card [data-mark], .ask-card .work-row__glyph')).toBeNull();
+    expect(container.querySelector('.t-cb-ask > .sr-only')!.textContent).toBe('Needs you: ');
+    expect(container.textContent!.match(/Needs you/g)).toHaveLength(1);
   });
 
   it('plays the entrance only for a request that just arrived', () => {

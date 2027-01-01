@@ -514,6 +514,23 @@ describe('SelectionActions', () => {
     expect(screen.getByRole('textbox')).toHaveProperty('value', '这里要改');
   });
 
+  it('holds what it stands on from the selection until its words are sent or dropped, a draft put aside included', () => {
+    const onHoldChange = vi.fn();
+    render(<ContextHarness onBranch={vi.fn()} onComment={vi.fn()} selectionDraftKey="hold/file" onHoldChange={onHoldChange} />);
+    expect(onHoldChange.mock.calls).toEqual([[false]]);
+    selectContextSource();
+    expect(onHoldChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'kept' } });
+    act(() => { pointerDown('mouse'); fireEvent.mouseDown(document.body); vi.advanceTimersByTime(400); });
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(onHoldChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Resume selection comment' }));
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(onHoldChange.mock.calls).toEqual([[false], [true], [false]]);
+  });
+
   it('plays the entrance for a new selection but shows a draft restored with its view settled', () => {
     const props = { onBranch: vi.fn(), onComment: vi.fn(), selectionDraftKey: 'entrance/file' };
     const first = render(<ContextHarness {...props} />);

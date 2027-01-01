@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo } from 'react';
-import type { WorkflowScriptSource, WorkflowTemplateLastRunV1, WorkflowTemplateShapeV1 } from 'michi-shared';
+import type { WorkflowScriptSource, WorkflowTemplateShapeV1 } from 'michi-shared';
 import type { AgentResourceIdentity } from '../../../state/agentIdentity';
 import type { WorkflowSaveTarget } from './WorkflowSaveRow';
 
@@ -73,8 +73,6 @@ export interface WorkflowLibraryEntry {
   relPath?: string;
   /** Its steps and roles as meta writes them; absent when meta is not a plain literal. */
   shape?: WorkflowTemplateShapeV1;
-  /** Its latest ended run in this workspace. */
-  lastRun?: WorkflowTemplateLastRunV1;
 }
 
 /**

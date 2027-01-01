@@ -10,7 +10,6 @@ import type { Project } from '../../../state/chatTypes';
 import { pageBackground } from '../../../lib/pageBackground';
 import { useNow } from '../../../hooks/useNow';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
-import { workspaceAccent } from '../workspaceAccent';
 import { isSystemWorkspace } from '../../../state/assistant/systemWorkspace';
 import { confirmDialog } from '../../ui/ConfirmDialog';
 import { Button, Switch } from '../../ui/controls';
@@ -438,7 +437,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
             const groups = section.groups.map((group) => (
               <section className="trash-group" key={group.workspaceId}>
                 <GroupHeading className="trash-group-heading">
-                  <FolderIcon aria-hidden="true" style={{ color: group.project ? workspaceAccent(group.project.id) : undefined }} />
+                  <FolderIcon aria-hidden="true" />
                   <span className="trash-group-name">{group.project?.name ?? 'Unavailable workspace'}</span>
                   <span className="trash-group-count">{group.jobs.length}</span>
                 </GroupHeading>

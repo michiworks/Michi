@@ -148,7 +148,8 @@ describe('WorkflowRunCard', () => {
     first.unmount();
     render(card({ approvals }));
     expect(head().getAttribute('aria-expanded')).toBe('false');
-    expect(screen.getByText('Waiting for you: Approve Write File?')).toBeTruthy();
+    // Shut, the one row says it by its fill and words; a mark is for one row among several.
+    expect(screen.getByText('Waiting for you: Approve Write File?').closest('.seat')!.hasAttribute('data-mark')).toBe(false);
     fireEvent.click(head());
     expect(rows()).toHaveLength(2);
     expect(screen.getAllByText('Waiting for you: Approve Write File?')).toHaveLength(1);

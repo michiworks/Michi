@@ -159,6 +159,11 @@ export async function readyBots(owner: string): Promise<void> {
   });
 }
 
+/** Every Bot of an owner, the archived ones last. */
+export function profilesOf(owner: string): BotProfile[] {
+  return (getDb().prepare('SELECT * FROM bots WHERE owner_user_id=? ORDER BY archived_at IS NOT NULL,position,created_at,id').all(owner) as unknown as BotRow[]).map(botProfile);
+}
+
 /** An open task finishes on the model and permissions it began with (owner 2026-12-18); every other conversation of the Bot takes the new ones from its next turn. */
 function followingNow(owner: string, botId: string): string[] {
   return (getDb().prepare(`SELECT n.id FROM nodes n JOIN workspaces w ON w.id=n.workspace_id

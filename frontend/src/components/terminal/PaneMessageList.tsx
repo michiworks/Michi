@@ -6,7 +6,7 @@ import type { Prefs } from '../../state/prefs';
 import { messageDensity } from '../../state/density';
 import { visibleMessageText } from '../../state/assistantBlocks';
 import { FollowUpRow } from '../FollowUpRow';
-import { DARK_PALETTES } from './tokens';
+import { Button } from '../ui/controls';
 import { MessageBlock, NodeUserInputContext, type FollowUpsToggle, type RetryModelOption, type TurnUsageInfo } from './MessageBlock';
 import { isCarryOnInput, isEmptyReply, isLeftOutOfList, mergeRunUsage, messageRunPositions, throttledRetriesIn } from './messageRuns';
 import { ContinuationJoint, throttleTrail } from './failedTurnWait';
@@ -506,7 +506,6 @@ function PaneMessageListInner({
     messages: node.messages.length,
     followUps: node.followUps.length,
   });
-  const isDark = DARK_PALETTES.has(prefs.terminalPalette);
 
   // Placeholder state: node has messages in the DB but they haven't loaded yet.
   // Show a subtle loading indicator instead of bare follow-ups.
@@ -735,7 +734,6 @@ function PaneMessageListInner({
             backendConnectionId={backendConnectionId}
             index={i}
             taintNote={isUser ? turnTaintNoteAt(node.messages, i) : null}
-            isDark={isDark}
             editing={m.id === editingMessageId}
             // The meta line, like the follow-ups, waits for the typewriter to drain.
             hideActions={isStreamingTail || (m.id === tailAssistantId && tailAnswerSmoothing)}
@@ -947,15 +945,12 @@ function PaneMessageListInner({
           thread is too short to scroll; the button is for when neither ran,
           as after a failed read. */}
       {node.historyBefore && onLoadOlder && mountFrom === 0 && (loadingOlder ? (
-        <div role="status" className="t-older-loading mb-4 flex w-full items-center justify-center gap-2 border border-transparent px-3 py-2 text-sm text-fg-subtle">
+        <div role="status" className="t-older-loading mb-4 flex min-h-8 w-full items-center justify-center gap-2 px-3 text-sm text-fg-subtle">
           <SpinnerIcon className="motion-safe:animate-spin" aria-hidden="true" />
           Loading older messages…
         </div>
       ) : (
-        <button type="button" onClick={() => onLoadOlder()}
-          className="mb-4 w-full rounded border border-line px-3 py-2 text-sm text-fg-subtle hover:bg-surface">
-          Load older messages
-        </button>
+        <Button variant="ghost" onClick={() => onLoadOlder()} className="mb-4 min-h-8 w-full">Load older messages</Button>
       ))}
       {mergeSources && <MergeSourcesLine sources={mergeSources} onMentionClick={onMentionClick} />}
       {!node.historyBefore && !isPlaceholder && mountFrom === 0 && decorations?.leading}

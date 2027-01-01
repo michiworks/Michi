@@ -39,7 +39,6 @@ function libraryEntry(template: WorkflowTemplateSummaryV1): WorkflowLibraryEntry
     ...(template.trust ? { trustId: template.trust.id } : {}),
     sha256: template.sha256,
     ...(template.shape ? { shape: template.shape } : {}),
-    ...(template.lastRun ? { lastRun: template.lastRun } : {}),
   };
 }
 

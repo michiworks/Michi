@@ -25,7 +25,6 @@ function renderMessage(m: Partial<ChatMessage>, props: Partial<React.ComponentPr
     <MessageBlock
       m={{ id: 'm1', role: 'user', text: 'hello', toolCalls: [], streaming: false, ...m } as ChatMessage}
       index={0}
-      isDark={false}
       copyText={() => ''}
       showThoughts={false}
       density="comfortable"
@@ -167,7 +166,7 @@ describe('MessageBlock: messages a multi-model plan relayed', () => {
   it('passes read-only to the plan receipt under a reply, also when only read-only changes', () => {
     const reply = { id: 'm1', role: 'assistant', text: 'Proposed.', toolCalls: [], streaming: false } as ChatMessage;
     const block = (readOnly: boolean) => (
-      <MessageBlock m={reply} index={0} isDark={false} copyText={() => ''} showThoughts={false} density="comfortable" readOnly={readOnly} />
+      <MessageBlock m={reply} index={0} copyText={() => ''} showThoughts={false} density="comfortable" readOnly={readOnly} />
     );
     const { getByTestId, rerender } = render(block(true));
     expect(getByTestId('mm-receipt').getAttribute('data-read-only')).toBe('true');
@@ -296,7 +295,7 @@ describe('MessageBlock: who sent the input', () => {
         <MessageBlock
           m={{ id: 'u-self-n1-crw-2', role: 'user', text: 'CR-24816 changed.', toolCalls: [], streaming: false,
             crWake: { cr: 'CR-24816', events: ['comment', 'analyzer'], comments: ['r3p1', 'r3p2'], analyzers: ['Dry Run Build'] } } as ChatMessage}
-          index={0} isDark={false} copyText={() => ''} showThoughts={false} density="comfortable"
+          index={0} copyText={() => ''} showThoughts={false} density="comfortable"
         />
       </ReviewDataContext.Provider>,
     );

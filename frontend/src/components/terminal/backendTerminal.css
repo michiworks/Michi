@@ -1,7 +1,7 @@
 /* BackendTerminalPane and TerminalKeyBar. The header matches TerminalPane's. */
 .backend-terminal__header {
   height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 8px; flex-shrink: 0;
-  border-bottom: 1px solid var(--term-line); font-size: var(--fs-xs); color: var(--term-muted);
+  font-size: var(--fs-xs); color: var(--term-muted);
 }
 .backend-terminal__dot { transition: color var(--t-brief) var(--t-ease); }
 .backend-terminal__labels { position: relative; display: inline-flex; justify-content: flex-end; align-items: center; overflow: hidden; }
@@ -9,7 +9,7 @@
 .backend-terminal__cwd { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backend-terminal__shared {
   display: inline-flex; align-items: center; height: 20px; margin-right: 8px; padding: 0 6px; white-space: nowrap;
-  border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-mid);
+  border-radius: var(--ui-radius); background: var(--ui-fill); color: var(--term-mid);
 }
 .backend-terminal__shared[data-leaving] { position: absolute; left: 0; }
 .backend-terminal__status { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -37,7 +37,7 @@
 .backend-terminal__path { color: var(--term-mid); white-space: nowrap; }
 .backend-terminal__exited {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 46px;
-  padding: 0 8px 0 12px; border-top: 1px solid var(--term-line); background: var(--term-alt);
+  padding: 0 8px 0 12px; background: var(--term-alt);
   font-size: var(--fs-md); color: var(--term-muted);
 }
 @keyframes backend-terminal-spin { to { transform: rotate(360deg); } }
@@ -45,7 +45,7 @@
 
 .terminal-keybar {
   flex: none; display: flex; align-items: center; gap: 4px; height: 46px; padding: 0 6px;
-  background: var(--term-alt); border-top: 1px solid var(--term-line);
+  background: var(--term-alt);
   user-select: none; -webkit-user-select: none; touch-action: manipulation;
 }
 .terminal-keybar__key {

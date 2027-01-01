@@ -141,6 +141,8 @@ describe('AskUserNotice', () => {
     const region = card();
     expect(within(region).getByText('devbox')).toBeTruthy();
     expect(region.textContent).toContain('2:03 AM');
+    // The whole card waits: its chip is the words alone.
+    expect(region.querySelector('.run-chip')!.innerHTML).toBe('Needs you');
     expect(within(region).getByText('Start a thread in michi-dev')).toBeTruthy();
     expect(within(region).getByText('From Mac · “Release prep”')).toBeTruthy();
     expect(within(region).getByText('Run the soak test r4.')).toBeTruthy();

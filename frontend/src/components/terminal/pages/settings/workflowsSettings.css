@@ -2,7 +2,7 @@
    library as rows, each drawing its steps from meta, and a workflow's detail
    level with its graph, which runs top to bottom on a narrow page. */
 .wf-lib { margin: 0; padding: 0; list-style: none; }
-/* A row: its name and tags over its steps, how the last run went at the right. */
+/* A row: its name and tags over its steps, Review at the right. */
 .wf-card {
   position: relative;
   display: grid;
@@ -94,26 +94,7 @@
 .mm-avatars > .mm-avatar + .wf-role-open,
 .mm-avatars > .wf-role-open + .mm-avatar { margin-left: 4px; }
 
-/* How a run ended: Done, Failed or Stopped, when, and on the detail how long. */
-.wf-run {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--term-muted);
-}
-.wf-run-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--term-mid);
-}
-.wf-run[data-status='completed'] .wf-run-dot { background: var(--term-digest); }
-.wf-run[data-status='completed'] .wf-run-word { color: var(--term-digest); }
-.wf-run[data-status='failed'] .wf-run-dot { background: var(--term-danger); }
-.wf-run[data-status='failed'] .wf-run-word { color: var(--term-danger-text); }
-.wf-run[data-status='cancelled'] .wf-run-word { color: var(--term-mid); }
-
-/* The detail: when to use it, the command, the graph, the last run. */
+/* The detail: when to use it, the command, the graph. */
 .wf-detail {
   display: flex;
   flex-direction: column;
@@ -140,13 +121,6 @@
 .wf-detail-command code { color: var(--term-fg); }
 .wf-detail-command em { color: var(--term-muted); font-style: normal; }
 .wf-detail-mono { font-family: var(--font-mono); font-size: var(--fs-md); }
-.wf-detail-run {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-md);
-}
-.wf-detail-run .wf-run { flex: 1; }
 .wf-detail-error { flex-basis: 100%; }
 
 .wf-steps {
@@ -199,16 +173,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.wf-step-outcome {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--term-mid);
-  font-size: var(--fs-sm);
-}
-.wf-step-outcome[data-status='completed'] { color: var(--term-digest); }
-.wf-step-outcome[data-status='failed'] { color: var(--term-danger-text); }
-.wf-step-count { font-family: var(--font-mono); }
 .wf-step-roles {
   display: flex;
   flex-direction: column;

@@ -172,8 +172,11 @@ test.describe('chat blocks', () => {
     await expect(set.locator('.t-cb-card')).toHaveCount(1);
     const poll = set.getByRole('group', { name: 'Which day should we leave?' });
     await expect(poll).toBeVisible();
-    // Waiting on the person: the yellow mark before the title, read as Needs you.
-    await expect(poll.locator('.work-row[data-mark="waiting"]')).toHaveText('Needs you: Which day should we leave?');
+    // Waiting on the person: the title alone, read as Needs you; what the card holds starts at the same edge.
+    await expect(poll.locator('.t-cb-ask')).toHaveText('Needs you: Which day should we leave?');
+    await expect(poll.locator('[data-mark="waiting"]')).toHaveCount(0);
+    const left = (selector: string) => poll.locator(selector).first().evaluate((el) => el.getBoundingClientRect().left);
+    expect(await left('.t-cb-opt')).toBe(await left('.t-cb-title'));
     // The stats sit in one row in the reply's flow, with no frame of their own.
     await expect(set.locator('.t-cb-stats .t-cb-stat')).toHaveCount(2);
     await expect(set.getByText('$420')).toBeVisible();

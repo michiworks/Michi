@@ -12,7 +12,7 @@
 [data-native-page] [data-michi-block='timeline'] > .michi-doc-block-head .michi-doc-block-title { margin: 0; }
 
 [data-native-page] .michi-doc-metrics { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px 28px; padding: 4px 0; }
-[data-native-page] .michi-doc-metric { gap: 0; padding: 0; border: 0; }
+[data-native-page] .michi-doc-metric { gap: 0; padding: 0; background: none; }
 /* Michi's page title size (.michi-doc-title). */
 [data-native-page] .michi-doc-metric__value {
   font-family: var(--ui-font);

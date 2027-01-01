@@ -9,7 +9,7 @@ import {
 import { entityConnectionId } from '../../../../config/backendIdentity';
 import { Button } from '../../../ui/controls';
 import { HoverTip } from '../../../ui/Popover';
-import { EditIcon, FolderIcon, FoldersIcon } from '../../icons';
+import { ChevronDownIcon, FolderIcon, FoldersIcon } from '../../icons';
 import { SettingsNavRow, SettingsRow } from '../../pages/settings/SettingsSection';
 import { useBotRuntime } from '../useBotRuntime';
 import { BotFace } from './BotFace';
@@ -42,7 +42,6 @@ export function BotPage(props: BotPageProps) {
 }
 
 function Page({ bot: stored, bots, places, remembers = [], onSave, onOpenMemory, onArchive }: BotPageProps) {
-  const id = React.useId();
   const connectionId = entityConnectionId(stored.id);
   const { bot, problems, change } = useBotChanges(stored, onSave);
   const others = React.useMemo(() => bots.filter((other) => other.id !== stored.id && other.archivedAt === null), [bots, stored.id]);
@@ -52,13 +51,14 @@ function Page({ bot: stored, bots, places, remembers = [], onSave, onOpenMemory,
   return (
     <BotSurface label={bot.name}>
       <div className="bot-page__who">
-        {bot.builtin ? <BotFace seed={bot.seed} hue={bot.hue} builtin size={64} /> : (
+        {bot.builtin ? <BotFace seed={bot.seed} hue={bot.hue} builtin size={96} /> : (
           <HoverTip label="Change its face">
             <button type="button" className="bot-page__face" aria-label="Change its face" aria-expanded={facing} onClick={() => setFacing((open) => !open)}>
-              <BotFace seed={bot.seed} hue={bot.hue} size={64} />
+              <BotFace seed={bot.seed} hue={bot.hue} size={96} />
             </button>
           </HoverTip>
         )}
+        {facing && !bot.builtin && <PageFaces bot={bot} others={others} onChange={change} />}
         <div className="bot-page__words">
           {bot.builtin ? <h1 className="bot-page__name" data-fixed="">{bot.name}</h1> : (
             <BotPageField label="Name" className="bot-page__name" value={stored.name} problemOf={(text) => nameProblem(text, others)} onSave={(name) => onSave({ name })} />
@@ -67,28 +67,20 @@ function Page({ bot: stored, bots, places, remembers = [], onSave, onOpenMemory,
             value={stored.charter} problemOf={charterProblem} onSave={(charter) => onSave({ charter })} />
         </div>
       </div>
-      {facing && !bot.builtin && <PageFaces bot={bot} others={others} onChange={change} />}
       {problem('seed')}
       {problem('hue')}
 
-      <section className="bot-surface__section" aria-labelledby={`${id}-where`}>
-        <h2 id={`${id}-where`} className="t-small-heading">Where</h2>
-        <Where labelledBy={`${id}-where`} bot={bot} others={others} places={places} onChange={(scope) => change({ scope })} />
-        {problem('scope')}
-      </section>
-
-      <div className="bot-surface__section">
-        <div className="bot-surface__rows">
-          <BotModelRow connectionId={connectionId} runtime={bot.runtime} onChange={(runtime) => change({ runtime })} error={problems.runtime} />
-          <PermissionsRow connectionId={connectionId} runtimeId={bot.runtime.runtimeId} tier={bot.permissionTier} onChange={(permissionTier) => change({ permissionTier })}>
-            {problem('permissionTier')}
-          </PermissionsRow>
-          {remembers.length > 0 && onOpenMemory && (
-            <SettingsNavRow label="Memory" value={<span className="bot-page__topics">{remembers.join(', ')}</span>} onOpen={onOpenMemory} />
-          )}
-          {!bot.builtin && <ArchiveRow name={stored.name} onArchive={onArchive} />}
-        </div>
+      <div className="bot-surface__rows">
+        <WhereRow bot={bot} others={others} places={places} onChange={(scope) => change({ scope })}>{problem('scope')}</WhereRow>
+        <BotModelRow connectionId={connectionId} runtime={bot.runtime} onChange={(runtime) => change({ runtime })} error={problems.runtime} />
+        <PermissionsRow connectionId={connectionId} runtimeId={bot.runtime.runtimeId} tier={bot.permissionTier} onChange={(permissionTier) => change({ permissionTier })}>
+          {problem('permissionTier')}
+        </PermissionsRow>
+        {remembers.length > 0 && onOpenMemory && (
+          <SettingsNavRow label="Memory" value={<span className="bot-page__topics">{remembers.join(', ')}</span>} onOpen={onOpenMemory} />
+        )}
       </div>
+      {!bot.builtin && <div className="bot-surface__rows"><ArchiveRow name={stored.name} onArchive={onArchive} /></div>}
     </BotSurface>
   );
 }
@@ -149,46 +141,35 @@ function PageFaces({ bot, others, onChange }: { bot: BotProfile; others: readonl
     return page === 0 ? [first, ...faceChoices(name, used, MORE_FACES, 0)] : faceChoices(name, used, MORE_FACES + 1, page);
   }, [first, name, others, page]);
   return (
-    <div className="bot-page__faces">
-      <BotFacePicker faces={faces.map((face) => ({ seed: face.seed, hue: bot.hue }))} seed={bot.seed} hue={bot.hue}
-        onFace={(face) => onChange({ seed: face.seed })} onHue={(hue) => onChange({ hue })} onShuffle={() => setPage((at) => at + 1)} />
-    </div>
+    <BotFacePicker faces={faces.map((face) => ({ seed: face.seed, hue: bot.hue }))} seed={bot.seed} hue={bot.hue}
+      onFace={(face) => onChange({ seed: face.seed })} onHue={(hue) => onChange({ hue })} onShuffle={() => setPage((at) => at + 1)} />
   );
 }
 
-function Where({ labelledBy, bot, others, places, onChange }: {
-  labelledBy: string;
+/** Where it works, by name; the places to pick from open under it. */
+function WhereRow({ bot, others, places, onChange, children }: {
   bot: BotProfile;
   others: readonly BotProfile[];
   places: readonly BotPlace[];
   onChange: (scope: BotProfile['scope']) => void;
+  children?: React.ReactNode;
 }) {
-  const [editing, setEditing] = React.useState(false);
-  const toggle = React.useRef<HTMLButtonElement>(null);
-  const moved = React.useRef(false);
-  // The two states' buttons take each other's place, and the focus goes along.
-  React.useEffect(() => { if (moved.current) toggle.current?.focus(); }, [editing]);
-  const turn = (to: boolean) => { moved.current = true; setEditing(to); };
+  const id = React.useId();
+  const [open, setOpen] = React.useState(false);
   // A Bot nobody put anywhere works in every project.
   const where: BotProfile['scope'] = bot.scope.length ? bot.scope : [{ workspaceId: null }];
-  if (editing) {
-    return <>
-      <BotPlaces labelledBy={labelledBy} places={places} bots={others} scope={bot.scope} onChange={onChange} />
-      <Button ref={toggle} size="sm" className="bot-page__done" onClick={() => turn(false)}>Done</Button>
-    </>;
-  }
   return (
-    <div className="bot-places__row">
-      {where.map((item) => (
-        <span key={`${item.workspaceId}/${item.path ?? ''}`} className="bot-place">
-          {item.workspaceId === null ? <FoldersIcon /> : <FolderIcon />}
-          <span className="bot-place__name">{placeName(item, places)}</span>
-        </span>
-      ))}
-      <HoverTip label="Change where it works">
-        <button ref={toggle} type="button" className="t-icon-btn bot-surface__icon" aria-label="Change where it works" onClick={() => turn(true)}><EditIcon /></button>
-      </HoverTip>
-    </div>
+    <SettingsRow label="Where" labelId={`${id}-label`}
+      control={(
+        <Button className="bot-page__where" aria-labelledby={`${id}-label ${id}-now`} aria-expanded={open} onClick={() => setOpen((was) => !was)}>
+          {where[0].workspaceId === null ? <FoldersIcon /> : <FolderIcon />}
+          <span id={`${id}-now`} className="bot-place__name">{where.map((item) => placeName(item, places)).join(', ')}</span>
+          <ChevronDownIcon size="sm" />
+        </Button>
+      )}>
+      {open && <BotPlaces labelledBy={`${id}-label`} places={places} bots={others} scope={bot.scope} onChange={onChange} />}
+      {children}
+    </SettingsRow>
   );
 }
 
@@ -228,8 +209,7 @@ function ArchiveRow({ name, onArchive }: { name: string; onArchive: () => Promis
     try { await onArchive(); } catch (reason) { setProblem(reasonOf(reason, 'Couldn’t archive it.')); } finally { setBusy(false); }
   };
   return (
-    <SettingsRow className="settings-nav-row"
-      label={<button type="button" className="settings-nav-row__button" disabled={busy} onClick={() => { void archive(); }}>Archive {name}</button>}>
+    <SettingsRow label={`Archive ${name}`} control={<Button aria-label={`Archive ${name}`} disabled={busy} onClick={() => { void archive(); }}>Archive</Button>}>
       {problem && <p className="bot-surface__error" role="alert">{problem}</p>}
     </SettingsRow>
   );

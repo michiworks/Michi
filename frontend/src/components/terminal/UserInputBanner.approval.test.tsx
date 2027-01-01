@@ -22,7 +22,7 @@ const create: UserInputApproval = {
   approve: 'Create', decline: 'Cancel', verb: 'Create', subject: 'Digest',
   week: { days: [1, 2, 3, 4, 5], time: '18:30', zone: 'GMT+9' },
   facts: [
-    { icon: 'next', text: 'First run today · in 3h52m' },
+    { icon: 'next', text: 'First run today, in 3h52m' },
     { icon: 'permissions', strong: 'Trust', text: 'runs tools without asking', tone: 'warn' },
     { icon: 'workspace', text: 'Research' },
   ],
@@ -36,6 +36,11 @@ const request = (approval: UserInputApproval, extra: Partial<UserInputRequest> =
   answers: [],
   ...extra,
 });
+
+const draw = (approval: UserInputApproval) => render(<UserInputBanner userInput={request(approval)} onSubmit={vi.fn()} onSkip={vi.fn()} />).container;
+const when = (container: HTMLElement) => container.querySelector('.ask-approval-when')?.textContent;
+const ownZone = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts().find((part) => part.type === 'timeZoneName')!.value;
+const OTHER_ZONE = ownZone === 'GMT+9' ? 'GMT+8' : 'GMT+9';
 
 describe('UserInputBanner approvals', () => {
   it('shows a long instructions change immediately, with expandable unchanged context and one Save action', () => {
@@ -109,14 +114,46 @@ describe('UserInputBanner approvals', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it('says when it runs: every day without a strip, its zone only where it is not this computer’s, then the first run', () => {
+    const week = { days: [0, 1, 2, 3, 4, 5, 6], time: '09:00', zone: ownZone };
+    const daily = draw({ ...create, week });
+    expect(daily.querySelector('.ask-approval-week')).toBeNull();
+    expect(when(daily)).toBe('Every day 09:00First run today, in 3h52m');
+    expect(when(draw({ ...create, week: { ...week, zone: OTHER_ZONE } }))).toBe(`Every day 09:00 ${OTHER_ZONE}First run today, in 3h52m`);
+  });
+
+  it('reads a schedule the strip cannot draw the same way, and an older card’s as it was stored', () => {
+    const facts = (schedule: object, next = 'First run today 22:00, in 1h') => ({ ...create, week: undefined, facts: [{ icon: 'schedule', text: '', ...schedule }, { icon: 'next', text: next }, ...create.facts!.slice(1)] }) as UserInputApproval;
+    const every = draw(facts({ text: 'Every 2 hours' }));
+    expect(when(every)).toBe('Every 2 hoursFirst run today 22:00, in 1h');
+    expect([...every.querySelectorAll('.ask-approval-fact')].map((fact) => fact.textContent)).toEqual(['Trust runs tools without asking', 'Research']);
+    expect(when(draw(facts({ strong: 'Cron 0 9 1 * *', text: ownZone })))).toBe('Cron 0 9 1 * *First run today 22:00, in 1h');
+    expect(when(draw(facts({ strong: 'Cron 0 9 1 * *', text: OTHER_ZONE })))).toBe(`Cron 0 9 1 * * ${OTHER_ZONE}First run today 22:00, in 1h`);
+    expect(when(draw(facts({ text: 'Cron 0 9 1 * * · Asia/Tokyo' })))).toContain('Cron 0 9 1 * * · Asia/Tokyo');
+  });
+
+  it('folds a job’s prompt to three lines with no blank ones, and opens the text as written; another approval’s keeps six', () => {
+    const text = 'One.\n\nTwo.\n\n\nThree.\nFour.';
+    const container = draw({ ...create, body: { text } });
+    const value = () => container.querySelector<HTMLElement>('.ask-approval-text .ask-card-detail-value')!;
+    expect([value().textContent, value().style.webkitLineClamp]).toEqual(['One.\nTwo.\nThree.\nFour.', '3']);
+    fireEvent.click(within(container).getByRole('button', { name: 'Show all 7 lines' }));
+    expect([value().textContent, value().style.webkitLineClamp]).toEqual([text, '']);
+    const code = Array.from({ length: 8 }, (_, i) => (i === 1 ? '' : `line ${i}`)).join('\n');
+    const tool = draw({ approve: 'Run it', decline: "Don't run", verb: 'Run', subject: 'run_command', body: { text: code, code: true } }).querySelector<HTMLElement>('.ask-approval-text .ask-card-detail-value')!;
+    expect([tool.textContent, tool.style.webkitLineClamp]).toEqual([code, '6']);
+  });
+
   it('draws what it approves: the week strip, the facts as chips, what runs unasked in the waiting tone, the prompt and why it asks', () => {
     const { container } = render(<UserInputBanner userInput={request(create)} onSubmit={vi.fn()} onSkip={vi.fn()} />);
     expect(container.querySelector('.ask-approval-title')?.textContent).toBe('Create Digest');
-    expect(screen.getByText('Monday, Tuesday, Wednesday, Thursday, Friday at 18:30 GMT+9')).toBeTruthy();
+    expect(container.querySelector('.ask-approval-when .sr-only')?.textContent).toBe('Monday, Tuesday, Wednesday, Thursday, Friday at ');
+    expect(container.querySelector('.ask-approval-clock')?.textContent).toMatch(/^18:30/);
     expect([...container.querySelectorAll('.ask-approval-week > [data-on]')].map((day) => day.textContent)).toEqual(['M', 'T', 'W', 'T', 'F']);
     const trust = screen.getByText('Trust').closest('.ask-approval-fact');
     expect(trust?.getAttribute('data-tone')).toBe('warn');
-    expect(screen.getByText('First run today · in 3h52m')).toBeTruthy();
+    // Plain words after the time, not a chip.
+    expect(screen.getByText('First run today, in 3h52m').className).toBe('ask-approval-next');
     expect(screen.getByText('Summarize.')).toBeTruthy();
     expect(screen.getByText('This conversation read outside content')).toBeTruthy();
   });

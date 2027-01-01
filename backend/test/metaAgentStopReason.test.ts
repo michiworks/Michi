@@ -49,6 +49,7 @@ describe('Meta agent stop reasons', () => {
     for (const error of [
       'stream disconnected before completion: failed to load AWS credentials: AWS credential export command exited with exit status: 1',
       'AWS credential export command exited with exit status: 1',
+      'API Error: Could not load AWS credentials · Could not load credentials from any providers. Check or refresh your AWS credentials and try again.',
       'AWS credentials unavailable. Refresh your credentials in your terminal, then retry.',
     ]) {
       assert.deepEqual(classify(error, 'codex'), { reason: 'signed-out', message: 'Codex could not load AWS credentials' });

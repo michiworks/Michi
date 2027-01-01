@@ -319,9 +319,8 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 
 .agent-line-payload {
   margin: 4px 0 8px;
-  border: 1px solid var(--term-line);
   border-radius: var(--ui-radius);
-  background: var(--term-bg-deep, var(--term-surface));
+  background: var(--ui-ground);
   color: var(--term-mid);
   font: 400 var(--fs-md)/18px var(--font-mono);
 }
@@ -329,8 +328,7 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 7px 6px 7px 10px;
-  border-bottom: 1px solid var(--term-line);
+  padding: 8px 6px 4px 12px;
 }
 .agent-line-payload__cmd code {
   flex: 1;
@@ -348,7 +346,7 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 .agent-line-payload__prompt { flex: none; color: var(--term-muted); }
 .agent-line-payload__out {
   margin: 0;
-  padding: 8px 10px;
+  padding: 6px 12px;
   font-family: inherit;
   font-size: inherit;
   line-height: inherit;
@@ -362,14 +360,12 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 }
 .agent-line-payload__marker[data-cleared] { color: var(--term-accent-text); }
 .agent-line-payload__out:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
-.agent-line-payload__raw { border-top: 1px solid var(--term-line); }
-.agent-line-payload__wait { padding: 8px 10px; color: var(--term-muted); font-family: var(--ui-font); }
+.agent-line-payload__wait { padding: 6px 12px; color: var(--term-muted); font-family: var(--ui-font); }
 .agent-line-payload__foot {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 4px 3px 10px;
-  border-top: 1px solid var(--term-line);
+  padding: 3px 4px 5px 12px;
   color: var(--term-muted);
   font: 400 var(--fs-md)/18px var(--ui-font);
   font-variant-numeric: tabular-nums;

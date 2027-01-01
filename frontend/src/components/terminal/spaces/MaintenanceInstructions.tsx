@@ -22,7 +22,7 @@ export function MaintenanceInstructions({ maintenance }: { maintenance: PageMain
   const dirty = text.trim() !== savedText;
   if (!maintenance.value?.config) return null;
   return (
-    <form aria-label="Workspace instructions" style={{ borderTop: '1px solid var(--term-line)', marginTop: 12, paddingTop: 12 }} onSubmit={(event) => {
+    <form aria-label="Workspace instructions" style={{ marginTop: 24 }} onSubmit={(event) => {
       event.preventDefault();
       void maintenance.saveInstructions(text).then(() => setSaved(true), () => undefined);
     }}>

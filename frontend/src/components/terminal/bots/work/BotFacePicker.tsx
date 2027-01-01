@@ -1,11 +1,8 @@
 import React from 'react';
-import { BOT_HUES, type FaceIdentity } from 'michi-shared';
+import { BOT_HUES, BOT_HUE_NAMES, type FaceIdentity } from 'michi-shared';
 import { HoverTip } from '../../../ui/Popover';
 import { ShuffleIcon } from '../../icons';
 import { BotFace } from './BotFace';
-
-/** What the five hues look like, in every palette (tokens.ts BOT_HUES). */
-const HUE_NAMES = ['Violet', 'Blue', 'Green', 'Sand', 'Pink'];
 
 /**
  * Six faces, six more, five hues. Two native radio groups: Tab goes from the
@@ -40,7 +37,7 @@ export function BotFacePicker({ faces, seed, hue, onFace, onShuffle, onHue }: {
       <div role="radiogroup" aria-label="Color" className="bot-faces__group">
         {Array.from({ length: BOT_HUES }, (_, i) => (
           <label key={i} className="bot-faces__hue" data-hue={i}>
-            <input type="radio" name={`${id}-hue`} aria-label={HUE_NAMES[i]} checked={i === hue} onChange={() => onHue(i)} />
+            <input type="radio" name={`${id}-hue`} aria-label={BOT_HUE_NAMES[i]} checked={i === hue} onChange={() => onHue(i)} />
             <span className="bot-faces__swatch" />
           </label>
         ))}

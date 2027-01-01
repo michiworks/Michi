@@ -137,10 +137,10 @@ afterEach(() => {
 describe('MultiModelRunCard: the plan', () => {
   it('gives each model a seat that picks it, with its context tag and Remove beside it, then the flow and the footer', () => {
     const { card } = renderCard(run(view()));
-    // The kind is the card's name, not a label; the dot before the title says it waits.
+    // The kind is the card's name, not a label; the whole card waits, so no dot stands before its title.
     expect(card.getAttribute('aria-label')).toBe('Multi-model plan Memory extraction timing, needs you');
     expect(card.querySelector('.mm-title')?.textContent).toBe('Memory extraction timing');
-    expect(card.querySelector('.seat-ground__head > .mm-head-mark')?.getAttribute('data-mark')).toBe('waiting');
+    expect(card.querySelector('.seat-ground__head')!.firstElementChild!.className).toBe('mm-title');
     expect(card.textContent).not.toContain('branches start together');
     const rows = within(card).getAllByTestId('mm-plan-row');
     expect(rows.map((row) => [row.querySelector('.seat__title')?.textContent, row.querySelector('.seat__sub')?.textContent])).toEqual([['Codex', 'GPT-6.1 Sol'], ['Kiro', 'Fable 5.1'], ['Pi', 'Gemini 4 Argon']]);

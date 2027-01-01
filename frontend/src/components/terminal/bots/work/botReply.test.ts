@@ -27,6 +27,14 @@ describe('botCards', () => {
     expect(cards.map((card) => (card.kind === 'task' ? card.task.taskId : card.jobId))).toEqual(['home', 'norway', 'j1']);
   });
 
+  it('shows the task it stopped and the routine it changed, and nothing for a change the person declined', () => {
+    const cards = botCards([
+      tool('1', 'stop_task', home), tool('2', 'change_routine', { jobId: 'j1', name: 'Morning fares', state: 'paused' }),
+      tool('3', 'change_routine', { status: 'declined', next: 'Nothing was changed.' }),
+    ], 'n');
+    expect(cards.map((card) => (card.kind === 'task' ? card.task.taskId : card.jobId))).toEqual(['home', 'j1']);
+  });
+
   it('draws nothing for a call that runs, failed or is another tool', () => {
     expect(botCards([
       tool('1', 'open_task', home, { status: 'running' }), tool('2', 'open_task', home, { status: 'failed' }),

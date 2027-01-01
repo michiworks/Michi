@@ -466,7 +466,7 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
 
             {/* Add bar (paste URL / text) */}
             {adding && (
-              <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--term-line)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ padding: '0 12px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <textarea
                   className="ui-input"
                   autoFocus

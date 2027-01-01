@@ -7,6 +7,7 @@ import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "./artifactToolNames"
 import type { AgentRunToolName } from './runToolBridge';
 import { PAGE_TOOL_NAMES } from './pageToolNames';
 import { scriptWorkflowsFeature } from '../services/workflows/featureGate';
+import { botModeFeature } from '../services/bots/featureGate';
 import { customAgentsFeature } from '../services/customAgentsFeatureGate';
 import { STEPS_TOOL, STEP_STATUSES, stepsFeature } from './stepsTool';
 import { SHOW_TO_USER_MAX_CHARS } from './showToUser';
@@ -80,6 +81,7 @@ export type BuiltinToolName = "open_url"
     | "edit_skill"
     | "save_workflow"
     | "edit_custom_agent"
+    | "edit_bot"
     | "michi_docs"
     | "michi_skills"
     | "list_workflows"
@@ -642,6 +644,25 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
         } },
     },
     {
+        name: "edit_bot",
+        description: "List the user's Bots, or create, update, archive or restore one, when the user asks. A Bot's name, face, color and model change at once; what it looks after (charter), where it works, creating, archiving and restoring each need the user's yes on a card. Update takes only the fields to change. A Bot's permissions are changed only by the user, in Bots. Its routines are not here. Available only while Bots are on, in a user-sent turn of a non-temporary conversation.",
+        parameters: { object: {
+            action: f("string", { enum: ["list", "create", "update", "archive", "restore"] }),
+            bot: f("string", { optional: true, description: "The Bot's name or id. In a Bot's own conversation it is that Bot when left out." }),
+            fields: f({ object: {
+                name: f("string", { optional: true, description: "Required to create." }),
+                charter: f("string", { optional: true, description: "What it looks after, whole, in the user's words." }),
+                where: f({ array: "string" }, { optional: true, description: "The projects it works in, by name or id, or a folder in one as project/folder; an empty list is every project." }),
+                runtime: f("string", { optional: true, description: "Runtime id; the one it has when left out." }),
+                provider: f("string", { optional: true, description: "Provider id, only for a runtime with several." }),
+                model: f("string", { optional: true, description: "Model id or name; an unknown one is answered with those there are." }),
+                effort: f("string", { optional: true, description: "Reasoning effort of the model." }),
+                face: f("string", { optional: true, description: "Any few words: they draw a new face." }),
+                color: f("string", { optional: true, enum: ["violet", "blue", "green", "sand", "pink"] }),
+            } }, { optional: true, description: "For create and update." }),
+        } },
+    },
+    {
         name: "manage_threads",
         description: "Manage threads in this conversation's own workspace through an open Michi window. Use thread ids from list_threads (not node ids). Rename, pin, unpin, archive, unarchive, move to Trash or restore from Trash; workspace supports rename, pin and unpin. Trash always asks the user on a single-use card, and so does every change after this turn read outside content. Cannot archive or trash this turn's thread. Archived threads are read-only until unarchived. Only ordinary, non-temporary user-sent chat turns; no Agent Runs. The window must take the command within 30 seconds.",
         parameters: { object: {
@@ -1176,7 +1197,7 @@ export const CHAT_ONLY_BUILTIN_TOOLS: ReadonlySet<BuiltinToolName> = new Set<Bui
     "send_to_thread",
     "read_settings", "update_settings",
     "update_workspace_instructions",
-    "update_user_instructions", "edit_skill", "edit_custom_agent", "save_workflow",
+    "update_user_instructions", "edit_skill", "edit_custom_agent", "edit_bot", "save_workflow",
     "manage_threads",
     "show_to_user",
     STEPS_TOOL,
@@ -1335,6 +1356,8 @@ export function listEnabledBuiltinTools(): readonly BuiltinTool[] {
     const scripts = scriptWorkflowsFeature.isEnabled();
     // Settings › Experimental › Agent Runs, read at call time like Workflows.
     const customAgents = customAgentsFeature.isEnabled();
+    // Settings › Experimental › Bots.
+    const bots = botModeFeature.isEnabled();
     // Settings › Experimental › Steps for longer work.
     const steps = stepsFeature.isEnabled();
     // fetch_content follows web_search: the same deployment gate, then the same per-user setting in piTools.
@@ -1344,6 +1367,7 @@ export function listEnabledBuiltinTools(): readonly BuiltinTool[] {
         && (multiModel || !isMultiModelToolName(tool.name))
         && (scripts || (tool.name !== "list_workflows" && tool.name !== "save_workflow"))
         && (customAgents || tool.name !== "edit_custom_agent")
+        && (bots || tool.name !== "edit_bot")
         && (steps || tool.name !== STEPS_TOOL));
     if (!scripts) return enabled;
     return [...enabled.map((tool) => SCRIPT_RUN_PANE_TOOLS.get(tool.name) ?? tool), PROPOSE_WORKFLOW, RUN_WORKFLOW];

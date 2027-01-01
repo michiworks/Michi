@@ -41,21 +41,36 @@ export function ApprovalFact({ fact }: { fact: UserInputApprovalFact }) {
   );
 }
 
-/** The week strip: each day lit or not, the time, the zone; read as one sentence. */
-function WeekStrip({ week }: { week: NonNullable<UserInputApproval['week']> }) {
-  const on = new Set(week.days);
-  const spoken = `${WEEK_ORDER.filter((day) => on.has(day)).map((day) => DAY_NAME[day]).join(', ')} at ${week.time}${week.zone ? ` ${week.zone}` : ''}`;
+/** This computer's zone as an approval names one ("GMT+9"). */
+function ownZone(): string | undefined {
+  return new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts().find((part) => part.type === 'timeZoneName')?.value;
+}
+
+/** The days a weekly time runs on, each lit or not. */
+function WeekStrip({ days }: { days: ReadonlySet<number> }) {
   return (
-    <span className="ask-approval-when">
-      <span className="ask-approval-week" aria-hidden>
-        {WEEK_ORDER.map((day) => <span key={day} data-on={on.has(day) ? '' : undefined}>{DAY_LETTER[day]}</span>)}
-      </span>
-      <span className="ask-approval-clock" aria-hidden>
-        {week.time}
-        {week.zone && <small>{week.zone}</small>}
-      </span>
-      <span className="sr-only">{spoken}</span>
+    <span className="ask-approval-week" aria-hidden>
+      {WEEK_ORDER.map((day) => <span key={day} data-on={days.has(day) ? '' : undefined}>{DAY_LETTER[day]}</span>)}
     </span>
+  );
+}
+
+/** When it runs: the schedule in large, its zone where it is not this computer's, then the first run. */
+function WhenRow({ week, schedule, next }: { week?: UserInputApproval['week']; schedule?: UserInputApprovalFact; next?: UserInputApprovalFact }) {
+  const days = new Set(week?.days);
+  const daily = days.size === WEEK_ORDER.length;
+  const clock = week ? `${daily ? 'Every day ' : ''}${week.time}` : schedule?.strong ?? schedule?.text;
+  const named = week ? week.zone : schedule?.strong && schedule.text;
+  const zone = named === ownZone() ? undefined : named;
+  return (
+    <div className="ask-approval-when">
+      {week && !daily && <>
+        <WeekStrip days={days} />
+        <span className="sr-only">{WEEK_ORDER.filter((day) => days.has(day)).map((day) => DAY_NAME[day]).join(', ')} at </span>
+      </>}
+      <span className="ask-approval-clock">{clock}{zone && <small> {zone}</small>}</span>
+      {next && <span className="ask-approval-next">{next.text}</span>}
+    </div>
   );
 }
 
@@ -69,21 +84,20 @@ export function ApprovalTitle({ approval }: { approval: UserInputApproval }) {
 }
 
 /**
- * An approval drawn from its presentation, under its title: the week strip with when it next happens, the other facts as chips,
+ * An approval drawn from its presentation, under its title: when it runs, the other facts as chips,
  * and the long text approved (a prompt, a call's arguments) under them.
  */
 export function ApprovalBody({ approval, folded }: { approval: UserInputApproval; folded: React.ReactNode }) {
   const facts = approval.facts ?? [];
-  const next = approval.week ? facts.filter((fact) => fact.icon === 'next') : [];
-  const chips = facts.filter((fact) => !next.includes(fact));
+  const at = facts.findIndex((fact) => fact.icon === 'next');
+  const next = facts[at];
+  // A schedule the strip cannot draw stands right before its first run (shared UserInputApproval.facts).
+  const schedule = !approval.week && facts[at - 1]?.icon === 'schedule' ? facts[at - 1] : undefined;
+  const timed = !!(approval.week || schedule);
+  const chips = timed ? facts.filter((fact) => fact !== next && fact !== schedule) : facts;
   return (
     <>
-      {approval.week && (
-        <div className="ask-approval-row">
-          <WeekStrip week={approval.week} />
-          {next.map((fact, i) => <ApprovalFact key={i} fact={fact} />)}
-        </div>
-      )}
+      {timed && <WhenRow week={approval.week} schedule={schedule} next={next} />}
       {chips.length > 0 && <div className="ask-approval-facts">{chips.map((fact, i) => <ApprovalFact key={i} fact={fact} />)}</div>}
       {approval.body && <div className={`ask-approval-text${approval.body.code ? ' is-code' : ''}`}>{folded}</div>}
     </>

@@ -1118,12 +1118,10 @@ export class CodexRuntime implements AgentRuntime {
   }
 
   private buildDeveloperInstructions(enableFollowUps: boolean, owner: RuntimeSessionOwner, toolProfile?: RuntimeToolProfile | null): string {
-    // A Run worker gets its task from the host's bootstrap and reports through its tools, not a chat's reply metadata.
-    if (ownerMode(owner) === 'headless') return this.host.prompt.headlessSystemPrompt?.() ?? '';
     const assistant = this.host.profile.isRestricted(toolProfile) || toolProfile?.assistant === true;
     // A restricted session gets the host's short tool note for its profile.
-    return this.host.prompt.stableSystemPrompt(CODEX_METADATA_OUTPUT_MODE, enableFollowUps, false, assistant, toolProfile ?? undefined)
-      + (assistant ? '' : this.hostText?.turnMetadataInstruction?.('sentinel', enableFollowUps) ?? '');
+    return this.host.prompt.stableSystemPrompt(owner, CODEX_METADATA_OUTPUT_MODE, enableFollowUps, false, assistant, toolProfile ?? undefined)
+      + (assistant || ownerMode(owner) === 'headless' ? '' : this.hostText?.turnMetadataInstruction?.('sentinel', enableFollowUps) ?? '');
   }
 
   private buildThreadConfig(slotId: string, session: CodexSession): Record<string, unknown> {

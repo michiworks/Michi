@@ -65,10 +65,11 @@ describe('DelegationPolicyCard', () => {
     const onDiscard = vi.fn();
     render(card({ onConfirm, onDiscard }));
     const root = screen.getByTestId('delegation-policy-card');
-    // "Needs you" is the yellow dot before the title, and is spoken.
+    // "Needs you" is spoken, not drawn.
     expect(root.getAttribute('aria-label')).toBe('Delegation policy for this workspace, needs you');
     expect(root.querySelector('.title')?.textContent).toBe('Delegation · This workspace');
     expect(root.querySelector('.seat-ground__head')!.firstElementChild!.textContent).toBe('Needs you');
+    expect(root.querySelector('.seat-ground__head svg')).toBeNull();
     expect(root.querySelector('.run-chip')).toBeNull();
     expect(root.querySelector('.gmeta')).toBeNull();
     // Each rule is a seat: the model's avatar, the task, then where it goes and what it may do.

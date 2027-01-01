@@ -17,7 +17,10 @@ import { LoadAgentRunHistory } from './agentRuns/useConversationAgentRuns';
 import { TOPBAR_TIP_DELAY_MS } from './TopbarIconButton';
 import type { PaneItemKind } from '../../state/paneItems';
 import { TemporaryChatGlyph } from './TemporaryChat';
-import { CloseIcon, LockIcon, MaximizeIcon, WarningIcon } from './icons';
+import { isPaneItemKind, PaneKindIcon } from './paneKindIcon';
+import { FileFolder, FileMenuFoot, FileNotice, FileSourceToggle, fileMenuSections } from './FileBarParts';
+import type { FilePaneBar } from './filePaneBar';
+import { CloseIcon, LockIcon, MaximizeIcon, MoreIcon, WarningIcon } from './icons';
 
 const PANE_DRAG_MIME = 'application/x-michi-pane-id';
 // The caption's controls share one height (the icon buttons are square), so
@@ -57,6 +60,8 @@ interface Props {
   onZoom?: (id: string) => void;
   /** Controls of the pane's own after its title (a chat's Review toggle). */
   extra?: React.ReactNode;
+  /** What an open File pane says of itself: its folder, what happened to it, Source and its ⋯ menu. */
+  file?: FilePaneBar;
 }
 
 export default function PaneCaption({
@@ -82,6 +87,7 @@ export default function PaneCaption({
   canZoom = false,
   onZoom,
   extra,
+  file,
 }: Props) {
   const commandKey = useCommandKey();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -94,25 +100,9 @@ export default function PaneCaption({
   const zoomable = !!onZoom && canZoom;
   const zoom = () => { if (zoomable) onZoom?.(nodeId); };
 
-  const kindGlyph = kind === 'launcher' ? '+'
-    : kind === 'files' ? '▱'
-    : kind === 'review' ? '±'
-    : kind === 'file' ? '▤'
-    : kind === 'diff' ? '±'
-    : kind === 'terminal' ? '>_'
-    : kind === 'browser' ? '◎'
-    : null;
-  const dotColor = kind === 'file' || kind === 'files' || kind === 'browser' || kind === 'launcher'
-    ? 'var(--term-accent)'
-    : kind === 'diff' || kind === 'review' || kind === 'terminal'
-      ? 'var(--term-digest)'
-      : dotColorFor(streaming, error, focused);
-
   // Entrance animation for the Dot when the pane is newly opened in background.
   // isNew overrides to accent color with a one-shot spring scale animation.
   const dotStyle: React.CSSProperties = isNew
-    && kind !== 'file' && kind !== 'files' && kind !== 'browser' && kind !== 'launcher'
-    && kind !== 'diff' && kind !== 'review' && kind !== 'terminal'
     ? { animation: 'pane-entrance-dot var(--t-slow) cubic-bezier(.34, 1.56, .64, 1) forwards' }
     : {};
 
@@ -134,6 +124,7 @@ export default function PaneCaption({
           zoom();
         }}
         data-context-target=""
+        data-removed={file?.notice === 'removed' || undefined}
         data-focused={focused || undefined}
         data-focus-instant={focusChange.instant || undefined}
         // Hover and keyboard focus show the ⤢ and × (.t-reveal) and light the
@@ -160,10 +151,8 @@ export default function PaneCaption({
           WebkitAppRegion: 'no-drag',
         } as React.CSSProperties}
       >
-        {agentRun ? <AgentFace seed={agentRun} size={18} mood={streaming ? 'working' : error ? 'failed' : 'idle'} /> : <Dot color={dotColor} size={6} pulse={streaming} extraStyle={{ ...dotStyle, transition: statusChange.instant ? 'none' : 'background-color var(--t-brief) var(--t-ease), box-shadow var(--t-brief) var(--t-ease)' }} />}
-        {kindGlyph ? (
-          <span aria-hidden style={{ color: dotColor, fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-sm)', fontWeight: 700, flexShrink: 0 }}>{kindGlyph}</span>
-        ) : null}
+        {isPaneItemKind(kind) ? <PaneKindIcon kind={kind} fileName={file?.name ?? title} />
+          : agentRun ? <AgentFace seed={agentRun} size={18} mood={streaming ? 'working' : error ? 'failed' : 'idle'} /> : <Dot color={dotColorFor(streaming, error, focused)} size={6} pulse={streaming} extraStyle={{ ...dotStyle, transition: statusChange.instant ? 'none' : 'background-color var(--t-brief) var(--t-ease), box-shadow var(--t-brief) var(--t-ease)' }} />}
         {temporary && <TemporaryChatGlyph size={14} />}
         {/* 14px semibold (index.css .pane-caption__title); the marks beside it keep the caption's size. */}
         <span
@@ -178,6 +167,11 @@ export default function PaneCaption({
         >
           <LabelSwap k={titlePhase} layerStyle={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</LabelSwap>
         </span>
+        {file && <>
+          <FileFolder folder={file.folder} path={file.path} />
+          <FileNotice bar={file} />
+          {file.source && <FileSourceToggle on="caption" source={file.source} />}
+        </>}
         <AnimatePresence key={`work-${workChange.key}`} initial={false}>
           {hasWork && (
             <BackgroundWorkBadge key={nodeId} nodeId={nodeId} work={backgroundWork} titleSpins={streaming} />
@@ -189,6 +183,23 @@ export default function PaneCaption({
             <WarningIcon size="sm" data-testid="pane-caption-error" style={{ color: 'var(--term-danger)', flexShrink: 0 }} />
           </GlyphSlot>
         )}</AnimatePresence>
+        {file && (
+          <button
+            type="button"
+            aria-label={`Actions for ${title}`}
+            aria-haspopup="menu"
+            aria-expanded={!!menu}
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              setMenu((open) => (open ? null : { x: rect.left, y: rect.bottom + 4 }));
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="pane-caption-icon pane-caption-more t-reveal"
+          >
+            <MoreIcon />
+          </button>
+        )}
         {zoomable && (
           <HoverTip label="Zoom pane" kbd={commandKey('pane.zoom')}>
             <button
@@ -249,7 +260,9 @@ export default function PaneCaption({
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
+          foot={file && <FileMenuFoot bar={file} />}
           sections={[
+            ...fileMenuSections(file),
             {
               items: [
                 ...(onZoom ? [{

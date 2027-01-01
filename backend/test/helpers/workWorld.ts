@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { WORK_TOOL, type WorkTaskDto } from 'michi-shared';
 import { botCallerForSession, runBotTool } from '../../src/agents/botTools';
 import { chatHub } from '../../src/agents/chatHub';
+import type { HostApprovalRequest, HostApprovalResult } from '../../src/agents/hostApproval';
 import { createThreadReplyWakeSource } from '../../src/services/wakes/threadReplyWakeSource';
 import { clearAllSessions, registerSession } from '../../src/agents/sessionRegistry';
 import type { AgentSession, AgentTurnInput } from '../../src/agents/types';
@@ -50,6 +51,9 @@ export function workWorld() {
     failSession: false,
     /** Michi will carry a failed turn on by itself. */
     carriesOn: false,
+    /** The approval cards shown, and how the person answers the next ones. */
+    cards: [] as HostApprovalRequest[],
+    answerCard: (async () => ({ approved: true })) as (card: HostApprovalRequest) => Promise<HostApprovalResult>,
     /** An act's own failed assertion, which the turn only sees as an error. */
     broken: [] as unknown[],
     next(nodeId: string, ...acts: Act[]) { world.acts.set(nodeId, [...(world.acts.get(nodeId) ?? []), ...acts]); },
@@ -104,7 +108,9 @@ export function workWorld() {
           nodeId, text, turnId, stopped, header: input?.instructionsContext ?? '', attachments: (input as { attachments?: unknown } | undefined)?.attachments,
           emit(event) { queue.push(event); wake(); },
           async tool(name, args = {}) {
-            const result = await runBotTool(name, botCallerForSession({ nodeId, ownerUserId: 'alice', turnId }), args, { toolCallId: `${turnId}-${++calls}` });
+            const result = await runBotTool(name, botCallerForSession({ nodeId, ownerUserId: 'alice', turnId }), args, {
+              toolCallId: `${turnId}-${++calls}`, approve: async card => { world.cards.push(card); return world.answerCard(card); },
+            });
             const said = result.content[0]!.text;
             if (result.isError) throw new Error(said);
             try { return JSON.parse(said); } catch { return said; }
@@ -158,6 +164,7 @@ export function workWorld() {
   });
   botFixtures();
   beforeEach(() => {
+    world.cards.length = 0; world.answerCard = async () => ({ approved: true });
     world.turns.length = 0; world.acts.clear(); world.steered.length = 0; world.undeliverable.length = 0; world.canSteer = true; world.failSession = false; world.carriesOn = false; world.broken.length = 0;
     sessions.clear();
     botModeFeature.apply({ enableBotMode: true });

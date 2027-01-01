@@ -15,7 +15,6 @@
 
 .artifacts-search {
   padding: 8px 12px;
-  border-bottom: 1px solid var(--term-line);
 }
 .artifacts-body[data-phone] .artifacts-search {
   padding: 10px 14px;

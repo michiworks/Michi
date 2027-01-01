@@ -9,7 +9,6 @@
   color: var(--term-muted);
   font-weight: 400;
 }
-.dp-wait { display: grid; flex: none; place-items: center; color: var(--term-waiting); }
 .dp-card .gmeta { color: var(--term-muted); font: 400 var(--fs-md)/18px var(--ui-font); }
 .seat-ground__head > .gmeta { flex: none; margin-left: auto; }
 .dp-card .dp-stale { margin: -4px 4px 10px; color: var(--term-waiting-text); }

@@ -47,17 +47,17 @@
 .space-outline__section-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .space-outline__count { margin-left: auto; color: var(--term-accent-text); font: 500 var(--fs-xs)/1 var(--font-mono); }
 .space-outline .space-outline__add { color: var(--term-muted); }
-.space-outline__rule { margin: 10px 0; border: 0; border-top: 1px solid var(--term-line); }
+.space-outline__rule { height: 0; margin: 10px 0; border: 0; }
 .space-outline__note { padding: 4px 16px 8px; color: var(--term-muted); font-size: var(--fs-sm); }
 
-/* Page controls sit on the document surface, separated by a fine rule. */
-.space-panel { display: grid; gap: 20px; padding: 20px 0; border: 0; border-top: 1px solid var(--term-line); background: transparent; }
+/* Page controls sit on the document surface, set apart by room. */
+.space-panel { display: grid; gap: 20px; padding: 20px 0; background: transparent; }
 .space-panel__head { display: flex; align-items: center; justify-content: space-between; }
 :where(.space-panel) :where(button:not(.michi-doc-link-btn):not(.page-change-link):not(.branches-directory__item):not(.row-kebab *):not(.component-catalog__preview *)) {
-  height: 26px; padding: 0 10px; border: 1px solid var(--term-line-s); border-radius: var(--ui-radius);
-  background: transparent; color: var(--term-fg); font: 500 var(--fs-sm)/1 var(--ui-font); cursor: pointer;
+  height: 26px; padding: 0 10px; border: 0; border-radius: var(--ui-radius);
+  background: var(--ui-fill); color: var(--term-fg); font: 500 var(--fs-sm)/1 var(--ui-font); cursor: pointer;
 }
-:where(.space-panel) :where(button:not(.michi-doc-link-btn):not(.page-change-link):not(.branches-directory__item):not(.row-kebab *):not(.component-catalog__preview *)):hover:not(:disabled) { background: var(--term-alt); }
+:where(.space-panel) :where(button:not(.michi-doc-link-btn):not(.page-change-link):not(.branches-directory__item):not(.row-kebab *):not(.component-catalog__preview *)):hover:not(:disabled) { background: var(--ui-fill-hover); }
 .space-panel button:disabled { opacity: .5; cursor: not-allowed; }
 .space-panel details > summary { cursor: pointer; color: var(--term-mid); font-size: var(--fs-sm); }
 
@@ -116,7 +116,7 @@
 .page-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; color: var(--term-fg); }
 .page-pane-header {
   display: flex; align-items: center; gap: 8px; height: 34px; flex: none; padding: 0 8px 0 16px;
-  border-bottom: 1px solid var(--term-line); background: var(--term-pane-bg, var(--term-surface)); font-size: var(--fs-sm); color: var(--term-muted);
+  background: var(--term-pane-bg, var(--term-surface)); font-size: var(--fs-sm); color: var(--term-muted);
 }
 .page-pane-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .page-pane-heading strong { color: var(--term-fg); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -131,7 +131,7 @@
 
 /* ── Spaces list (the Workspaces table's form) ────────────────── */
 .spaces-toolbar select {
-  height: 30px; padding: 0 10px; border: 1px solid var(--term-line); border-radius: var(--ui-radius);
-  background: var(--term-surface); color: var(--term-fg); font: inherit; font-size: var(--fs-md);
+  height: 30px; padding: 0 10px; border: 0; border-radius: var(--ui-radius);
+  background: var(--ui-fill); color: var(--term-fg); font: inherit; font-size: var(--fs-md);
 }
 .spaces-error { color: var(--term-danger-text); }

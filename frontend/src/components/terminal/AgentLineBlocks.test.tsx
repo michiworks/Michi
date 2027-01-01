@@ -295,7 +295,7 @@ describe('line chrome · failure and recovery', () => {
       ],
     };
     const { container, getByRole } = render(
-      <MessageBlock m={m} index={0} isDark={false} copyText={() => ''} showThoughts density="compact" />,
+      <MessageBlock m={m} index={0} copyText={() => ''} showThoughts density="compact" />,
     );
     // The finished turn's work is folded; its row already counts the recovery.
     const fold = getByRole('button', { name: /Worked for/ });
@@ -438,7 +438,7 @@ describe('line chrome · thinking', () => {
       ],
     };
     const { container } = render(
-      <MessageBlock m={m} index={0} isDark={false} copyText={() => ''} showThoughts density="compact" />,
+      <MessageBlock m={m} index={0} copyText={() => ''} showThoughts density="compact" />,
     );
     const block = container.querySelector<HTMLElement>('[data-agent-block]')!;
     expect(shownLead(block)).toBe('Read TPane.tsx, then merged origin/dev');
@@ -828,7 +828,7 @@ describe('StreamActivityIndicator · line chrome', () => {
       ],
     };
     const { container } = render(
-      <MessageBlock m={m} index={0} isDark={false} copyText={() => ''} showThoughts density="compact" hideActions />,
+      <MessageBlock m={m} index={0} copyText={() => ''} showThoughts density="compact" hideActions />,
     );
     const group = container.querySelector<HTMLElement>('.agent-line-group')!;
     expect(header(group).hasAttribute('data-live')).toBe(true);

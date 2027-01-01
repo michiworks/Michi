@@ -7,7 +7,7 @@ const message: ChatMessage = { id: 'question', role: 'user', text: 'Original que
 function setup(hasLaterMessages = true) {
   const onRetry = vi.fn();
   const view = render(<MessageBlock
-    m={message} index={0} isDark={false} showThoughts={false} density="comfortable" copyText={() => ''}
+    m={message} index={0} showThoughts={false} density="comfortable" copyText={() => ''}
     hasLaterMessages={hasLaterMessages} onRetry={onRetry}
   />);
   const retry = screen.getByRole('button', { name: /^Retry this turn:/ });
@@ -49,7 +49,7 @@ describe('while a turn runs on the conversation', () => {
   it('an open edit keeps its text and cannot Resend, and says why', () => {
     const onEditSave = vi.fn();
     const props = {
-      m: message, index: 0, isDark: false, showThoughts: false, density: 'comfortable' as const, copyText: () => '',
+      m: message, index: 0, showThoughts: false, density: 'comfortable' as const, copyText: () => '',
       editing: true, onEditSave, onEditCancel: vi.fn(),
     };
     const view = render(<MessageBlock {...props} />);
@@ -74,7 +74,7 @@ describe('while a turn runs on the conversation', () => {
   it('an open Retry confirmation cannot run, and says why', () => {
     const onRetry = vi.fn();
     const props = {
-      m: message, index: 0, isDark: false, showThoughts: false, density: 'comfortable' as const, copyText: () => '',
+      m: message, index: 0, showThoughts: false, density: 'comfortable' as const, copyText: () => '',
       hasLaterMessages: true, onRetry,
     };
     const view = render(<MessageBlock {...props} />);

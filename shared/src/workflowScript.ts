@@ -56,8 +56,6 @@ export interface WorkflowTemplateSummaryV1 {
   shadowedBy?: WorkflowScriptSource;
   /** What Settings › Workflows draws, read from meta without running the script; absent when meta is not a plain literal. */
   shape?: WorkflowTemplateShapeV1;
-  /** The latest run of this template (scriptPlan.template) that ended, in the listed workspace; runs still going are left out. */
-  lastRun?: WorkflowTemplateLastRunV1;
 }
 
 /**
@@ -78,19 +76,6 @@ export interface WorkflowTemplateShapeV1 {
   limits?: WorkflowScriptLimitsV1;
   /** meta.args names, in order. */
   args: string[];
-}
-
-/** One ended run of a template: how it ended and how each of its steps did. */
-export interface WorkflowTemplateLastRunV1 {
-  runId: string;
-  workspaceId: string | null;
-  /** The chat it ran in. */
-  nodeId: string | null;
-  status: 'completed' | 'failed' | 'cancelled';
-  startedAt: number;
-  endedAt: number;
-  /** The run's own steps, in order: their title, status and how many agents ran under them. */
-  phases: Array<{ title: string; status: 'completed' | 'failed' | 'cancelled' | 'skipped' | 'pending'; agents: number }>;
 }
 
 /** GET /workflows/:source/:name: a template with its script. */

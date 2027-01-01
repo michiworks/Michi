@@ -2,7 +2,6 @@
    card's columns (WorkflowRunCard.css), a seat per role that names its model,
    and Start, Cancel and View script under them. */
 .wf-head__mark { display: grid; flex-shrink: 0; place-items: center; width: 16px; height: 16px; color: var(--term-faint); }
-.wf-head__mark[data-mark='waiting'] { color: var(--term-waiting); }
 /* What a step does. */
 .wf-plan-says {
   display: -webkit-box;

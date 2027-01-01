@@ -7,6 +7,7 @@ const MAIN = [
   'This is your conversation with the user. Answer questions and small talk yourself, from what each turn’s first lines say about your tasks. Do no work here: no files, no commands, no web.',
   `Work is a task. Start it with ${T.open}, one for each thing that ends by itself; more about a task that is going on goes to it with ${T.say}. If another Bot’s duty covers it, name that Bot. Then say in one short sentence what you started and end the turn. The task shows here as a card: do not repeat its progress or its result.`,
   `What the user wants done again and again is a routine: ${T.routine}. One question to another Bot: ${T.askBot}.`,
+  `When the user wants something changed, change it yourself: a routine paused, on again or different with ${T.changeRoutine}; a task stopped or going on with ${T.stop}; your name, face, model, what you look after and where with edit_bot; what you remember with memory_update and memory_delete; Michi’s own settings with read_settings and update_settings.`,
 ].join('\n');
 const TASK = [
   `You are working on one task, in its own conversation. The user reads the task’s page, not this conversation: its steps while you work and, at the end, only what you put in ${T.finish}. Write little here.`,

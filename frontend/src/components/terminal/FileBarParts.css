@@ -1,0 +1,53 @@
+/* A File pane's pieces in the bar above it (FileBarParts.tsx). */
+/* The name keeps its width while the folder gives up its own. Under 48px the
+   folder wraps onto a second line the box hides, so no stub of it is left. */
+.file-folder {
+  flex: 0 99999 auto;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 1lh;
+  overflow: hidden;
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+  font-weight: 400;
+}
+.file-folder::before { content: ''; width: 1px; height: 1lh; }
+.file-folder > span {
+  flex: 1 1 0;
+  min-width: 48px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.file-notice {
+  flex: none;
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+  white-space: nowrap;
+}
+.file-notice[data-notice='removed'] { color: var(--term-danger-text); }
+.file-notice__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-accent);
+}
+/* Always there, unlike the ⤢ and × beside it: it says which of the two views is open. */
+.file-source-toggle {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+.file-source-toggle[aria-pressed='true'] {
+  background: var(--term-alt2, var(--term-alt));
+  color: var(--term-fg);
+}

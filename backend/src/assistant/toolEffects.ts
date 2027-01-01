@@ -59,10 +59,10 @@ const ENTRIES: readonly Entry[] = [
     'list_pages', 'read_page', 'preview_page', 'read_database', 'read_home', 'list_page_components', 'read_page_component', 'list_tasks',
   ]),
   ...of('michi_write', 'work', [
-    'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'save_workflow', 'manage_threads', 'edit_page', 'create_page', 'create_database', 'configure_database', 'edit_database', 'edit_home',
+    'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'edit_bot', 'save_workflow', 'manage_threads', 'edit_page', 'create_page', 'create_database', 'configure_database', 'edit_database', 'edit_home',
     'save_page_component', 'configure_database_view', 'open_task_database', 'layout_rules',
     // A Bot's tasks (agents/botTools.ts). What a turn read goes with what it starts or says (work/wakes.ts).
-    'open_task', 'say_to_task', 'ask_bot',
+    'open_task', 'say_to_task', 'ask_bot', 'stop_task', 'change_routine',
   ]),
   // Where a task stands: the page shows it, the reply does not.
   ...of('michi_write', 'records', ['task_steps', 'task_step', 'task_change', 'task_wait', 'task_finish', 'suggest_task']),

@@ -58,6 +58,8 @@ A chat can also replace its workspace’s Instructions (`update_workspace_instru
 
 While Settings › Experimental › Agent Runs is on, `edit_custom_agent` lists the Custom Agent definitions the chat’s workspace can use (its own and global ones) and creates, updates, enables, disables or deletes one on the same kind of card. A new definition may read, search, browse and save artifacts. A change that would let a definition’s Runs write files, run shell commands or take external actions without asking is refused: the agent can set those to ask or deny. See `custom-agents`.
 
+While Settings › Experimental › Bots is on, `edit_bot` lists your Bots and creates, changes, archives or restores one. A Bot’s name, face, color and model change at once; what it looks after, where it works, a new Bot, archiving and restoring each wait for your card, and after outside content every change does. A Bot’s own conversation has it too, with `read_settings` and `update_settings`, and can pause or change its scheduled routines (`change_routine`) and stop its tasks or let them go on (`stop_task`); only pausing a routine and stopping or resuming a task skip the card. A Bot’s permissions stay manual.
+
 Agent Runs, Pages upkeep and Michi’s own conversation do not have these tools, and archived workspaces and workspaces in Trash are refused. Permission modes (Ask, Trust, YOLO) stay manual.
 
 ## Which settings affect an existing chat?

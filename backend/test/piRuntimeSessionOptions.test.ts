@@ -36,7 +36,7 @@ test('Pi fresh and loaded sessions honor follow-up options without mutating an a
     const expected = enabled !== false;
     const freshId = `fresh-${enabled}`;
     const loadedId = `loaded-${enabled}`;
-    const owner = (attemptId: string) => runOwner('run-1', attemptId);
+    const owner = (nodeId: string) => chatOwner(nodeId);
     const fresh = await runtime.newSession({ sessionId: freshId, owner: owner(freshId), cwd: dataDir, enableFollowUps: enabled });
     const loaded = await runtime.loadSession({ sessionId: loadedId, owner: owner(loadedId), cwd: dataDir, enableFollowUps: enabled });
     for (const session of [fresh, loaded]) {
@@ -49,12 +49,22 @@ test('Pi fresh and loaded sessions honor follow-up options without mutating an a
     }
     assert.match((fresh as any).firstUserGlue, /\[TITLE:/, 'ordinary fresh chats retain title guidance');
 
-    const wrongOwner = chatOwner(loadedId);
+    const wrongOwner = runOwner('run-1', loadedId);
     await assert.rejects(runtime.loadSession({ sessionId: loadedId, owner: wrongOwner, cwd: dataDir }), /Owner mismatch/);
     await assert.rejects(runtime.releaseSession(loadedId, wrongOwner), /Owner mismatch/);
     assert.equal(getSession(loadedId), loaded, 'wrong-owner release preserves the real session');
     await runtime.releaseSession(loadedId, owner(loadedId));
     assert.equal(getSession(loadedId), undefined);
+  }
+
+  for (const enabled of [false, true, undefined]) {
+    const run = await runtime.newSession({
+      sessionId: `run-${enabled}`, owner: runOwner('run-1', `run-${enabled}`), cwd: dataDir, enableFollowUps: enabled, bootstrapInstructions: 'Task: count the files.',
+    });
+    assert.equal((run as any).enableFollowUps, false);
+    assert.equal((run as any).firstUserGlue, '');
+    assert.match((run as any).preamble, /^You are the worker of a Michi Agent Run[\s\S]*Task: count the files\.$/);
+    assert.doesNotMatch((run as any).preamble, /\[(?:TITLE|FOLLOW-UP|BRANCH-OVERVIEW)[ :]/);
   }
 
   for (const enabled of [false, true, undefined]) {

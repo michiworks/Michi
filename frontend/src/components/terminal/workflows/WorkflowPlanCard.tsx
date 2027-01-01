@@ -204,8 +204,7 @@ export function WorkflowPlanCard({ run, identity, commands, pending, error, read
     <article className="chat-ground seat-ground wf-chat wf-plan" data-testid="workflow-plan-card" data-phase="proposed" data-start-requested={plan.startRequested} data-revision={plan.planRevision}
       aria-label={`Workflow plan ${run.name}${plan.startRequested ? '' : ', needs your Start'}`} data-tap-target="true">
       <div className="seat-ground__head">
-        <span className="wf-head__mark" data-mark={plan.startRequested ? 'pending' : 'waiting'}><MarkIcon mark={plan.startRequested ? 'pending' : 'waiting'} /></span>
-        {!plan.startRequested && <span className="sr-only">Needs you: </span>}
+        {plan.startRequested ? <span className="wf-head__mark"><MarkIcon mark="pending" /></span> : <span className="sr-only">Needs you: </span>}
         <span role="heading" aria-level={3} className="wf-head__name">{workflowDisplayName(run.name)}</span>
       </div>
       {waits && <p className="wf-line" data-tone={plan.startRequested ? undefined : 'waiting'}>{waits}</p>}

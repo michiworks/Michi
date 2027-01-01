@@ -757,7 +757,7 @@ export default function TerminalDashboard() {
                   {paneItems[id].kind === 'launcher' ? <PaneChooser item={paneItems[id]} />
                     : paneItems[id].kind === 'files' ? <FilesPane item={paneItems[id]} />
                     : paneItems[id].kind === 'review' ? <ReviewPane item={paneItems[id]} presentation="track" />
-                    : paneItems[id].kind === 'file' ? <FilePane item={paneItems[id]} />
+                    : paneItems[id].kind === 'file' ? <FilePane item={paneItems[id]} contentMaxWidth={effContentWidth} />
                     : paneItems[id].kind === 'terminal' ? <TerminalPane item={paneItems[id]} />
                     : paneItems[id].kind === 'page' ? <PagePane item={paneItems[id] as PagePaneItem} />
                     : paneItems[id].kind === 'workflow-run' ? <WorkflowRunPaneSurface item={paneItems[id]} />

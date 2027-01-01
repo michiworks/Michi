@@ -1,6 +1,7 @@
 import { parseWorkflowScriptToolResult, type WorkflowScriptToolResult } from 'michi-shared';
 import { michiToolNamed, normalizeToolResultEnvelope } from '../../../lib/turnPageReceipt';
 import type { AssistantBlock, ToolCallState } from '../../../state/chatTypes';
+import { withoutCalls } from '../withoutCalls';
 
 const TOOL_NAMES = ['propose_workflow', 'run_workflow', 'michi_call_tool'] as const;
 
@@ -22,8 +23,5 @@ export function scriptToolResult(tool: ToolCallState): WorkflowScriptToolResult 
  * was refused, keep their rows.
  */
 export function withoutWorkflowCardCalls(blocks: AssistantBlock[] | undefined, toolCalls: readonly ToolCallState[]): AssistantBlock[] | undefined {
-  const carded = new Set(toolCalls.filter(scriptToolResult).map((tool) => tool.id));
-  if (!blocks || carded.size === 0) return blocks;
-  const kept = blocks.filter((block) => block.kind !== 'tool' || !carded.has(block.toolCallId));
-  return kept.length === blocks.length ? blocks : kept;
+  return blocks && withoutCalls(blocks, toolCalls, new Set(toolCalls.filter(scriptToolResult).map((tool) => tool.id)));
 }

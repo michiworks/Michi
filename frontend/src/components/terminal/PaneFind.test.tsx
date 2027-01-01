@@ -28,7 +28,7 @@ function Frame({ m, failed, showThoughts = false }: { m: ChatMessage; failed?: F
   return (
     <div data-msg-id={m.id}>
       <MessageBlock
-        m={m} index={0} isDark={false} copyText={() => ''} onRetry={() => {}} showThoughts={showThoughts}
+        m={m} index={0} copyText={() => ''} onRetry={() => {}} showThoughts={showThoughts}
         density="comfortable" usageInfo={m.role === 'assistant' ? { durationMs: 1_000, totalTokens: 1_200 } : undefined}
         isErrorTail={!!failed} errorKind={failed?.errorKind} errorMessage={failed?.errorMessage}
       />

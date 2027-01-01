@@ -215,13 +215,17 @@ export interface PromptPolicyPort {
   /** Whole first-message preamble for runtimes without a system-prompt slot. */
   preamble(input: PreambleInput): string;
   /**
-   * Stable system prompt. Must be pure for its arguments: warm-pool entries
+   * Stable system prompt of the session's owner; null for a warm session no
+   * chat has yet. A headless owner (Michi: an Agent Run worker) gets the
+   * host's worker prompt, never a chat's reply metadata (a title, follow-ups,
+   * a branch overview): the host decides, not each adapter. Must be pure for its arguments: warm-pool entries
    * share byte-identical spawn args. `restricted` selects the tool notes of
    * a restricted session; adapters pass SessionProfilePort.isRestricted.
    * `titleLine` false: the runtime titles the chat beside the turn
    * (generateTitle), so the prompt asks for no title line. Default true.
    */
   stableSystemPrompt(
+    owner: RuntimeSessionOwner | null,
     metadataOutputMode?: MetadataOutputMode,
     enableFollowUps?: boolean,
     nativeAskUser?: boolean,
@@ -229,12 +233,6 @@ export interface PromptPolicyPort {
     profile?: RuntimeToolProfile,
     titleLine?: boolean,
   ): string;
-  /**
-   * Stable system prompt of a headless owner's session (Michi: an Agent Run
-   * worker), in place of stableSystemPrompt, whose reply metadata (a title,
-   * follow-ups, a branch overview) belongs to a chat. Absent: none.
-   */
-  headlessSystemPrompt?(): string;
   /**
    * Text a session that reports turn metadata through the host's tools or
    * inline appends to each user turn it sends (the ACP adapters: Kiro,

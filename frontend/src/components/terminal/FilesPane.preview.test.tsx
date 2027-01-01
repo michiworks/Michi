@@ -1,6 +1,6 @@
 import type React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ArtifactEntry, Project } from '../../state/chatTypes';
 
 const H = vi.hoisted(() => ({
@@ -9,7 +9,7 @@ const H = vi.hoisted(() => ({
   project: null as unknown as Project,
 }));
 
-vi.mock('../../services/api', () => ({ fetchArtifactContent: H.fetchArtifactContent }));
+vi.mock('../../services/api', () => ({ fetchArtifactContent: H.fetchArtifactContent, ArtifactReadError: class extends Error {} }));
 vi.mock('../../lib/electronBridge', () => ({ getElectron: H.getElectron }));
 vi.mock('../../hooks/usePaneShellStyle', () => ({ usePaneShellStyle: () => ({}) }));
 vi.mock('./useSideColumn', () => ({ useSideColumn: () => ({ columns: '1fr 200px', columnRef: { current: null }, handle: null }) }));
@@ -19,6 +19,7 @@ vi.mock('../../state/prefs', async (importOriginal) => ({
   usePrefs: () => ({ prefs: { terminalPalette: 'monokai' } }),
 }));
 vi.mock('../../state/chatStore', () => ({
+  useChatStore: () => ({ focusedPane: null }),
   useChatProjects: () => ({ projects: [H.project] }),
   useChatActions: () => ({ focusPane: vi.fn(), setFocusedNodeId: vi.fn() }),
 }));
@@ -70,8 +71,8 @@ describe('FilesPane preview in a browser session', () => {
     fireEvent.click(screen.getByRole('button', { name: 'notes' }));
     expect(await screen.findByText('# Notes')).toBeTruthy();
     expect(H.fetchArtifactContent).toHaveBeenCalledWith('p1', '/Users/me/notes.md', true);
-    // Rendered as a File pane renders it, as .prose: index.css gives it the palette's colours (proseColors.css.test.js).
-    expect(screen.getByTestId('markdown').classList.contains('prose')).toBe(true);
+    // Rendered as a File pane renders it.
+    expect(screen.getByTestId('markdown').closest('.file-markdown')).not.toBeNull();
   });
   it('resets scroll only when a different file is displayed', async () => {
     H.getElectron.mockReturnValue({ listDirectory: async () => ['a.txt', 'b.txt'].map(name => ({ name, path: `/repo/${name}`, kind: 'file' })) });
@@ -121,19 +122,21 @@ describe('FilesPane preview in a browser session', () => {
     fireEvent.click(screen.getByRole('button', { name: 'plan' }));
     await act(async () => {});
     expect(screen.getByText('# Notes')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Open file externally' }));
-    expect(openPath).toHaveBeenLastCalledWith('/Users/me/notes.md');
-    expect(screen.getByText('/Users/me/notes.md')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for notes' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open externally' }));
+    await waitFor(() => expect(openPath).toHaveBeenLastCalledWith('/Users/me/notes.md'));
+    expect(screen.getAllByTitle('/Users/me/notes.md')[0].textContent).toBe('notes');
     fireEvent.click(screen.getByRole('button', { name: 'Source' }));
-    expect(screen.getByText('# Notes').tagName).toBe('PRE');
+    expect(screen.getByText('# Notes').closest('pre')).not.toBeNull();
     expect(body().getAttribute('aria-busy')).toBe('true');
     expect(body().querySelector('.ui-loading-note')).toBeNull();
 
     await act(async () => { finish({ content: '# Plan', path: '/Users/me/plan.md', basename: 'plan.md', extension: 'md', size: 6, modifiedAt: 1 }); });
-    expect(screen.getByText('/Users/me/plan.md')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Open file externally' }));
-    expect(openPath).toHaveBeenLastCalledWith('/Users/me/plan.md');
-    expect(screen.getByText('# Plan').tagName).toBe('DIV');
+    expect(screen.getAllByTitle('/Users/me/plan.md')[0].textContent).toBe('plan');
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for plan' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open externally' }));
+    await waitFor(() => expect(openPath).toHaveBeenLastCalledWith('/Users/me/plan.md'));
+    expect(screen.getByText('# Plan').closest('pre')).toBeNull();
     expect(screen.queryByText('# Notes')).toBeNull();
     expect(body().getAttribute('aria-busy')).toBeNull();
   });
@@ -156,5 +159,5 @@ it('opens HTML as an isolated page and can switch to its source', async () => {
   expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
   expect(frame.getAttribute('srcdoc')).toContain('<h1>Report</h1>');
   fireEvent.click(screen.getByRole('button', { name: 'Source' }));
-  expect(screen.getByText('<h1>Report</h1>').tagName).toBe('PRE');
+  expect(screen.getByText('<h1>Report</h1>').closest('pre')).not.toBeNull();
 });

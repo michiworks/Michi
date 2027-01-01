@@ -121,6 +121,8 @@ export interface SelectionActionsProps {
   captureSelectionContext?: (text: string, range: Range) => unknown;
   /** Render current status / destination controls. Only explicit replacement changes the token. */
   renderSelectionContext?: (context: unknown, replaceContext: (context: unknown) => void) => React.ReactNode;
+  /** Told when a passage is taken up (its bar, its composer, a draft put aside) and when nothing is: what it came from should hold still meanwhile. */
+  onHoldChange?: (held: boolean) => void;
   /** Label for the captured source, shown with the quote only while composing. */
   getSelectionSourceLabel?: (context: unknown) => string | undefined;
 }
@@ -246,6 +248,7 @@ export default function SelectionActions({
   onComment,
   captureSelectionContext,
   renderSelectionContext,
+  onHoldChange,
   getSelectionSourceLabel,
 }: SelectionActionsProps) {
   const branchWords = BRANCH_WORDS[branchAs];
@@ -261,6 +264,8 @@ export default function SelectionActions({
   const [hiddenDraft, setHiddenDraft] = useState<SelectionDraft | null>(null);
   const hiddenDraftRef = useRef(false);
   hiddenDraftRef.current = hiddenDraft !== null;
+  const held = popupVisible || hiddenDraft !== null;
+  useEffect(() => { onHoldChange?.(held); }, [held, onHoldChange]);
   const [measuredSize, setMeasuredSize] = useState<{ width: number; height: number } | null>(null);
   const captureContextRef = useRef(captureSelectionContext);
   captureContextRef.current = captureSelectionContext;

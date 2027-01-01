@@ -1,3 +1,4 @@
+import { isCodeModeScript } from 'michi-shared';
 import type { ToolCallState } from '../../../state/chatTypes';
 import { parseDetailObject, toolCommand, toolPath, toolPattern, toolRowDetail } from './toolInput';
 import { toolKind } from './toolKind';
@@ -53,7 +54,7 @@ export interface PayloadSubject {
 
 export function payloadSubject(tool: ToolCallState): PayloadSubject | undefined {
   // Claude Code Mode's script, as written: its lines are its meaning.
-  if (tool.title === 'REPL') {
+  if (isCodeModeScript(tool)) {
     const code = parseDetailObject(tool.inputJson)?.code;
     if (typeof code === 'string' && code.trim()) return { kind: 'script', text: code };
   }

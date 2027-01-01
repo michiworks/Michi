@@ -31,7 +31,6 @@ function turn(m: ChatMessage, opts: { hideActions?: boolean; subagents?: Subagen
     <MessageBlock
       m={m}
       index={1}
-      isDark={false}
       copyText={() => ''}
       showThoughts
       density="comfortable"
@@ -70,7 +69,7 @@ describe('MessageBlock — Work fold', () => {
     expect(queryByRole('button', { name: /Worked for/ })).toBeNull();
 
     rerender(
-      <MessageBlock m={message} index={1} isDark={false} copyText={() => ''} showThoughts density="comfortable" usageInfo={{ durationMs: 64_900 }} />,
+      <MessageBlock m={message} index={1} copyText={() => ''} showThoughts density="comfortable" usageInfo={{ durationMs: 64_900 }} />,
     );
     expect(queryByRole('button', { name: /Worked for/ })).not.toBeNull();
   });

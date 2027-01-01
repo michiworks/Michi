@@ -63,12 +63,14 @@ function useRunHistory(sessionId: string): boolean {
   return settled !== sessionId;
 }
 
-/** Its last words, when they are the result over again. */
-function withoutResult(items: readonly RunTimelineItem[], result: string | undefined): readonly RunTimelineItem[] {
+/**
+ * An ended Run says its result twice: in the bundle it hands its parent, then
+ * as its last words. Its last words are the one shown; the bundle is in the
+ * step that handed it over, and shows here when the Run ended on a step.
+ */
+function splitResult(items: readonly RunTimelineItem[], bundle: string | undefined): { steps: readonly RunTimelineItem[]; result: string | undefined } {
   const last = items[items.length - 1];
-  if (!result || last?.kind !== 'text') return items;
-  const words = last.text.trim();
-  return result.includes(words) || words.includes(result) ? items.slice(0, -1) : items;
+  return bundle && last?.kind === 'text' ? { steps: items.slice(0, -1), result: last.text } : { steps: items, result: bundle };
 }
 
 function RunInside({ nodeId, sessionId, resource, events, interactions, actions }: {
@@ -84,9 +86,9 @@ function RunInside({ nodeId, sessionId, resource, events, interactions, actions 
   const subagent = useMemo(() => projectAgentRunSubagent(resource, events), [resource, events]);
   const ended = isAgentRunTerminal(run.status);
   const cleared = run.eventsClearedAt !== undefined;
-  const items = useMemo(() => {
+  const { steps: items, result } = useMemo(() => {
     const all = events && !cleared ? agentRunTimeline(events) : [];
-    return ended ? withoutResult(all, subagent.result) : all;
+    return ended ? splitResult(all, subagent.result) : { steps: all, result: subagent.result };
   }, [events, cleared, ended, subagent.result]);
   const asks = agentRunNeedsYou(run);
   const denial = agentRunPermissionDenial(run, events, interactions);
@@ -98,7 +100,7 @@ function RunInside({ nodeId, sessionId, resource, events, interactions, actions 
   return (
     <>
       <RunHeaderActions resource={resource} ended={ended} onOpened={close} />
-      <AgentPage subagent={subagent} active={!ended} waiting={asks} bar={asks && <RunAskBar sessionId={sessionId} />}
+      <AgentPage subagent={subagent} result={result} active={!ended} waiting={asks} bar={asks && <RunAskBar sessionId={sessionId} />}
         steps={<StepTrail items={items} running={!ended} waitingOn={heldStep} cleared={cleared} roots={roots} since={events?.at(-1)?.createdAt ?? run.startedAt ?? undefined} />}
         meta={[environmentLabel(run), runtimeProfileLabel(run), serviceTierLabel(run), tokens !== undefined ? `${formatTokenCount(tokens)} tokens` : null]}>
         {denial && <p className="bgw-note" data-testid="background-work-restricted">Restricted: {denial.tool}, {denial.reason}</p>}
@@ -135,14 +137,15 @@ function NativeInside({ subagent, active }: { subagent: SubagentInfo; active: bo
   const atWork = active && last?.kind === 'tool' && isRunningStatus(last.status);
   const tokens = subagent.usage?.totalTokens;
   return (
-    <AgentPage subagent={subagent} active={active}
+    <AgentPage subagent={subagent} result={subagent.result} active={active}
       steps={<StepTrail items={items} running={active} atWork={atWork} dropped={subagent.activityDropped} cleared={subagent.eventsClearedAt !== undefined} since={last?.endedAt ?? subagent.startedAt} />}
       meta={[subagent.model, tokens !== undefined ? `${formatTokenCount(tokens)} tokens` : null]} />
   );
 }
 
-function AgentPage({ subagent, active, waiting = false, bar, steps, meta, children }: {
+function AgentPage({ subagent, result, active, waiting = false, bar, steps, meta, children }: {
   subagent: SubagentInfo;
+  result: string | undefined;
   active: boolean;
   waiting?: boolean;
   bar?: React.ReactNode;
@@ -164,7 +167,7 @@ function AgentPage({ subagent, active, waiting = false, bar, steps, meta, childr
         {steps}
         {/* A stopped agent's error is the reason it stopped, not a failure. */}
         {subagent.error && <div className="bgw-end" data-testid="background-work-error" data-tone={state === 'failed' ? 'failed' : undefined}>{subagent.error}</div>}
-        {subagent.result && <div className="bgw-result" data-testid="background-work-result"><MarkdownContent text={subagent.result} className="bgw-prose" /></div>}
+        {result && <div className="bgw-result" data-testid="background-work-result"><MarkdownContent text={result} className="bgw-prose" /></div>}
         {children}
         {said.length > 0 && <p className="bgw-meta" data-testid="background-work-meta">{said.join(' · ')}</p>}
       </InsideBody>

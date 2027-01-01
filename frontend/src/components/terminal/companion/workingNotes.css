@@ -25,8 +25,8 @@
 .notes-editor__who { display: inline-flex; align-items: center; gap: 6px; color: var(--term-waiting); font-size: var(--fs-md); }
 .notes-editor__who .ui-btn { margin-left: 4px; }
 
-.notes-editor__body { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--term-line); }
-.notes-editor__rail { display: flex; flex: none; flex-direction: column; gap: 2px; width: 184px; padding: 8px 8px 8px 0; overflow-y: auto; border-right: 1px solid var(--term-line); }
+.notes-editor__body { display: flex; flex: 1; min-height: 0; }
+.notes-editor__rail { display: flex; flex: none; flex-direction: column; gap: 2px; width: 184px; padding: 8px 8px 8px 0; overflow-y: auto; border-right: 1px solid var(--term-pane-line); }
 .notes-editor__day { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px; border: 0; border-radius: var(--ui-radius-sm); background: transparent; color: var(--term-mid); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; transition: background var(--t-quick) var(--t-ease); }
 @media (hover: hover) { .notes-editor__day:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); } }
 .notes-editor__day:active { background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg)); }

@@ -12,6 +12,7 @@ import path from 'node:path';
 import type { ScheduledJobsChangedEvent } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { ScheduledJobsRepository } from '../src/services/scheduledJobs/repository';
+import { updateScheduledJobSettings } from '../src/services/scheduledJobs/settings';
 import { ScheduledJobEventBus } from '../src/services/scheduledJobs/events';
 import { ScheduledJobScheduler, type ScheduledJobExecutor } from '../src/services/scheduledJobs/scheduler';
 import {
@@ -171,40 +172,69 @@ describe('scheduled job agent tools', () => {
     }));
     const drawn = asked[0].presentation!;
     assert.deepEqual([drawn.verb, drawn.subject, drawn.week], ['Create', 'Digest', { days: [1, 2, 3, 4, 5], time: '18:30', zone: 'GMT+9' }]);
-    // Friday 21:00 in Tokyo: the next weekday run is Monday's.
-    assert.match(drawn.facts!.find((fact) => fact.icon === 'time-limit')!.text, /^\d+ minutes?$/);
-    assert.deepEqual(drawn.facts!.filter((fact) => fact.icon !== 'time-limit'), [
-      { icon: 'next', text: 'First run Mon, Oct 19 · in 2d 21h' },
-      { icon: 'schedule', text: 'Interactive' },
+    // Friday 21:00 in Tokyo: the next weekday run is Monday's. Every setting is the default one, so only what the job
+    // may do without asking and its workspace stand on the card (owner 2027-01-01); the question still lists them all.
+    assert.deepEqual(drawn.facts, [
+      { icon: 'next', text: 'First run Mon, Oct 19, in 2d 21h' },
       { icon: 'permissions', strong: 'Trust', text: 'runs tools without asking', tone: 'warn' },
-      { icon: 'thread', text: 'One thread' },
-      { icon: 'notify', text: 'Notify' },
       { icon: 'workspace', text: 'Research' },
     ]);
+    assert.match(asked[0].lines.join('\n'), /Run mode: Interactive\n[\s\S]*Thread: one thread[\s\S]*Notify: when each run finishes\nTime limit: 30 minutes per run/);
     assert.deepEqual(drawn.body, { text: 'Summarize overnight changes.' });
     assert.equal(drawn.danger, undefined);
 
-    // A schedule the strip cannot draw is a chip, and the first run says its time.
+    // A schedule the strip cannot draw stands right before the first run, which says its time.
     parse(await call('create_scheduled_job', { ...hourly, name: 'Hourly' }));
     assert.equal(asked[1].presentation!.week, undefined);
     assert.deepEqual(asked[1].presentation!.facts!.slice(0, 2), [
       { icon: 'schedule', text: 'Every 1 hour' },
-      { icon: 'next', text: 'First run today 22:00 · in 1h' },
+      { icon: 'next', text: 'First run today 22:00, in 1h' },
     ]);
+    // One at a clock time carries its zone apart; a one-off's first run does not repeat its time.
+    parse(await call('create_scheduled_job', { ...hourly, name: 'Monthly', schedule: { kind: 'cron', expression: '0 9 1 * *', timezone: 'Asia/Tokyo' } }));
+    assert.deepEqual(asked[2].presentation!.facts![0], { icon: 'schedule', strong: 'Cron 0 9 1 * *', text: 'GMT+9' });
+    parse(await call('create_scheduled_job', { ...hourly, name: 'Once', schedule: { kind: 'at', at: '2026-10-17T09:00:00+09:00' } }));
+    assert.deepEqual(asked[3].presentation!.facts!.slice(0, 2), [
+      { icon: 'schedule', strong: 'Once at Oct 17, 2026, 09:00', text: 'GMT+9' },
+      { icon: 'next', text: 'First run tomorrow, in 12h' },
+    ]);
+  });
+
+  const settingsOf = (request: ScheduledJobApprovalRequest) => request.presentation!.facts!.filter((fact) => fact.icon !== 'schedule' || fact.text === 'Unattended').filter((fact) => fact.icon !== 'next').map((fact) => fact.strong ?? fact.text);
+
+  test('the card names each setting that is not the default, between the permission and the workspace', async () => {
+    parse(await call('create_scheduled_job', { ...hourly, sessionMode: 'fresh', visibility: 'scheduled', notify: false, timeoutSeconds: 600, permissionMode: 'ask' }));
+    const all = ['Ask', 'New thread each run', 'Scheduled only', 'No notification', '10 minutes', 'Research'];
+    assert.deepEqual(settingsOf(asked[0]), all);
+    parse(await call('run_scheduled_job', { jobId: scheduler.listJobs()[0].id }));
+    assert.deepEqual(settingsOf(asked[1]), all, 'running it says the same');
+    parse(await call('create_scheduled_job', { ...hourly, name: 'Alone', runMode: 'unattended' }));
+    assert.deepEqual(settingsOf(asked[2]), ['Trust', 'Unattended', 'New thread each run', 'Scheduled only', 'Research']);
+  });
+
+  test('the thread mode is left out when it is the one the user chose in Settings, and named when it is not', async () => {
+    updateScheduledJobSettings({ sessionMode: 'fresh' });
+    try {
+      parse(await call('create_scheduled_job', hourly));
+      parse(await call('create_scheduled_job', { ...hourly, name: 'Kept', sessionMode: 'persistent' }));
+      assert.deepEqual(asked.map(settingsOf), [['Trust', 'Research'], ['Trust', 'One thread', 'Research']]);
+    } finally {
+      updateScheduledJobSettings({ sessionMode: 'persistent' });
+    }
   });
 
   test('run and delete draw their facts too; a delete is drawn as one, and a change keeps its before → after lines', async () => {
     parse(await call('create_scheduled_job', { ...hourly, permissionMode: 'yolo' }));
     const [job] = scheduler.listJobs();
     parse(await call('run_scheduled_job', { jobId: job.id }));
-    assert.deepEqual(asked[1].presentation!.facts![1], { icon: 'permissions', strong: 'YOLO', text: 'full access, without asking', tone: 'danger' });
+    assert.deepEqual(asked[1].presentation!.facts![0], { icon: 'permissions', strong: 'YOLO', text: 'full access, without asking', tone: 'danger' });
     assert.deepEqual(asked[1].presentation!.body, { text: hourly.prompt });
     parse(await call('update_scheduled_job', { jobId: job.id, name: 'Weekly' }));
     assert.deepEqual(asked[2].presentation, { verb: 'Change', subject: 'Digest' });
     parse(await call('delete_scheduled_job', { jobId: job.id }));
     const removed = asked[3].presentation!;
     assert.deepEqual([removed.danger, removed.verb, removed.subject], [true, 'Delete', 'Weekly']);
-    assert.deepEqual(removed.facts!.map((fact) => [fact.text, fact.tone]), [['The job', 'danger'], ['Its run history', 'danger'], ['Its threads stay', undefined]]);
+    assert.deepEqual(removed.facts!.map((fact) => [fact.text, fact.tone]), [['The job', 'danger'], ['Its run history', 'danger'], ['Its threads stay', undefined], ['Research', undefined]]);
   });
 
   test('a temporary chat creates no job and changes one only to pause it, asking no one', async () => {
@@ -351,6 +381,18 @@ describe('scheduled job agent tools', () => {
     assert.equal(detail.recentRuns.length, 1);
     assert.equal(detail.recentRuns[0].trigger, 'manual');
     assert.equal(asked.length, 0, 'listing never asks');
+  });
+
+  test('a job that is a Bot’s routine says whose it is, in the list, in one job and after a change', async () => {
+    for (const name of ['Escta', 'Mine']) await call('create_scheduled_job', { ...hourly, name });
+    const [routine, own] = parse(await call('list_scheduled_jobs', {})).jobs.map((job: { jobId: string }) => job.jobId);
+    deps.botName = (id) => (id === routine ? 'Escta' : null);
+    const jobs = parse(await call('list_scheduled_jobs', {})).jobs;
+    assert.deepEqual(jobs.map((job: { routineOfBot?: string }) => job.routineOfBot), ['Escta', undefined]);
+    assert.deepEqual(jobs.map((job: { permissionMode?: string }) => job.permissionMode), [undefined, 'trust'], 'a routine runs with its Bot’s, not with what its row kept');
+    assert.equal(parse(await call('list_scheduled_jobs', { jobId: routine })).job.routineOfBot, 'Escta');
+    assert.equal(parse(await call('update_scheduled_job', { jobId: routine, enabled: false })).job.routineOfBot, 'Escta');
+    assert.equal('routineOfBot' in parse(await call('list_scheduled_jobs', { jobId: own })).job, false);
   });
 
   test('another workspace’s job is reported as not found by every tool', async () => {

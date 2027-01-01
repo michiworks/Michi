@@ -1,16 +1,19 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PaneTabStrip from './PaneTabStrip';
+import { usePublishFilePaneBar } from './filePaneBar';
+import { fileBar } from '../../test/fileBar';
 
 const actions = vi.hoisted(() => ({
   focusPane: vi.fn(), title: 'Alpha', status: 'idle',
   tabPanes: ['a', 'b', 'c'] as string[] | undefined, focusedPane: 'a' as string | null,
+  paneItems: {} as Record<string, unknown>,
 }));
 vi.mock('../../state/chatStore', () => ({
   chatLabel: () => 'Untitled',
   shallowArrayEqual: (a: unknown[], b: unknown[]) => a.length === b.length && a.every((value, i) => value === b[i]),
   useChatActions: () => ({ focusPane: actions.focusPane, closePane: () => {}, reorderPane: () => {} }),
-  useChatPanes: () => ({ tabPanes: actions.tabPanes, focusedPane: actions.focusedPane, paneItems: {} }),
+  useChatPanes: () => ({ tabPanes: actions.tabPanes, focusedPane: actions.focusedPane, paneItems: actions.paneItems }),
   useStructuralSelector: (select: (nodes: Record<string, unknown>) => unknown) => select({
     a: { nodeId: 'a', title: actions.title, status: actions.status },
     b: { nodeId: 'b', title: 'Beta' },
@@ -28,6 +31,7 @@ beforeEach(() => {
   actions.status = 'idle';
   actions.tabPanes = ['a', 'b', 'c'];
   actions.focusedPane = 'a';
+  actions.paneItems = {};
   Element.prototype.scrollIntoView = vi.fn() as unknown as typeof Element.prototype.scrollIntoView;
 });
 
@@ -77,6 +81,26 @@ describe('PaneTabStrip', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Exit zoom/ }));
     // The menu runs its item after its confirm blink.
     await waitFor(() => expect(onExit).toHaveBeenCalledTimes(3));
+  });
+
+  it("gives a File pane's tab its Source while it is selected, and its actions in the menu", () => {
+    actions.tabPanes = ['a', 'file'];
+    actions.paneItems = { file: { id: 'file', kind: 'file', title: 'plan.md', filePath: 'docs/design/plan.md' } };
+    const bar = fileBar({ notice: 'removed' });
+    const Publish = () => { usePublishFilePaneBar('file', bar); return null; };
+    const view = render(<><Publish /><PaneTabStrip leftInset={0} /></>);
+    const tab = () => screen.getAllByRole('tab')[1];
+    expect(tab().title).toBe('docs/design/plan.md');
+    expect(tab().textContent).toContain('Deleted');
+    expect(tab().hasAttribute('data-removed')).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Source' })).toBeNull();
+    fireEvent.contextMenu(tab());
+    expect(screen.getByRole('menuitem', { name: /Copy path/ })).toBeTruthy();
+    expect(document.querySelector('.michi-menu-foot')!.textContent).toBe('docs/design12 lines');
+    actions.focusedPane = 'file';
+    view.rerender(<><Publish /><PaneTabStrip leftInset={0} /></>);
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }));
+    expect(bar.source!.toggle).toHaveBeenCalledTimes(1);
   });
 
   it('has no zoom to end in single-page mode', () => {

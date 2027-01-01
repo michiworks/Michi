@@ -18,6 +18,9 @@ import PaneLauncher from './PaneLauncher';
 import { TemporaryChatGlyph } from './TemporaryChat';
 import { AgentFace } from './backgroundWork/WorkFace';
 import { ChatIcon, CloseIcon, MinimizeIcon, MoreIcon } from './icons';
+import { isPaneItemKind, PaneKindIcon } from './paneKindIcon';
+import { FileMenuFoot, FileNotice, FileSourceToggle, fileMenuSections } from './FileBarParts';
+import { useFilePaneBar } from './filePaneBar';
 import { tabStripKeyTarget } from './tabKeys';
 import { HoverTip } from '../ui/Popover';
 import { useCommandKey } from '../../state/keymapDisplay';
@@ -36,27 +39,13 @@ export interface PaneTabZoom {
 
 type TabKind = PaneItemKind | 'chat';
 
-const KIND_GLYPH: Partial<Record<TabKind, string>> = {
-  launcher: '+',
-  files: '▱',
-  review: '±',
-  file: '▤',
-  diff: '±',
-  terminal: '>_',
-};
-
-function TabIcon({ kind, status, temporary, agentRun }: { kind: TabKind; status: string; temporary: boolean; agentRun?: string }) {
+function TabIcon({ kind, status, temporary, agentRun, fileName }: { kind: TabKind; status: string; temporary: boolean; agentRun?: string; fileName: string }) {
   if (status === 'streaming') return <Dot color="var(--term-run)" size={7} pulse />;
   if (status === 'error') return <Dot color="var(--term-danger)" size={7} />;
-  const glyph = KIND_GLYPH[kind];
+  if (isPaneItemKind(kind)) return <PaneKindIcon kind={kind} fileName={fileName} />;
+  if (agentRun) return <AgentFace seed={agentRun} size={16} />;
   // A temporary chat's ghost, before its title, stands in for the chat glyph.
-  if (!glyph && agentRun) return <AgentFace seed={agentRun} size={16} />;
-  if (!glyph) return temporary ? null : <ChatIcon style={{ flexShrink: 0 }} />;
-  return (
-    <span aria-hidden style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-sm)', fontWeight: 700, flexShrink: 0 }}>
-      {glyph}
-    </span>
-  );
+  return temporary ? null : <ChatIcon style={{ flexShrink: 0 }} />;
 }
 
 /**
@@ -108,6 +97,7 @@ export default function PaneTabStrip({ titleOverride, leftInset, zoom }: {
   const { closeOtherPanes, canCloseOtherPanes } = useCloseOtherPanes();
 
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const menuFile = useFilePaneBar(menu?.id);
   const tabRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   // Keep the active tab in view when it changes (Ctrl+Tab, background opens).
@@ -207,7 +197,8 @@ export default function PaneTabStrip({ titleOverride, leftInset, zoom }: {
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
-          sections={[{
+          foot={menuFile && <FileMenuFoot bar={menuFile} />}
+          sections={[...fileMenuSections(menuFile), {
             items: [
               ...(zoom ? [{ id: 'zoom', label: 'Exit zoom', keys: commandKey('pane.zoom'), run: zoom.onExit }] : []),
               { id: 'close', label: 'Close', keys: commandKey('pane.close'), run: () => closePane(menu.id) },
@@ -250,6 +241,7 @@ function PaneTab({ id, title, titlePhase, kind, status, temporary, agentRun, act
   const glyph = status === 'streaming' || status === 'error' ? status : 'idle';
   const change = usePaneChromeChange(glyph);
   const [dropTarget, setDropTarget] = useState(false);
+  const file = useFilePaneBar(kind === 'file' ? id : undefined);
 
   return (
     <div
@@ -257,7 +249,8 @@ function PaneTab({ id, title, titlePhase, kind, status, temporary, agentRun, act
       role="tab"
       aria-selected={active}
       tabIndex={tabStop ? 0 : -1}
-      title={title}
+      title={file?.path ?? title}
+      data-removed={file?.notice === 'removed' || undefined}
       // Its look by state, hover included, and the × it reveals are CSS
       // (index.css .pane-tab): moving over the strip renders nothing.
       className="pane-tab t-reveal-host"
@@ -292,7 +285,8 @@ function PaneTab({ id, title, titlePhase, kind, status, temporary, agentRun, act
         height: 30,
         flex: '0 1 auto',
         minWidth: 72,
-        maxWidth: 240,
+        // What happened to its file takes room of its own, not the name's.
+        maxWidth: file?.notice ? 360 : 240,
         boxSizing: 'border-box',
         padding: '0 6px 0 10px',
         borderRadius: 'var(--ui-radius-lg)',
@@ -304,15 +298,17 @@ function PaneTab({ id, title, titlePhase, kind, status, temporary, agentRun, act
         WebkitAppRegion: 'no-drag',
       } as React.CSSProperties}
     >
-      {(!temporary || status === 'streaming' || status === 'error' || KIND_GLYPH[kind]) && (
+      {(!temporary || status === 'streaming' || status === 'error' || isPaneItemKind(kind)) && (
         <GlyphSwap key={change.key} glyph={glyph} justify="center">
-          <TabIcon kind={kind} status={status} temporary={temporary} agentRun={agentRun} />
+          <TabIcon kind={kind} status={status} temporary={temporary} agentRun={agentRun} fileName={file?.name ?? title} />
         </GlyphSwap>
       )}
       {temporary && <TemporaryChatGlyph size={14} />}
-      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <span className="pane-tab__title" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         <LabelSwap k={titlePhase} layerStyle={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</LabelSwap>
       </span>
+      {file && <FileNotice bar={file} />}
+      {active && file?.source && <FileSourceToggle on="tab" source={file.source} />}
       {/* Keyed apart, so selecting a tab swaps them at once instead of fading one button's × in or out. */}
       {active ? (
         <TabButton

@@ -17,8 +17,8 @@
 .layout-preferences-editor__hint { color: var(--term-muted); }
 .layout-preferences-editor__input {
   box-sizing: border-box; width: 100%; min-height: 132px; resize: vertical;
-  border: 1px solid var(--term-line); border-radius: var(--ui-radius); padding: 10px 12px;
-  background: transparent; color: var(--term-fg); font: inherit; font-size: var(--fs-md); line-height: 1.55;
+  border: 0; border-radius: var(--ui-radius); padding: 10px 12px;
+  background: var(--ui-fill); color: var(--term-fg); font: inherit; font-size: var(--fs-md); line-height: 1.55;
 }
 .layout-preferences-editor__input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .layout-preferences-editor__input::placeholder { color: var(--term-muted); }

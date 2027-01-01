@@ -95,6 +95,10 @@
 .wf-quiet { font-weight: 400; color: var(--term-muted); }
 .wf-failed { color: var(--term-danger-text); }
 .wf-waits { color: var(--term-waiting-text); }
+/* A shut card's one row: no mark, so its words run from edge to edge. */
+.seat.wf-asks { background: var(--term-waiting-f); }
+.wf-asks > .seat__name { grid-column: 1 / -1; }
+.wf-asks > :is(.seat__end, .seat__mark) { display: none; }
 
 /* A line of its own under the title or the rows: a notice, an error. */
 .wf-line {

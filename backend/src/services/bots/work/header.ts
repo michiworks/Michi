@@ -4,7 +4,7 @@ import { carrySenderTrust } from '../../../agents/threadMessageWakes';
 import { getDb } from '../../db';
 import { askedLines, isTyped } from './asked';
 import { nodeWork, type WorkCaller } from './caller';
-import { SAID_BY_ROUTINE } from './routines';
+import { SAID_BY_ROUTINE, routinesOf } from './routines';
 import { workSuggestions } from './suggestions';
 import { botRow, decisionsOf, tasksOf } from './rows';
 import { taskDtos } from './snapshot';
@@ -59,6 +59,9 @@ function mainHeader(caller: WorkCaller, turnId: string, news: boolean): Header {
   if (lines.length === 1) lines.push('(none)');
   const from: Header['from'] = [];
   if (!news) return { lines, from };
+  const routines = routinesOf(owner, botId);
+  if (routines.length) lines.push('Your routines:', ...routines.slice(0, OPEN).map(routine =>
+    `- ${routine.jobId} “${line(routine.name)}” · ${routine.schedule} · ${routine.enabled ? 'on' : 'paused'}`));
   const since = (getDb().prepare(`SELECT started_at FROM turns WHERE node_id=? AND turn_id<>? AND substr(turn_id,1,${SAID_BY_ROUTINE.length})<>'${SAID_BY_ROUTINE}'
     ORDER BY started_at DESC,rowid DESC LIMIT 1`).get(nodeId, turnId) as { started_at: number } | undefined)?.started_at ?? 0;
   const closed = mine.filter(task => task.closedAt !== null && task.closedAt > since && (task.parentId === null || byId.get(task.parentId)?.botId !== botId));

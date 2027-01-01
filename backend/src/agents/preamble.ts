@@ -11,7 +11,19 @@ import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "./artifactToolNames"
 import { followUpSentinels, OVERVIEW_CONTENT, OVERVIEW_NO_RESTATE } from "./turnMetadataText";
 import { answerUiFeatureEnabled, answerUiInstruction } from "./answerUiGuidance";
 import { botProfile } from 'michi-runtime/internal/core/botProfile';
-import type { RuntimeToolProfile } from './types';
+import type { RuntimeSessionOwner, RuntimeToolProfile } from './types';
+import { isRunOwner } from './ownerMapping';
+
+/**
+ * A Run worker's system prompt, in place of a chat's wherever a session's
+ * owner is a Run (the host's stableSystemPrompt, buildPreamble). The
+ * task, its context and its result contract come in the bootstrap
+ * (runtimeRunExecutor); a chat's reply metadata has no place in a Run.
+ */
+export const RUN_WORKER_SYSTEM_PROMPT = 'You are the worker of a Michi Agent Run: you carry out one task Michi delegated to you, '
+  + 'and no person watches the work as it happens. The task, its context and the result Michi expects come in the first message. '
+  + 'When the environment or Michi refuses a command, a write or a tool, take that as a limit of the task: '
+  + 'report what you could not do instead of working around it.';
 
 export function botSystemPrompt(profile?: RuntimeToolProfile | null): string | undefined {
     return botProfile(profile)?.instructions;
@@ -621,6 +633,8 @@ export interface PreambleInput extends FirstTurnPrefixInput {
     toolCapabilities?: ToolCapabilities;
     /** The session has the steps tool (stepsTool.ts stepsOffered). */
     steps?: boolean;
+    /** The session's owner: a Run gets the worker prompt over the same context. */
+    owner?: RuntimeSessionOwner;
 }
 
 /**
@@ -632,6 +646,7 @@ export interface PreambleInput extends FirstTurnPrefixInput {
  * buildFirstTurnPrefix() to the first real user message.
  */
 export function buildPreamble(input: PreambleInput): string {
+    if (isRunOwner(input.owner)) return [RUN_WORKER_SYSTEM_PROMPT, buildFirstTurnPrefix(input)].filter(Boolean).join("\n\n");
     const head = renderHead(input.enableFollowUps, 'sentinel', input.toolCapabilities, input.artifactTools);
     const variable = buildFirstTurnPrefix(input);
     const tail = `${stepsRule(input.steps, input.toolCapabilities)}${USER_SPEAK_TAIL}`;

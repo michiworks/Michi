@@ -50,8 +50,7 @@ export function Row({
   return <div className={cls} {...rest}>{children}</div>;
 }
 
-/** Bordered button — hover lifts background. For the topbar map button,
- *  retry, reset. */
+/** A filled button — hover deepens the fill. */
 export function BorderBtn({
   className,
   children,

@@ -83,6 +83,8 @@ export interface ContextMenuProps {
   trigger?: HTMLElement | null;
   /** Extra class on the menu surface, for a caller's own row details. */
   className?: string;
+  /** Plain lines under the last row: what the menu is about, not a choice. The desktop menu's only. */
+  foot?: React.ReactNode;
   /** The element this menu belongs to, for the phone's lifted menu. Without
    *  one it is the `[data-context-target]` the opening press went down on. */
   anchor?: HTMLElement | null;
@@ -374,6 +376,7 @@ function DesktopContextMenu({
   preferBelow = false,
   trigger,
   className,
+  foot,
 }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -988,6 +991,7 @@ function DesktopContextMenu({
             })}
         </ul>
       )}
+      {foot && <div className="michi-menu-foot" role="none">{foot}</div>}
     </PopoverSurface>
     <AnimatePresence>
       {present && openPanels.map(({ level, step, item }) => (

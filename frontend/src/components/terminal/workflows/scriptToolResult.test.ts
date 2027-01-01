@@ -23,6 +23,12 @@ describe('withoutWorkflowCardCalls', () => {
     expect(shown(tool('c', 'run_workflow', 'completed', 'run_workflow failed: no such workflow'))).toEqual(['t', 'b']);
   });
 
+  it('drops the row of the Code Mode script that made only that call', () => {
+    const scripted: AssistantBlock[] = [blocks[0], { id: 'r', kind: 'tool', toolCallId: 'script', section: 'answer', rawOffset: 8 }, blocks[1]];
+    const calls = [tool('script', 'REPL', 'completed'), tool('c', 'run_workflow', 'completed', started)];
+    expect(withoutWorkflowCardCalls(scripted, calls)?.map((block) => block.id)).toEqual(['t']);
+  });
+
   it('gives back the same list when there is nothing to drop', () => {
     expect(withoutWorkflowCardCalls(blocks, [tool('c', 'Bash', 'completed')])).toBe(blocks);
     expect(withoutWorkflowCardCalls(undefined, [])).toBeUndefined();

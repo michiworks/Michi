@@ -207,7 +207,7 @@ export default function BrowserPane({ item, active = true }: { item: BrowserPane
   useEffect(() => { if (!desktopAvailable) closePaneRef.current(item.id); }, [desktopAvailable, item.id]);
   return (
     <div data-pane-id={item.id} data-pane-kind="browser" className="terminal-pane" onMouseDown={() => focusPane(item.id)} style={shellStyle}>
-      <div style={{ height: 36, padding: '0 8px', display: 'flex', alignItems: 'center', gap: 4, borderBottom: '1px solid var(--term-line)', flexShrink: 0 }}>
+      <div style={{ height: 36, padding: '0 8px', display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
         <button type="button" className="t-icon-btn" disabled={!state.canGoBack} onClick={() => electron?.browserBack?.(item.surfaceId)} aria-label="Back"><ChevronLeftIcon /></button>
         <button type="button" className="t-icon-btn" disabled={!state.canGoForward} onClick={() => electron?.browserForward?.(item.surfaceId)} aria-label="Forward"><ChevronRightIcon /></button>
         <button type="button" className="t-icon-btn" onClick={() => state.loading ? electron?.browserStop?.(item.surfaceId) : electron?.browserReload?.(item.surfaceId)} aria-label={state.loading ? 'Stop' : 'Reload'}>

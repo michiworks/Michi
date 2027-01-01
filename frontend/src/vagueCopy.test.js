@@ -31,8 +31,6 @@ const PENDING = {
     'components/terminal/ComposerPermissionControl.tsx': 2,
     'components/terminal/CrewMemoryControl.tsx': 2,
     'components/terminal/DiffModal.tsx': 1,
-    'components/terminal/FilePane.tsx': 1,
-    'components/terminal/FilesPane.tsx': 2,
     'components/terminal/InterruptedTurnsNotice.tsx': 2,
     'components/terminal/Lightbox.tsx': 1,
     'components/terminal/MessageBlock.tsx': 2,

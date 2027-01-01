@@ -4,7 +4,6 @@
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   height: 20px;
   padding: 0 9px;
   border-radius: var(--ui-radius);
@@ -12,8 +11,4 @@
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
-}
-.run-chip .term-dot-i {
-  background: currentColor;
-  opacity: 1;
 }

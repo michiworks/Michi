@@ -2,7 +2,7 @@
    blocks sit in the reply like its text, and each block the person answers
    (form, poll, choice) stands on a raised ground of its own, next-step
    buttons on none (owner 2026-12-24, ux-guidelines.md step 10). A waiting
-   card opens with the yellow mark; an ended one is a row, question → answer,
+   card opens with its title; an ended one is a row, question → answer,
    with its time. The ask card (UserInputBanner) wears the same head, tiles
    and rows.
    Chat only: Pages draw the same blocks with their own renderers and styles. */
@@ -55,14 +55,20 @@
   max-width: 72ch;
   font-weight: 600;
 }
-/* What it holds starts under the title's words; at the ground's edge on a narrow card. */
+/* A waiting card's head: its title alone, at the ground's edge. */
+.t-cb-ask {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+/* What it holds starts under the title's words; past a mark (WorkRow), at the ground's edge on a narrow card. */
 .t-cb-in {
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
 }
-@container chat-card (width >= 560px) { .t-cb-in { padding-left: 24px; } }
+@container chat-card (width >= 560px) { .work-row + .t-cb-in { padding-left: 24px; } }
 
 /* Question → answer, both whole. */
 .t-cb-row__sep,
@@ -498,7 +504,6 @@
   gap: 8px;
   min-width: 0;
 }
-.t-cb-seg .ui-segmented { border-color: var(--term-line-s); }
 .t-cb-seg .ui-segmented__option {
   justify-content: center;
   min-width: 36px;
@@ -507,13 +512,10 @@
 }
 /* In a form it is one more filled box. */
 .t-cb-form .t-cb-seg .ui-segmented {
-  border: 0;
-  border-radius: var(--ui-radius);
   background: var(--term-field);
 }
 .t-cb-form .t-cb-seg .ui-segmented__option {
   min-height: 36px;
-  border: 0;
   font-size: var(--fs-xl);
   font-weight: 400;
 }

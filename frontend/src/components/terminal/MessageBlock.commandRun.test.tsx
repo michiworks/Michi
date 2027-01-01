@@ -25,7 +25,7 @@ vi.mock('../../services/api/commandRuns', () => ({
 
 const text = '```sh\necho hello\n```';
 const message = { id: 'message', role: 'assistant', text, toolCalls: [], streaming: false } as ChatMessage;
-const props = { index: 0, isDark: false, showThoughts: true, density: 'comfortable' as const, copyText: () => text };
+const props = { index: 0, showThoughts: true, density: 'comfortable' as const, copyText: () => text };
 beforeEach(() => {
   state.projects = [{
     id: `workspace-${Math.random()}`, name: 'Workspace', cwd: '/workspace', chatIds: ['node'], edges: [], createdAt: 1,

@@ -17,12 +17,11 @@
 /* Zoomed with nothing beside it, it keeps a column to read. */
 @container bot-tasks (min-width: 800px) { .bot-tasks__scroll, .bot-tasks__top { padding-inline: calc(50% - 370px); } }
 
-.bot-tasks__add { display: grid; flex: 1; grid-template-columns: 16px minmax(0, 1fr) 28px; align-items: center; gap: 0 10px; box-sizing: border-box; min-width: 0; min-height: 36px; padding: 3px 3px 3px 10px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-muted); }
-.bot-tasks__add:focus-within { border-color: var(--term-line-s); }
+.bot-tasks__add { display: grid; flex: 1; grid-template-columns: 16px minmax(0, 1fr) 28px; align-items: center; gap: 0 10px; box-sizing: border-box; min-width: 0; min-height: 36px; padding: 4px 4px 4px 11px; border-radius: var(--ui-radius); background: var(--ui-fill); color: var(--term-muted); }
 .bot-tasks__add > textarea { box-sizing: border-box; width: 100%; max-height: 88px; padding: 0; border: 0; outline: 2px solid transparent; background: none; color: var(--term-fg); font: inherit; line-height: 22px; resize: none; field-sizing: content; }
 .bot-tasks__add > textarea::placeholder { color: var(--term-muted); opacity: 1; }
-.bot-tasks__find { display: flex; flex: 1; align-items: center; gap: 10px; box-sizing: border-box; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-muted); }
-.bot-tasks__find:focus-within { border-color: var(--term-line-s); }
+.bot-tasks__find { display: flex; flex: 1; align-items: center; gap: 10px; box-sizing: border-box; min-width: 0; height: 36px; padding: 0 11px; border-radius: var(--ui-radius); background: var(--ui-fill); color: var(--term-muted); }
+:is(.bot-tasks__add, .bot-tasks__find):has(> :is(textarea, input):focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
 .bot-tasks__find > svg { flex: none; }
 .bot-tasks__find > input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 2px solid transparent; background: none; color: var(--term-fg); font: inherit; }
 .bot-tasks__find > input::placeholder { color: var(--term-muted); opacity: 1; }

@@ -7,7 +7,7 @@ import { navigateToNode } from '../../state/navigateToNode';
 import { pickReopenNodeId } from '../../state/conversationVisibility';
 import { useLinkOpening } from './useLinkOpening';
 import { useScheduledRunOpening } from './scheduled/useScheduledRunOpening';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useInsertionEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useChatActions, useChatPanes, useChatProjects, useChatNodeReader, useStructuralSelector } from '../../state/chatStore';
 import { useDeletedNodeIds } from '../../state/nodeStatusHooks';
@@ -21,6 +21,7 @@ import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { useUndoShortcut } from '../../hooks/useUndoShortcut';
 import { escLayerOpen, modalOpen, useBackLayer } from '../../lib/backStack';
 import { TRANSITION } from '../../motion/tokens';
+import { cancelColorFades } from '../../motion/colorFades';
 import { installTouchContextMenu } from '../../lib/touchContextMenu';
 import TerminalSidebar, { narrowOverlayWidth } from './Sidebar';
 import TerminalTopbar from './Topbar';
@@ -69,6 +70,7 @@ import { CompanionTodayLine } from './companion/CompanionTodayLine';
 import { CompanionNotifications } from './companion/CompanionNotifications';
 import { BrowserTabStatus } from './BrowserTabStatus';
 import { openTerminal } from './openTerminal';
+import { openPaneFind } from './usePaneFindCommand';
 import { getElectron, replayShellChord } from '../../lib/electronBridge';
 import { closeCompanionPanel, openCompanionPanel, registerCompanionOpenSource, takeCompanionReturnFocus, toggleCompanionPanel } from '../../state/companion/companionPanel';
 import { companionIsOff } from '../../state/companion/companionStore';
@@ -557,14 +559,22 @@ export default function TerminalShell() {
   }, []);
 
   // Mirror palette vars onto <html> so portal-rendered popups (SelectionActions
-  // renders into document.body) can still resolve var(--term-*).
-  useEffect(() => {
+  // renders into document.body) can still resolve var(--term-*). An insertion
+  // effect, with the commit that restyles the shell: written after paint, they
+  // restyled every element a second time.
+  useInsertionEffect(() => {
     const root = document.documentElement;
     const keys = Object.keys(cssVars);
     for (const k of keys) root.style.setProperty(k, cssVars[k]);
     return () => {
       for (const k of keys) root.style.removeProperty(k);
     };
+  }, [cssVars]);
+  const paintedVars = useRef(cssVars);
+  useLayoutEffect(() => {
+    if (paintedVars.current === cssVars) return;
+    paintedVars.current = cssVars;
+    cancelColorFades();
   }, [cssVars]);
 
   // ⌘Z undoes the user's newest action (state/undoStack.ts); a text field keeps it for its own newer typing.
@@ -636,7 +646,7 @@ export default function TerminalShell() {
         'pane.find': () => {
           if (!focusedPane) return;
           e.preventDefault();
-          window.dispatchEvent(new CustomEvent('michi:open-pane-find', { detail: { nodeId: focusedPane } }));
+          openPaneFind(focusedPane);
         },
         'pane.close': () => {
           if (isInAssistantPanel(focus)) { e.preventDefault(); closeCompanionPanel(); }

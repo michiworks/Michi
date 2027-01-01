@@ -33,6 +33,8 @@ import { isNodeUnread, nodeAttention, type RowAttention } from '../../state/side
 import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
 import { UnreadDot, UNREAD_TITLE_WEIGHT } from './UnreadDot';
+import { FileMenuFoot, FileNotice, FileSourceToggle } from './FileBarParts';
+import { useFilePaneBar } from './filePaneBar';
 import './mobile.css';
 
 const UNREAD_TITLE_STYLE: React.CSSProperties = { color: 'var(--term-fg)', fontWeight: UNREAD_TITLE_WEIGHT };
@@ -66,6 +68,8 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, agentRun, dr
   const actions = useChatActions();
   const { openPane, focusPane, closePane, openLauncherPane, activateLauncherPane, openReviewPane, openTerminalPane, createBlankChild } = actions;
   const readNode = useChatNodeReader();
+  // What the File pane on screen says of itself: this bar is the only one it has.
+  const file = useFilePaneBar(titlePaneId);
   const [open, setOpen] = useState(false);
   const [rowMenu, setRowMenu] = useState<{ id: string; x: number; y: number; inTree?: boolean } | null>(null);
   const [renamingNodeId, setRenamingNodeId] = useState<string | null>(null);
@@ -244,16 +248,26 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, agentRun, dr
         event.preventDefault();
         if (titleCanClose) setRowMenu({ id: titlePaneId!, x: event.clientX, y: event.clientY });
       }} onClick={() => setOpen(value => !value)}>
-      <span className="mobile-pane-title">{temporary && <TemporaryChatGlyph size={16} inline />}{agentRun && <span className="mobile-pane-title__face"><AgentFace seed={agentRun} size={18} /></span>}{title}</span>
+      <span className="mobile-pane-title" data-removed={file?.notice === 'removed' || undefined}>{temporary && <TemporaryChatGlyph size={16} inline />}{agentRun && <span className="mobile-pane-title__face"><AgentFace seed={agentRun} size={18} /></span>}{title}</span>
       {count >= 2 && <><span ref={paneIcon} className="mobile-pane-icon"><PaneSwitchIcon size={20} liveLineClassName="mobile-pane-trigger__live" /></span>{count}</>}
       <span className="mobile-pane-chevron" aria-hidden="true"><ChevronDownIcon /></span>
     </button>
+    {file && !drawerOpen && <>
+      <FileNotice bar={file} />
+      {file.source && <FileSourceToggle on="row" source={file.source} />}
+    </>}
     <AnimatePresence>{open && <PopoverSurface key="list" ref={panel} role="dialog" escapeLayer="over" aria-label="Branches and panes" left={8} right={8} top={52}
       maxHeight="calc(100dvh - 76px)" style={{ overflow: 'hidden' }} className="mobile-pane-list" glass exit={LIST_EXIT}>
       <div id={id} className="mobile-pane-menu" onBlur={event => {
         const next = event.relatedTarget as Element | null;
         if (next && next !== trigger.current && !event.currentTarget.contains(next) && !next.closest('[data-phone-menu], [role="menu"]')) setOpen(false);
       }}>
+        {file && <div className="mobile-pane-file" role="group" aria-label="File">
+          {file.actions.map(action => <button key={action.id} type="button" className="mobile-pane-action" onClick={() => { dismiss(); action.run(); }}>
+            <span>{action.label}</span>{action.glyph}
+          </button>)}
+          <div className="mobile-pane-file__foot"><FileMenuFoot bar={file} /></div>
+        </div>}
         <MenuTiles workspace={workspaceControls ? activeProject ?? undefined : undefined} onNav={onNav}
           artifactsAsPages={artifactsAsPages} toggleArtifacts={toggleArtifacts} trigger={trigger} launch={launch} openReview={() => reveal(openReviewPane)} openTerminal={() => reveal(openTerminalPane)} dismiss={dismiss} />
         <nav aria-label="Branches and panes" className="mobile-pane-rows">{rows.map((row, index) => {

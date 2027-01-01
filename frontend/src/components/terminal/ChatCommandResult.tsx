@@ -44,8 +44,8 @@ export const ChatCommandResult = memo(function ChatCommandResult({ result, onDis
 
   if (!result) return null;
   return (
-    <details key={result.command} ref={cardRef} open className="relative rounded-(--ui-radius) border border-line bg-surface text-fg" aria-busy={result.status === 'running'}>
-      <summary className="cursor-pointer px-3 py-2 pr-8 text-xs select-none">
+    <details key={result.command} ref={cardRef} open className="relative rounded-(--ui-radius) bg-(--ui-ground) text-fg" aria-busy={result.status === 'running'}>
+      <summary className="cursor-pointer px-3 py-2 pr-8 text-sm select-none">
         /{result.command}<AnimatePresence initial={false}>{result.status !== 'completed' && (
           <motion.span key={result.status} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
             exit={{ opacity: 0 }} transition={{ duration: DUR.dismiss, ease: 'linear' }}>
@@ -59,7 +59,7 @@ export const ChatCommandResult = memo(function ChatCommandResult({ result, onDis
           <CloseIcon size="sm" />
         </button>
       )}
-      <pre className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-words px-3 pb-3 text-xs">{result.message}</pre>
+      <pre className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-words px-3 pb-3 text-sm">{result.message}</pre>
     </details>
   );
 });

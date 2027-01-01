@@ -25,7 +25,6 @@ import { useMessageHistory, type MessageHistoryActions } from './useMessageHisto
 import { PaneShownContext } from '../hooks/paneShown';
 export { activeTreeRootNodeId } from './tree';
 import { usePrefs } from './prefs';
-import { DARK_PALETTES } from '../components/terminal/tokens';
 import { resolveAtNodeMentions, buildNodeTranscriptBlock, stripNodeMentionTokens, rewriteNodeMentionsForDisplay } from './contextBudget';
 import { artifactManifestForBackend, deletedArtifactId, knownArtifactManifest } from './agentArtifacts';
 import { runChatStream, type TurnEndReason } from './chatStreamRunner';
@@ -68,7 +67,6 @@ import { knownAgentRunParentNodeId, openAgentRun } from './agentRunNotifications
 import { getElectron } from '../lib/electronBridge';
 import { closeTerminal } from '../services/api/terminals';
 import { TERMINAL_CLIENT_ID, newTerminalPaneContent, terminalPaneFields, terminalTargetForPane } from './terminalTarget';
-import { isAbsoluteFilePath } from '../lib/workspaceFilePath';
 import { navigateToNode } from './navigateToNode';
 import { useAgentModeCatalog } from '../hooks/useAgentModeCatalog';
 import { useWorkspacePrewarm } from '../hooks/useWorkspacePrewarm';
@@ -133,7 +131,7 @@ import {
   setActiveBackendConnectionId,
 } from '../config/backendConnections';
 import { toast } from 'sonner';
-import type { ChatAction, ChatActionsValue, ChatContextValue, ChatMessage, ChatNodeState, ChatPaneValue, ChatProjectsValue, ComposerDraft, PendingQueuedMessage, Project, ProjectEdge, SendBindingMeta, Theme, UserSendMeta } from './chatTypes';
+import type { ChatAction, ChatActionsValue, ChatContextValue, ChatMessage, ChatNodeState, ChatPaneValue, ChatProjectsValue, ComposerDraft, PendingQueuedMessage, Project, ProjectEdge, SendBindingMeta, UserSendMeta } from './chatTypes';
 import { announceRerun, computeSurvivingMessageIds, cleanupOrphanedAnchors, rerunReplacement } from './branchAnchors';
 import { abortableDelay, sleep } from '../utils/sleep';
 import {
@@ -222,7 +220,6 @@ export type {
   Project,
   ProjectAction,
   ProjectEdge,
-  Theme,
   ToolCallState,
   Tree,
   ViewMode,
@@ -814,8 +811,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     if (!panelessIdsKey) return;
     prunePaneIds(new Set(panelessIdsKey.split(',')));
   }, [panelessIdsKey, prunePaneIds]);
-
-  const theme: Theme = DARK_PALETTES.has(prefs.terminalPalette) ? 'dark' : 'light';
 
   const cancelFns = useRef<Record<string, () => void>>({});
   // Tracks nodes whose Stop button was pressed before their cancelFn got
@@ -4163,19 +4158,19 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
 
   // ── Artifact live-refresh watch ────────────────────────────────────────────
   // Subscribe to disk changes for the active workspace's artifacts so an open
-  // FilePane can show a "Changed on disk · refresh" badge. The watch set is the union
+  // FilePane reads the new version. The watch set is the union
   // of (a) registry artifacts with a real filePath — pre-arms a watcher before
   // the pane is even opened — and (b) any currently-open file pane's path,
   // which covers panes opened from a markdown link (not necessarily in the
   // registry). Link artifacts (empty filePath) and abs paths outside the cwd
-  // are dropped server-side; that's a graceful no-badge downgrade, not an error.
+  // are dropped server-side; such a file is read again only on Reload.
   const artifactWatchPaths = useMemo(() => {
     const set = new Set<string>();
     for (const a of activeProject?.artifacts ?? []) {
       if (a.filePath && a.filePath.trim()) set.add(a.filePath);
     }
     for (const item of Object.values(paneItems)) {
-      if (item.kind === 'file' && item.projectId === activeProjectId && !isAbsoluteFilePath(item.filePath)) {
+      if (item.kind === 'file' && item.projectId === activeProjectId) {
         set.add(item.filePath);
       }
     }
@@ -4217,7 +4212,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       edges: (activeProject?.edges ?? []).filter(
         (e) => !nodesRef.current[e.source]?.deletedAt && !nodesRef.current[e.target]?.deletedAt,
       ),
-      theme,
       availableModes,
       defaultModeId,
       agentModesLoading,
@@ -4241,7 +4235,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       projects,
       activeProjectId,
       activeProject,
-      theme,
       availableModes,
       defaultModeId,
       agentModesLoading,
@@ -4290,7 +4283,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       edges: (activeProject?.edges ?? []).filter(
         (e) => !nodesRef.current[e.source]?.deletedAt && !nodesRef.current[e.target]?.deletedAt,
       ),
-      theme,
       createProject,
       enterChatsWorkspace,
       renameProject,
@@ -4426,7 +4418,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       activeProjectId,
       activeProject,
       activeBackendConnectionId,
-      theme,
       createProject,
       enterChatsWorkspace,
       renameProject,

@@ -3,7 +3,7 @@ import { AgentRunCompletionMode, AgentRunEventType, AgentRunInvocationMode, Agen
 import { backendEntityId, mapBackendPayload } from '../../../config/backendIdentity';
 import { agentResourceKey, type LocatedAgentResource } from '../../../state/agentIdentity';
 import {
-  agentRunConversationId, agentRunIdentityOfSession, agentRunRosterByMessage, agentRunSessionId,
+  agentRunConversationId, agentRunIdentityOfSession, agentRunRosterByMessage, agentRunSessionId, agentRunTimeline,
   linkRunsToSpawnCalls, projectAgentRunSubagent, selectConversationAgentRuns,
 } from './agentRunSubagent';
 
@@ -45,6 +45,12 @@ describe('Agent Runs as subagents', () => {
     expect(entry.activity?.map((step) => [step.status, step.endedAt !== undefined])).toEqual([['completed', true], ['in_progress', false]]);
     expect(entry.currentTool).toBeTruthy();
     expect(entry.currentTool).not.toContain('/bin/zsh');
+  });
+
+  it('leaves a chat\'s metadata lines out of what the Run wrote, however they were streamed', () => {
+    const say = (seq: number, text: string) => tool(seq, AgentRunEventType.Assistant, { text });
+    const events = [say(1, 'All read.\n\n[FOL'), say(2, 'LOW-UP 1/3: Why?]\n[FOLLOW-UP 2/3: How?]\n[FOLLOW-UP 3/3: When?]\n[BRANCH-OVER'), say(3, 'VIEW: Read it all.]')];
+    expect(agentRunTimeline(events).map((item) => item.kind === 'text' && item.text.trim())).toEqual(['All read.']);
   });
 
   it('is named by its agent when it has no title, and ends in the subagent words for done, failed and stopped', () => {

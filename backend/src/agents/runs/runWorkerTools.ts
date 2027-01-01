@@ -26,16 +26,6 @@ import { SUBMIT_AGENT_RESULT_TOOL, type RunWorkerToolProfile } from 'michi-runti
 export { SUBMIT_AGENT_RESULT_TOOL } from 'michi-runtime/internal/contract/tools';
 export type { RunWorkerToolProfile } from 'michi-runtime/internal/contract/tools';
 
-/**
- * A Run worker's system prompt (PromptPolicyPort.headlessSystemPrompt). The
- * task, its context and its result contract come in the bootstrap
- * (runtimeRunExecutor); a chat's reply metadata has no place in a Run.
- */
-export const RUN_WORKER_SYSTEM_PROMPT = 'You are the worker of a Michi Agent Run: you carry out one task Michi delegated to you, '
-  + 'and no person watches the work as it happens. The task, its context and the result Michi expects come in the first message. '
-  + 'When the environment or Michi refuses a command, a write or a tool, take that as a limit of the task: '
-  + 'report what you could not do instead of working around it.';
-
 function trimConclusion(text: string): string {
   const trimmed = text.trim();
   if (!trimmed) return 'The worker completed without a final assistant summary.';

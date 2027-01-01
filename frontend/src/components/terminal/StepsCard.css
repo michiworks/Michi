@@ -1,7 +1,7 @@
 /* ── A reply's steps (StepsCard.tsx) ─────────────────────────────────────────
    One agent line (AgentLineBlocks.css) over the steps (WorkRow.css), on the
    raised ground while open. A step is a line of words, time and mark; the one
-   under way, and one that waits, is filled as a seat is (Seat.css). Every
+   under way, and one that waits for the person, is filled as a seat is (Seat.css). Every
    step's words start under that line's own. */
 
 .steps-card { position: relative; isolation: isolate; margin-top: 20px; }
@@ -62,6 +62,8 @@
 .work-row.steps-card__step:is([data-mark='running'], [data-mark='waiting']) { margin-block: 3px 5px; padding-block: 9px; background: var(--term-field); }
 .work-row.steps-card__step[data-mark='waiting'] { background: var(--term-waiting-f); }
 .work-row.steps-card__step:is([data-mark='running'], [data-mark='waiting']) .work-row__text { font-weight: 500; }
+/* What a blocked step waits for is said here only: whole. */
+.steps-card__step[data-status='blocked'] .work-row__second { white-space: normal; }
 /* Opening a row moves none of it: its words keep their weight, so they wrap the same, and on touch, where a lone
    line is centred in the row's height, the first line stands as high with a second one under it. */
 .work-row.steps-card__step:not([data-mark='running'], [data-mark='waiting']) .work-row__text { font-weight: 400; }

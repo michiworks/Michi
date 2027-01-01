@@ -45,7 +45,7 @@ export const PARSED_OUTPUT_TOOLS: ReadonlySet<string> = new Set([
   // Unified pages: a save's result card finds its page through the @name in the input, or the output's pageId line.
   'save_artifact', 'update_artifact',
   // A Bot's reply draws a card for the task or the routine these name.
-  WORK_TOOL.open, WORK_TOOL.say, WORK_TOOL.steps, WORK_TOOL.routine,
+  WORK_TOOL.open, WORK_TOOL.say, WORK_TOOL.steps, WORK_TOOL.stop, WORK_TOOL.routine, WORK_TOOL.changeRoutine,
 ]);
 
 /**

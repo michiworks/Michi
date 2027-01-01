@@ -219,6 +219,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
         const existing = this.sessions.get(id);
         if (existing) return existing;
         const enableFollowUps = opts.enableFollowUps !== false
+            && !isRunOwner(owner)
             && !isAssistantProfile(opts.toolProfile)
             && !isMaintenanceProfile(opts.toolProfile);
 
@@ -234,6 +235,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             ? renderBranchContext(opts.branchContext)
             : null;
         const preambleWith = (ancestors: AgentSession[], mergeContexts: string[], forkParent?: string) => botSystemPrompt(opts.toolProfile) ?? buildPreamble({
+            owner,
             enableFollowUps,
             // The assistant gets its own short tool note, not the ordinary chat tools; the Companion its own.
             ...(isAssistantProfile(opts.toolProfile) ? { toolCapabilities: assistantHead(opts.toolProfile) } : {}),
@@ -281,7 +283,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             enableFollowUps,
             preamble: effectivePreamble,
             // A forked transcript's first turn has had its reminder already.
-            firstUserGlue: isAssistantProfile(opts.toolProfile) || internal.nativeFork ? "" : buildFormatReminder(enableFollowUps),
+            firstUserGlue: isRunOwner(owner) || isAssistantProfile(opts.toolProfile) || internal.nativeFork ? "" : buildFormatReminder(enableFollowUps),
             parentChatId: isRunOwner(owner) ? undefined : opts.parentChatId,
             workspaceId: opts.workspaceId ?? null,
             ownerUserId: opts.ownerUserId ?? null,
@@ -397,6 +399,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             && !isAssistantProfile(opts.toolProfile)
             && !isMaintenanceProfile(opts.toolProfile);
         const preambleWith = (ancestors: AgentSession[], forkParent?: string) => botSystemPrompt(opts.toolProfile) ?? [buildPreamble({
+            owner,
             enableFollowUps,
             ...(isAssistantProfile(opts.toolProfile) ? { toolCapabilities: assistantHead(opts.toolProfile) } : {}),
             ...(isMaintenanceProfile(opts.toolProfile) ? { toolCapabilities: "maintenance" as const } : {}),

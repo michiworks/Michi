@@ -151,30 +151,27 @@
 }
 
 /* ── Controls (controls.tsx) ─────────────────────────────────────── */
-.settings-radio { display: flex; flex-direction: column; border: 1px solid var(--term-line); }
+.settings-radio { display: flex; flex-direction: column; border-radius: var(--ui-radius); background: var(--ui-ground); }
 .settings-radio__option {
   position: relative;
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 8px 12px;
-  background: var(--term-surface);
   cursor: pointer;
 }
-.settings-radio__option + .settings-radio__option { border-top: 1px solid var(--term-line); }
-.settings-radio__option.is-active { background: var(--term-alt); }
 .settings-radio__input {
   flex-shrink: 0;
-  width: 12px;
-  height: 12px;
-  margin: 0;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
   border: 1px solid var(--term-line-s);
+  border-radius: var(--ui-radius-pill);
   background: var(--term-surface-glass);
-  margin-top: 1px;
   appearance: none;
   cursor: pointer;
 }
-.settings-radio__input:checked { border-color: var(--term-accent); background: var(--term-accent); box-shadow: inset 0 0 0 2px var(--term-surface); }
+.settings-radio__input:checked { border-color: var(--term-accent); background: var(--term-accent); box-shadow: inset 0 0 0 4px var(--term-surface); }
 .settings-radio__label { display: block; font-family: var(--ui-font); font-size: var(--fs-md); line-height: 1.4; color: var(--term-mid); }
 .settings-radio__option.is-active .settings-radio__label { color: var(--term-fg); }
 .settings-radio__description { display: block; margin-top: 2px; font-size: var(--fs-md); line-height: 1.55; color: var(--term-muted); }
@@ -362,9 +359,9 @@
 .terminal-settings[data-cards] {
   /* Behind what sticks while rows scroll under it: the glass's own colour. */
   --settings-page: var(--term-surface);
-  --settings-card: color-mix(in srgb, var(--term-fg) 6%, transparent);
-  --settings-control: color-mix(in srgb, var(--term-fg) 10%, transparent);
-  --settings-control-hover: color-mix(in srgb, var(--term-fg) 15%, transparent);
+  --settings-card: var(--ui-ground);
+  --settings-control: var(--ui-fill);
+  --settings-control-hover: var(--ui-fill-hover);
   --settings-inset: 16px;
   /* What shows between a chosen accent and its ring: the ground it sits on. */
   --settings-ring-gap: color-mix(in srgb, var(--term-fg) 6%, var(--term-surface));
@@ -431,29 +428,13 @@
 .terminal-settings[data-cards] :is(.settings-row__state, .settings-row__status) { color: var(--term-mid); font-size: var(--fs-xl); }
 .terminal-settings[data-cards] .settings-row__status--warn { color: var(--term-waiting-text); }
 
-/* What can be set: a fill, no border. */
-.terminal-settings[data-cards] :is(.ui-input, .ui-select, .ui-search) {
-  border-color: transparent;
-  border-radius: var(--ui-radius);
-  background-color: var(--settings-control);
-}
-.terminal-settings[data-cards] :is(.ui-input, .ui-select):focus { border-color: color-mix(in srgb, var(--term-accent) 70%, var(--term-line)); }
-.terminal-settings[data-cards] .ui-input[aria-invalid='true'] { border-color: var(--term-danger); }
+/* The controls are the shared ones (index.css), a little taller. */
 .terminal-settings[data-cards] select.ui-select { height: 32px; }
 .terminal-settings[data-cards] .ui-btn { min-height: 32px; }
-.terminal-settings[data-cards] .ui-btn:not(.ui-btn--primary, .ui-btn--ghost) {
-  border-color: transparent;
-  background-color: var(--settings-control);
-  font-weight: 500;
-}
-.terminal-settings[data-cards] .ui-btn:not(.ui-btn--primary, .ui-btn--ghost, :disabled, [aria-disabled='true']):active { background-color: var(--settings-control-hover); }
-.terminal-settings[data-cards] .ui-segmented { padding: 2px; border: 0; border-radius: var(--ui-radius); background: var(--settings-card); }
-.terminal-settings[data-cards] .ui-segmented__option { min-height: 28px; border-left: 0; border-radius: var(--ui-radius-sm); }
+.terminal-settings[data-cards] .ui-btn:not(.ui-btn--primary, .ui-btn--ghost) { font-weight: 500; }
+.terminal-settings[data-cards] .ui-segmented { padding: 2px; }
+.terminal-settings[data-cards] .ui-segmented__option { min-height: 28px; }
 .terminal-settings[data-cards] .ui-switch:not([aria-checked='true']) { background: var(--settings-control); box-shadow: none; }
-@media (hover: hover) and (pointer: fine) {
-  .terminal-settings[data-cards] select.ui-select:not(:disabled):hover,
-  .terminal-settings[data-cards] .ui-btn:not(.ui-btn--primary, .ui-btn--ghost, :disabled, [aria-disabled='true']):hover { background-color: var(--settings-control-hover); }
-}
 
 /* Machines: the list fills its card; a machine's name reads as a setting's,
    its line under it and its status as a row's description. */
@@ -471,12 +452,8 @@
 .terminal-settings[data-cards] .ui-btn--sm { min-height: 28px; font-size: var(--fs-md); padding: 3px 10px; }
 
 /* Radio lists sit on their ground as rows. */
-.terminal-settings[data-cards] .settings-radio { margin: 0 calc(-1 * var(--settings-inset)); border: 0; }
-.terminal-settings[data-cards] .settings-radio__option { gap: 12px; min-height: 40px; padding: 10px var(--settings-inset); background: transparent; }
-.terminal-settings[data-cards] .settings-radio__option + .settings-radio__option { border-top: 0; }
-.terminal-settings[data-cards] .settings-radio__option.is-active { background: transparent; }
-.terminal-settings[data-cards] .settings-radio__input { width: 16px; height: 16px; border-radius: var(--ui-radius-pill); }
-.terminal-settings[data-cards] .settings-radio__input:checked { box-shadow: inset 0 0 0 4px var(--term-surface); }
+.terminal-settings[data-cards] .settings-radio { margin: 0 calc(-1 * var(--settings-inset)); background: none; }
+.terminal-settings[data-cards] .settings-radio__option { gap: 12px; min-height: 40px; padding: 10px var(--settings-inset); }
 .terminal-settings[data-cards] .settings-radio__label { color: var(--term-fg); font-size: var(--fs-xl); }
 .terminal-settings[data-cards] .settings-section__body > .settings-section__block:has(> .settings-radio) { margin: 0; }
 

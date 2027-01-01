@@ -200,7 +200,7 @@ process.stdin.on('data', (chunk) => {
     fs.chmodSync(agent, 0o755);
     const host = createDefaultHost({
       logLevel: 'silent',
-      ports: { prompt: { stableSystemPrompt: (mode, followUps) => `STABLE ${mode} ${followUps}` } },
+      ports: { prompt: { stableSystemPrompt: (_owner, mode, followUps) => `STABLE ${mode} ${followUps}` } },
     });
     const runtime = createAntigravityRuntime({ host, bridge, antigravity: { binPath: agent } });
     t.after(() => runtime.shutdown());
@@ -302,15 +302,15 @@ describe('Antigravity flavor', () => {
     assert.deepEqual(metadata({ owner: { mode: 'interactive', key: 'chat-1' }, enableFollowUps: false, toolProfile: profile }),
       { antigravity: { systemPrompt: { append: 'STABLE' } } });
     assert.deepEqual(calls, [
-      ['sentinel', true, true, false, undefined],
-      ['sentinel', false, true, false, profile],
+      [null, 'sentinel', true, true, false, undefined],
+      [{ mode: 'interactive', key: 'chat-1' }, 'sentinel', false, true, false, profile],
     ]);
     calls.length = 0;
     assert.equal(metadata({ owner: { mode: 'headless', key: 'run-1' } }), undefined);
     assert.deepEqual(calls, []);
     // A restricted profile is passed on as restricted.
     metadata({ toolProfile: { allowedToolNames: [], restricted: true } });
-    assert.equal(calls[0]?.[3], true);
+    assert.equal(calls[0]?.[4], true);
   });
 
   it('sends no metadata when the host has no stable prompt', () => {

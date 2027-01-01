@@ -22,7 +22,7 @@ const reply: ChatMessage = {
 function renderReply(decorations: MetaChatDecorations | null) {
   return render(
     <MetaChatDecorationsContext.Provider value={decorations}>
-      <MessageBlock m={reply} index={0} isDark={false} onEdit={() => {}} copyText={() => ''} showThoughts={false}
+      <MessageBlock m={reply} index={0} onEdit={() => {}} copyText={() => ''} showThoughts={false}
         density="comfortable" workspaceId="ws-assistant" backendConnectionId="local" />
     </MetaChatDecorationsContext.Provider>,
   );
@@ -51,7 +51,7 @@ describe('the Meta agent window decorations on the shared message list', () => {
   it('names each tool call in its own words inside the line run', () => {
     render(
       <MetaChatDecorationsContext.Provider value={{ toolLine }}>
-        <MessageBlock m={reply} index={0} isDark={false} copyText={() => ''} showThoughts={false} density="comfortable" />
+        <MessageBlock m={reply} index={0} copyText={() => ''} showThoughts={false} density="comfortable" />
       </MetaChatDecorationsContext.Provider>,
     );
     fireEvent.click(document.querySelector('button.agent-line') as HTMLElement);
@@ -63,7 +63,7 @@ describe('the Meta agent window decorations on the shared message list', () => {
   it('keeps the window\'s corner actions on hover, even under its latest reply', () => {
     render(
       <MetaChatDecorationsContext.Provider value={{ assistantLabel: <span>Meta agent</span> }}>
-        <MessageBlock m={reply} index={0} isDark={false} copyText={() => ''} showThoughts={false}
+        <MessageBlock m={reply} index={0} copyText={() => ''} showThoughts={false}
           density="comfortable" pinned />
       </MetaChatDecorationsContext.Provider>,
     );

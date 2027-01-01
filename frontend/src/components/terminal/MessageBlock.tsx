@@ -800,7 +800,6 @@ const ANSWER_FEATURES: import('../MarkdownContent').MarkdownFeatureProfile = {
 
 function renderSegments(
   segments: ReturnType<typeof useVisibleStream>['segments'],
-  isDark: boolean,
   subagents?: readonly SubagentInfo[],
   opts?: {
     streamingMarkdownBlocks?: boolean;
@@ -829,7 +828,6 @@ function renderSegments(
               <MarkdownContent
                 text={seg.text}
                 size="sm"
-                className={isDark ? 'prose-invert' : ''}
                 revealTailChars={seg.revealTailChars}
                 features={ANSWER_FEATURES}
               />
@@ -838,7 +836,6 @@ function renderSegments(
             <StreamingMarkdownContent
               text={seg.text}
               size="sm"
-              className={isDark ? 'prose-invert' : ''}
               revealTailChars={seg.revealTailChars}
               features={ANSWER_FEATURES}
             />
@@ -850,7 +847,6 @@ function renderSegments(
         <MarkdownContent
           text={seg.text}
           size="sm"
-          className={isDark ? 'prose-invert' : ''}
           revealTailChars={seg.revealTailChars}
           features={ANSWER_FEATURES}
         />
@@ -889,7 +885,6 @@ interface AnswerRunViewProps {
   blocks: AssistantBlock[];
   tools: ToolCallState[];
   incomingCarry?: SentinelCarry;
-  isDark: boolean;
   subagents?: readonly SubagentInfo[];
   runtimeId?: string | null;
   onSmoothingChange?: (isSmoothing: boolean) => void;
@@ -903,7 +898,6 @@ function AnswerRunViewInner({
   blocks,
   tools,
   incomingCarry,
-  isDark,
   subagents,
   runtimeId,
   onSmoothingChange,
@@ -922,7 +916,7 @@ function AnswerRunViewInner({
   }, [isSmoothing, onSmoothingChange]);
   return (
     <MarkdownTableLiveContext.Provider value={turnLive || streaming || isSmoothing}>
-      {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: streaming || isSmoothing, liveTail, runTarget, answerUiScope })}
+      {renderSegments(segments, subagents, { streamingMarkdownBlocks: streaming || isSmoothing, liveTail, runTarget, answerUiScope })}
     </MarkdownTableLiveContext.Provider>
   );
 }
@@ -931,7 +925,6 @@ const AnswerRunView = React.memo(AnswerRunViewInner, (prev, next) =>
   sameBlockRefs(prev.blocks, next.blocks) &&
   sameToolRefs(prev.tools, next.tools) &&
   carryEqual(prev.incomingCarry, next.incomingCarry) &&
-  prev.isDark === next.isDark &&
   prev.subagents === next.subagents &&
   prev.runtimeId === next.runtimeId &&
   prev.onSmoothingChange === next.onSmoothingChange &&
@@ -1117,13 +1110,11 @@ const AgentClusterView = React.memo(AgentClusterViewInner, (prev, next) =>
 
 function LegacyAssistantBody({
   m,
-  isDark,
   subagents,
   runtimeId,
   onSmoothingChange,
 }: {
   m: ChatMessage;
-  isDark: boolean;
   subagents?: readonly SubagentInfo[];
   runtimeId?: string | null;
   onSmoothingChange?: (isSmoothing: boolean) => void;
@@ -1135,14 +1126,13 @@ function LegacyAssistantBody({
   }, [isSmoothing, onSmoothingChange]);
   return (
     <MarkdownTableLiveContext.Provider value={!!m.streaming || isSmoothing}>
-      {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: !!m.streaming || isSmoothing, runTarget, answerUiScope: m.id })}
+      {renderSegments(segments, subagents, { streamingMarkdownBlocks: !!m.streaming || isSmoothing, runTarget, answerUiScope: m.id })}
     </MarkdownTableLiveContext.Provider>
   );
 }
 
 interface BlockAssistantRunsProps {
   m: ChatMessage;
-  isDark: boolean;
   showThoughts: boolean;
   subagents?: readonly SubagentInfo[];
   runtimeId?: string | null;
@@ -1344,7 +1334,6 @@ function StepsStretch({ split, settled, turnDurationMs, ...props }: BlockAssista
 
 function BlockAssistantRuns({
   m,
-  isDark,
   showThoughts,
   subagents,
   runtimeId,
@@ -1404,7 +1393,6 @@ function BlockAssistantRuns({
                 blocks={run.blocks}
                 tools={relevantTools(run.blocks, byId)}
                 incomingCarry={run.incomingCarry}
-                isDark={isDark}
                 subagents={subagents}
                 runtimeId={runtimeId}
                 answerUiScope={`${m.id}:${run.id}`}
@@ -1462,7 +1450,6 @@ function BlockAssistantRuns({
             blocks={run.blocks}
             tools={tools}
             incomingCarry={run.incomingCarry}
-            isDark={isDark}
             subagents={subagents}
             runtimeId={runtimeId}
             onSmoothingChange={run.id === tailAnswerRunId ? onSmoothingChange : undefined}
@@ -2144,7 +2131,6 @@ interface MessageBlockProps {
   nodeId?: string;
   backendConnectionId?: string;
   index: number;
-  isDark: boolean;
   onRetry?: () => void;
   retryModels?: readonly RetryModelOption[];
   onRetryOnModel?: (modelId: string) => void;
@@ -2592,7 +2578,6 @@ function MessageBlockInner({
   nodeId,
   backendConnectionId,
   index,
-  isDark,
   onRetry,
   retryModels,
   onRetryOnModel,
@@ -2860,13 +2845,13 @@ function MessageBlockInner({
                 data-density={density}
                 style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
               >
-                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />
+                <MarkdownContent text={userMarkdown(m.text)} size="sm" features={USER_FEATURES} />
               </div>
             )}
           </div>
         ) : scheduledPrompt ? (
           <ScheduledPrompt text={m.text} lang={lang}>
-            <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />
+            <MarkdownContent text={userMarkdown(m.text)} size="sm" features={USER_FEATURES} />
           </ScheduledPrompt>
         ) : systemLine ? (
           <div className="mm-plan-result" title={systemLine.title}>
@@ -2891,8 +2876,8 @@ function MessageBlockInner({
                 style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
               >
                 {systemLine.crWake
-                  ? <CrWakeComments wake={systemLine.crWake} fallback={<MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />} />
-                  : <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />}
+                  ? <CrWakeComments wake={systemLine.crWake} fallback={<MarkdownContent text={userMarkdown(m.text)} size="sm" features={USER_FEATURES} />} />
+                  : <MarkdownContent text={userMarkdown(m.text)} size="sm" features={USER_FEATURES} />}
               </div>
             </Reveal>
           </div>
@@ -2935,7 +2920,6 @@ function MessageBlockInner({
               <MarkdownContent
                 text={userMarkdown(m.text)}
                 size="sm"
-                className={isDark ? 'prose-invert' : ''}
                 features={userFeatures}
               />
             ) : reviewHead !== undefined ? (
@@ -2946,7 +2930,6 @@ function MessageBlockInner({
                   <MarkdownContent
                     text={userMarkdown(text)}
                     size="sm"
-                    className={isDark ? 'prose-invert' : ''}
                     features={userFeatures}
                   />
                 )}
@@ -2956,7 +2939,6 @@ function MessageBlockInner({
                 <MarkdownContent
                   text={userMarkdown(m.text)}
                   size="sm"
-                  className={isDark ? 'prose-invert' : ''}
                   features={userFeatures}
                 />
               </CollapsibleUserText>
@@ -3005,7 +2987,6 @@ function MessageBlockInner({
           {hasAssistantBlocks(m) ? (
             <BlockAssistantBody
               m={m}
-              isDark={isDark}
               showThoughts={showThoughts}
               showSteps={showSteps}
               subagents={subagents}
@@ -3019,7 +3000,6 @@ function MessageBlockInner({
           ) : emptyFailedReply ? null : (
             <LegacyAssistantBody
               m={m}
-              isDark={isDark}
               subagents={subagents}
               runtimeId={runtimeId}
               onSmoothingChange={onVisibleSmoothingChange}
@@ -3234,7 +3214,6 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.nodeId === next.nodeId &&
   prev.backendConnectionId === next.backendConnectionId &&
   prev.index === next.index &&
-  prev.isDark === next.isDark &&
   prev.showThoughts === next.showThoughts &&
   !!prev.showSteps === !!next.showSteps &&
   prev.density === next.density &&

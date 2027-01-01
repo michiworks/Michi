@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import type { PageBlock } from 'michi-shared';
 import { installMockApi } from '../fixtures/mockApi';
-import { openArea, openThreadFromSidebar, settingsMain } from '../fixtures/shell';
+import { openArea, openSettings, openThreadFromSidebar, settingsMain } from '../fixtures/shell';
 import { createSpacesLiveUpdatesMock, liveAssistant, liveWorkspace, LIVE_PAGE_ID } from '../fixtures/spacesLiveUpdatesFixtures';
 
 // A move of the pointer restyles what its hover changes, not the surface it
@@ -207,5 +207,76 @@ test.describe('added message restyle cost', () => {
       expect(await colour(target)).toBe(shell);
     }
     await page.close();
+  });
+});
+
+/** The colours a reader sees: the shell's ground and ink, the last message and its code, and buttons that carry a hover fade. */
+const seenColours = (page: Page) => page.evaluate((last) => Object.fromEntries(
+  ['html', '.terminal-shell', `[data-msg-id="${last}"] strong`, `[data-msg-id="${last}"] .michi-code-token`, '.topbar-icon-btn', '.area-rail__btn']
+    .map((selector) => {
+      const style = getComputedStyle(document.querySelector(selector)!);
+      return [selector, [style.color, style.backgroundColor, style.borderTopColor]];
+    })), `m${SHORT - 1}`);
+
+// A palette change is a one-frame cut (designScans TR-38). Every element takes new colours, so one restyle of the
+// page is its price; it was paid three times over, and each hover fade in the thread ran and sent its events.
+test.describe('palette switch', () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  test('it restyles the page once and starts no colour fade', async ({ page }) => {
+    await open(page, 'thread', { size: SHORT });
+    await openSettings(page, 'Appearance');
+    const palette = (name: string) => page.getByRole('group', { name: 'Palette' }).getByRole('button', { name, exact: true });
+    await palette('Bone').click();
+    await expect(palette('Bone')).toHaveAttribute('aria-pressed', 'true');
+    await page.evaluate(() => {
+      const seen = window as unknown as { fades: string[] };
+      seen.fades = [];
+      document.addEventListener('transitionrun', (event) => { if (/color|shadow|fill|stroke/.test(event.propertyName)) seen.fades.push(event.propertyName); }, true);
+    });
+    // Light to dark, then dark to dark. A scripted click: the pointer crossing the page would start hover fades of its own.
+    for (const name of ['Monokai', 'Gruvbox']) {
+      const dom = await page.evaluate(() => document.getElementsByTagName('*').length);
+      const counts = await restyledBy(page, async () => {
+        await palette(name).evaluate((button: HTMLButtonElement) => button.click());
+        for (let frame = 0; frame < 6; frame += 1) await nextFrame(page);
+      });
+      console.log(`[palette-restyle] ${JSON.stringify({ name, dom, counts })}`);
+      expect(counts.filter((count) => count > dom * 0.8), `${name}: restyles of the whole page`).toHaveLength(1);
+    }
+    expect(await page.evaluate(() => (window as unknown as { fades: string[] }).fades)).toEqual([]);
+
+    // The cut lands on the palette's own colours: the same as a page that opened in it.
+    await page.keyboard.press('Escape');
+    await expect(settingsMain(page)).toBeHidden();
+    await page.mouse.move(0, 0);
+    const switched = await seenColours(page);
+    await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, terminalPalette: 'gruvbox' })));
+    await page.goto('/');
+    await openArea(page, 'conversations');
+    await openThreadFromSidebar(page, 'Hover thread');
+    await expect(page.locator(`[data-msg-id="m${SHORT - 1}"] .michi-code-token`).first()).toBeVisible();
+    await page.mouse.move(0, 0);
+    await expect.poll(() => seenColours(page)).toEqual(switched);
+  });
+
+  test('a phone paints its root the top bar’s colour, and a wide window does not keep it', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, terminalPalette: 'monokai' }));
+      localStorage.setItem('michi:migrated', '1');
+    });
+    await installMockApi(page, { workspaces: [thread(SHORT), liveAssistant], custom: createSpacesLiveUpdatesMock().handle });
+    await page.goto('/');
+    await expect(page.locator('.home-page')).toBeVisible();
+    const colours = () => page.evaluate(() => {
+      const ground = (element: Element) => getComputedStyle(element).backgroundColor;
+      return { html: ground(document.documentElement), body: ground(document.body), band: document.querySelector('meta[name="theme-color"]')!.getAttribute('content') };
+    });
+    await expect.poll(async () => { const { html, body, band } = await colours(); return html === band && body === band; }).toBe(true);
+    await page.setViewportSize({ width: 1200, height: 844 });
+    await expect.poll(() => page.evaluate(() => [document.documentElement, document.body].map((root) => root.style.backgroundColor))).toEqual(['', '']);
+    await context.close();
   });
 });

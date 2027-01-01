@@ -1,12 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { WorkflowTemplateLastRunV1, WorkflowTemplateShapeV1 } from 'michi-shared';
+import type { WorkflowTemplateShapeV1 } from 'michi-shared';
 import { WorkflowsPane } from './WorkflowsPane';
-import { runsShown } from './WorkflowShape';
 import { WorkflowLibraryContext, type WorkflowLibraryEntry, type WorkflowLibrarySource } from '../../workflows/workflowScriptCommands';
-
-const chat = vi.hoisted(() => ({ revealNode: vi.fn((_nodeId: string, _opts?: { workspaceId?: string }) => true), selectProject: vi.fn() }));
-vi.mock('../../../../state/chatStore', () => ({ useOptionalChatActions: () => chat }));
 
 const FANOUT: WorkflowTemplateShapeV1 = {
   phases: [{ title: 'Split', agents: ['planner'] }, { title: 'Review', agents: ['reviewer'] }, { title: 'Merge', agents: ['editor'] }],
@@ -27,15 +23,9 @@ const COMPARE: WorkflowTemplateShapeV1 = {
   uses: [],
   args: ['question'],
 };
-const NOW = Date.now();
-const RUN: WorkflowTemplateLastRunV1 = {
-  runId: 'wr_1', workspaceId: 'ws-1', nodeId: 'n-run', status: 'completed', startedAt: NOW - 3 * 3_600_000 - 4 * 60_000, endedAt: NOW - 3 * 3_600_000,
-  phases: [{ title: 'Split', status: 'completed', agents: 1 }, { title: 'Review', status: 'completed', agents: 12 }, { title: 'Merge', status: 'completed', agents: 1 }],
-};
-
 const ENTRIES: WorkflowLibraryEntry[] = [
   { name: 'compare-abc', description: 'GPT-6.1 sol, Gemini 3.1 Pro and Sonnet 5 answer, then this chat writes a synthesis', source: 'personal', trust: 'trusted', trustId: 'wt_1', shape: COMPARE },
-  { name: 'fanout-review', description: 'Splits a review into parts', whenToUse: 'A change too large for one review', source: 'builtin', trust: 'untrusted', relPath: 'fanout-review.js', shape: FANOUT, lastRun: RUN },
+  { name: 'fanout-review', description: 'Splits a review into parts', whenToUse: 'A change too large for one review', source: 'builtin', trust: 'untrusted', relPath: 'fanout-review.js', shape: FANOUT },
   { name: 'review-loop', description: 'Opus drafts, Codex and Kiro review until both approve', source: 'repo', trust: 'trusted', trustId: 'wt_2', relPath: 'review-loop.js', shape: LOOP },
   { name: 'review-loop', description: 'An older copy', source: 'personal', trust: 'untrusted', shadowed: true },
   { name: 'migrate-callers', description: 'Find callers, change each in a worktree, verify', source: 'personal', trust: 'changed', trustId: 'wt_3', sha256: 'a'.repeat(64) },
@@ -51,10 +41,10 @@ function source(patch: Partial<WorkflowLibrarySource> = {}) {
   };
 }
 
-function renderPane(library: WorkflowLibrarySource | null, onNav = vi.fn()) {
+function renderPane(library: WorkflowLibrarySource | null) {
   return render(
     <WorkflowLibraryContext.Provider value={library}>
-      <WorkflowsPane workspaceId={expect.getState().currentTestName!} onNav={onNav} />
+      <WorkflowsPane workspaceId={expect.getState().currentTestName!} />
     </WorkflowLibraryContext.Provider>,
   );
 }
@@ -68,11 +58,6 @@ async function openDetail(name: string) {
   fireEvent.click(within(await card(name)).getByRole('button', { name }));
   return screen.findByTestId('workflow-detail');
 }
-
-beforeEach(() => {
-  chat.revealNode.mockClear();
-  chat.selectProject.mockClear();
-});
 
 describe('Settings › Workflows', () => {
   it('keeps the library visible during a reopen and the refresh after revoke', async () => {
@@ -127,50 +112,18 @@ describe('Settings › Workflows', () => {
     expect((await card('migrate-callers')).textContent).toContain('Find callers, change each in a worktree, verify');
   });
 
-  it('a card shows how its last ended run went, and one that never ran shows nothing', async () => {
+  it('the detail draws the graph, with the command, limits and where the script lives', async () => {
     renderPane(source());
-    expect((await card('fanout-review')).querySelector('.wf-run')!.textContent).toBe('Done· 3h ago');
-    expect((await card('review-loop')).querySelector('.wf-run')).toBeNull();
-  });
-
-  it('names every workflow that runs at the top with how its last run ended, in words', async () => {
-    const failed: WorkflowTemplateLastRunV1 = { ...RUN, status: 'failed' };
-    renderPane(source({ list: vi.fn(async () => ENTRIES.map((entry) => entry.name === 'compare-abc' ? { ...entry, lastRun: failed } : entry)) }));
-    const top = await screen.findByRole('region', { name: 'Last runs' });
-    // The hidden copy of review-loop does not count.
-    expect(top.textContent).toContain('4 workflows');
-    expect(within(top).getAllByRole('listitem').map((item) => [item.getAttribute('data-outcome'), item.textContent])).toEqual([
-      ['failed', 'compare-abcFailed'], ['completed', 'fanout-reviewDone'], ['none', 'review-loopNot run'], ['none', 'migrate-callersNot run'],
-    ]);
-  });
-
-  it('gives the last place at the top to how many more there are', () => {
-    const names = (count: number) => Array.from({ length: count }, (_, index) => index);
-    expect(runsShown(names(8))).toEqual({ shown: names(8), more: 0 });
-    expect(runsShown(names(12))).toEqual({ shown: names(7), more: 5 });
-  });
-
-  it('the detail draws the graph with the last run on its steps; Open run opens the chat it ran in', async () => {
-    const onNav = vi.fn();
-    renderPane(source(), onNav);
     const detail = await openDetail('fanout-review');
     expect(screen.getByRole('heading', { name: 'fanout-review' })).toBeTruthy();
     expect(screen.getByText('Built-in workflow · Shows a plan card')).toBeTruthy();
     expect(within(detail).getByText('A change too large for one review')).toBeTruthy();
     expect(detail.querySelector('.wf-detail-command code')!.textContent).toBe('/fanout-review <task>');
     const steps = within(detail).getByTestId('workflow-steps');
-    expect([...steps.querySelectorAll('.wf-step')].map((step) => [step.querySelector('.wf-step-title')?.textContent, step.querySelector('.wf-step-outcome .sr-only')?.textContent])).toEqual([
-      ['Split', 'Done, 1 agent'],
-      ['Review', 'Done, 12 agents'],
-      ['Merge', 'Done, 1 agent'],
-    ]);
+    expect([...steps.querySelectorAll('.wf-step-title')].map((title) => title.textContent)).toEqual(['Split', 'Review', 'Merge']);
     expect([...steps.querySelectorAll('.wf-step-role-runtime')].map((runtime) => runtime.textContent)).toEqual(['Claude', 'Codex', 'Claude']);
-    expect(detail.querySelector('.wf-detail-run .wf-run')!.textContent).toBe('Done· 3h ago · 4m 00s');
     expect(screen.getByText('3M tokens · 90 min · 14 agents')).toBeTruthy();
     expect(screen.getByText('Built into Michi')).toBeTruthy();
-    fireEvent.click(within(detail).getByRole('button', { name: 'Open run' }));
-    expect(chat.revealNode).toHaveBeenCalledWith('n-run', { workspaceId: expect.getState().currentTestName });
-    expect(onNav).toHaveBeenCalledWith('dashboard');
   });
 
   it('a role meta gives no runtime reads Chosen per run; a gate step reads You decide', async () => {
@@ -181,7 +134,6 @@ describe('Settings › Workflows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Workflows' }));
     detail = await openDetail('review-loop');
     expect(within(detail).getByText('You decide')).toBeTruthy();
-    expect(within(detail).queryByRole('button', { name: 'Open run' })).toBeNull();
     expect(screen.getByText('.michi/workflows/review-loop.js')).toBeTruthy();
   });
 

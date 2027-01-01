@@ -182,8 +182,8 @@
 .ask-change.is-stacked .ask-change-after { font-weight: 400; }
 /* A long old text stays readable: the Was tag already says it is replaced. */
 .ask-change.is-stacked .ask-change-before { text-decoration: none !important; }
-/* A long value (a full prompt) starts as its first lines, with a toggle
-   under it. Line breaks and indentation stay as written. */
+/* A long value (a full prompt) starts as its first lines (DetailText sets how
+   many), with a toggle under it. Line breaks and indentation stay as written. */
 .ask-clamp {
   display: flex;
   flex-direction: column;
@@ -195,8 +195,6 @@
 .ask-clamp-text.is-clamped {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6; /* CLAMP_LINES in UserInputBanner.tsx */
-  line-clamp: 6;
   overflow: hidden;
 }
 .ask-clamp-toggle {

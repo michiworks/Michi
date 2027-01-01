@@ -1,4 +1,4 @@
-import { AgentRunCompletionMode, AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, isAgentRunTerminal, isDelegatedSubagentRun, latestRunPermissionDenial, michiBareToolName, upgradeStoredToolCall } from 'michi-shared';
+import { AgentRunCompletionMode, AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, isAgentRunTerminal, isDelegatedSubagentRun, latestRunPermissionDenial, michiBareToolName, stripTurnMetadataSentinels, upgradeStoredToolCall } from 'michi-shared';
 import type { AgentRunDtoV1, AgentRunEventV1, AgentRunInteractionDtoV1, JsonValue, SubagentActivity, SubagentInfo, SubagentSource } from 'michi-shared';
 import { backendEntityId, serverEntityId } from '../../../config/backendIdentity';
 import { agentResourceKey, type AgentResourceIdentity } from '../../../state/agentIdentity';
@@ -107,7 +107,11 @@ function runToolCalls(events: readonly AgentRunEventV1[]): ToolCallState[] {
   return [...byId.values()].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
 }
 
-/** What a Run did and wrote, in order: consecutive pieces of its text joined, each call where it began. */
+/**
+ * What a Run did and wrote, in order: consecutive pieces of its text joined,
+ * each call where it began. A Run from before its runtime had the worker
+ * prompt wrote a chat's metadata lines; they are left out, as in a chat.
+ */
 export type RunTimelineItem =
   | { kind: 'text'; key: string; text: string }
   | { kind: 'tool'; key: string; tool: ToolCallState };
@@ -134,6 +138,7 @@ export function agentRunTimeline(events: readonly AgentRunEventV1[]): readonly R
       items.push({ kind: 'tool', key: id, tool });
     }
   }
+  for (const item of items) if (item.kind === 'text') item.text = stripTurnMetadataSentinels(item.text);
   const shown = items.filter((item) => item.kind === 'tool' || item.text.trim());
   timelines.set(events, shown);
   return shown;

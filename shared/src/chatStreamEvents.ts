@@ -245,6 +245,7 @@ export interface UserInputApproval {
   subject?: string;
   /** A time on some weekdays (0 is Sunday), drawn as a week strip. */
   week?: { days: number[]; time: string; zone?: string };
+  /** Drawn as chips, but for when it runs: a `next` fact, and the `schedule` fact right before it (`strong` the schedule, `text` its zone). */
   facts?: UserInputApprovalFact[];
   /** The long text approved (a prompt, a call's arguments), shown folded. */
   body?: { text: string; code?: boolean };

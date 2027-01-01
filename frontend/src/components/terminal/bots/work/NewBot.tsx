@@ -6,6 +6,7 @@ import { isImeComposing } from '../../../../lib/ime';
 import type { BotMachine } from '../../../../state/bots/botMachines';
 import { Button } from '../../../ui/controls';
 import { CloudIcon, LaptopIcon } from '../../icons';
+import { SettingsRow } from '../../pages/settings/SettingsSection';
 import { useBotRuntime } from '../useBotRuntime';
 import { BotFace } from './BotFace';
 import { BotFacePicker } from './BotFacePicker';
@@ -135,25 +136,25 @@ export function NewBot({ bots, machines = [], connectionId = LOCAL_BACKEND_CONNE
         <div className="new-bot__charter"><textarea ref={charterField} className="bot-field" rows={1} value={charter} placeholder="What does it look after?" aria-label="What does it look after?" {...described('charter')}
           onChange={(event) => { setCharter(event.target.value); if (problem?.at === 'charter') setProblem(null); }} /></div>
         {problemAt('charter')}
-        {machines.length > 1 && (
-          <section className="bot-surface__section">
-            <h2 id={`${id}-machine`} className="t-small-heading">Runs on</h2>
-            <div role="group" aria-labelledby={`${id}-machine`} className="bot-places__row">
-              {machines.map((machine) => (
-                <button key={machine.connectionId} type="button" className="bot-place" aria-pressed={machine.connectionId === connectionId} disabled={creating}
-                  onClick={() => moveTo(machine.connectionId)}>
-                  {machine.remote ? <CloudIcon /> : <LaptopIcon />}
-                  <span className="bot-place__name">{machine.name}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-        <section className="bot-surface__section">
-          <h2 id={`${id}-where`} className="t-small-heading">Where</h2>
-          <BotPlaces key={connectionId} labelledBy={`${id}-where`} places={places} bots={housemates} scope={scope} onChange={setScope} />
-        </section>
-        <div className="bot-surface__rows"><BotModelRow key={connectionId} connectionId={connectionId} runtime={runtime ?? defaultRuntime} onChange={setRuntime} /></div>
+        <div className="bot-surface__rows">
+          {machines.length > 1 && (
+            <SettingsRow label="Runs on" labelId={`${id}-machine`}>
+              <div role="group" aria-labelledby={`${id}-machine`} className="bot-places__row">
+                {machines.map((machine) => (
+                  <button key={machine.connectionId} type="button" className="bot-place" aria-pressed={machine.connectionId === connectionId} disabled={creating}
+                    onClick={() => moveTo(machine.connectionId)}>
+                    {machine.remote ? <CloudIcon /> : <LaptopIcon />}
+                    <span className="bot-place__name">{machine.name}</span>
+                  </button>
+                ))}
+              </div>
+            </SettingsRow>
+          )}
+          <SettingsRow label="Where" labelId={`${id}-where`}>
+            <BotPlaces key={connectionId} labelledBy={`${id}-where`} places={places} bots={housemates} scope={scope} onChange={setScope} />
+          </SettingsRow>
+          <BotModelRow key={connectionId} connectionId={connectionId} runtime={runtime ?? defaultRuntime} onChange={setRuntime} />
+        </div>
       </BotSurface>
     </form>
   );

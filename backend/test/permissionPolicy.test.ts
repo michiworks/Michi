@@ -72,7 +72,7 @@ for (const [label, grantKey] of [['michiGrantKey', michiGrantKey], ['michiPermis
 // asks in Ask. A new Michi tool fails the catalog test below until it is
 // placed in one of the two lists.
 const SELF_SCOPED = new Set([
-    'read_settings', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'save_workflow', 'manage_threads', 'michi_docs', 'michi_skills', 'list_workflows', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
+    'read_settings', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'edit_bot', 'save_workflow', 'manage_threads', 'michi_docs', 'michi_skills', 'list_workflows', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
     'read_conversation_updates', 'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane',
     'read_home', 'list_pages', 'read_page', 'read_database', 'list_page_components', 'read_page_component', 'list_tasks',
     'list_scheduled_jobs', 'list_agents', 'check_agent', 'wait_agent', 'list_artifacts', 'search_artifacts', 'delete_artifact', 'start_conversation',

@@ -64,15 +64,11 @@
 .work-line[aria-expanded='true'] .work-question__chev-g { transform: rotate(90deg); }
 /* DecisionCard lays its facts out by the width of the task's page; here that is this box. */
 .work-question__body { container: task-page / inline-size; margin: 0 14px 0 34px; padding: 4px 0 14px; }
-.work-question__body .decision-card__option { border-color: var(--term-line-s); }
-.work-question__body .decision-card__option:active { background: var(--term-alt2); }
-.work-question__body .decision-card__option:has(> input:checked) { border-color: var(--term-fg); background: var(--term-alt2); }
 .work-question__said { display: grid; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--term-mid); }
 .work-question__said > li { white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-question__reads { display: block; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; }
 
 @media (hover: hover) {
-  .work-question__body .decision-card__option:hover { background: var(--term-alt2); }
   .work-card .work-card__step:hover { background: var(--term-alt2); }
   .work-card__open:hover .work-card__go { color: var(--term-fg); }
   .work-card__chip:hover { color: var(--term-fg); }

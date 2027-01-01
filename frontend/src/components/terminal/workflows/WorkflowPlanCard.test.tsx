@@ -72,6 +72,16 @@ describe('WorkflowPlanCard', () => {
     expect(within(card).getAllByRole('button').slice(-3)).toEqual(['Start', 'Cancel', 'View script'].map((name) => within(card).getByRole('button', { name })));
   });
 
+  it('draws no mark before its name while it waits, read as Needs you; a requested Start shows a pending ring', () => {
+    const { container, rerender } = render(<WorkflowPlanCard run={run(plan())} identity={IDENTITY} commands={commands()} />);
+    const head = () => container.querySelector('.seat-ground__head')!;
+    expect(head().querySelector('svg')).toBeNull();
+    expect(head().textContent).toMatch(/^Needs you: /);
+    rerender(<WorkflowPlanCard run={run(plan({ startRequested: true }))} identity={IDENTITY} commands={commands()} />);
+    expect(head().querySelector('.wf-head__mark svg')).toBeTruthy();
+    expect(head().textContent).not.toContain('Needs you');
+  });
+
   it('a model button opens the ready models under its seat, and a pick edits meta for that role', async () => {
     const controls = commands();
     render(<WorkflowPlanCard run={run(plan())} identity={IDENTITY} commands={controls} />);

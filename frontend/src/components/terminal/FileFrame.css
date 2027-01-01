@@ -1,0 +1,56 @@
+/* A file's view (FileFrame.tsx), in the File pane and the Files pane. */
+.file-frame {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  container: file-frame / inline-size;
+}
+.file-frame__scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  outline: none;
+  color: var(--term-fg);
+}
+.file-frame[data-view='source'] > .file-frame__scroll { padding-top: 8px; }
+/* The text starts where the caption's mark does. */
+.file-markdown { padding: 12px 36px 56px 24px; }
+/* Alone in the strip, or zoomed, it reads at the chat's width. */
+.file-frame[data-measured] .file-markdown {
+  box-sizing: content-box;
+  max-width: var(--file-measure);
+  margin-inline: auto;
+  padding-inline: 24px;
+}
+.pv-doc .file-markdown,
+.pv-thumb-doc .file-markdown { padding: 0; }
+.file-image {
+  box-sizing: border-box;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 12px 24px 24px;
+}
+.file-image img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.file-frame__scroll > .pv-frames { height: 100%; }
+/* A file that cannot be read (FileUnreadable.tsx). */
+.file-unreadable {
+  box-sizing: border-box;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.file-unreadable > svg { margin-bottom: 8px; }
+.file-unreadable > strong { color: var(--term-fg); font-size: var(--fs-lg); font-weight: 500; }
+.file-unreadable__actions { display: flex; gap: 8px; margin-top: 10px; }

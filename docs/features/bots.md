@@ -50,7 +50,7 @@
 - D4 有没读的话，不能收工。做完以后再说话，同一件任务重新打开。
 - D5 在问题下面打的字，由 Bot 判断是不是答案。只有答案会关掉问题；用不上的问题由它收回。
 - D6 等外面：写在等谁、什么时候再问（`waits_for`、`check_at`）。灰的，不进 Needs you。
-- D7 定时没跑成：先自己再试一次。还不行，变成一件任务加一条决定。同一个原因只问一次。处理完，漏掉的那次马上补跑。没读到算没跑成，不算「没有新东西」。
+- D7 定时没跑成：先自己再试一次。还不行，看原因：自己会好的（登录或凭证失效、用量或限流、断网）不问，到下个时间照常跑，一天没有一次跑成才问；下个时间在一天以后的，和其他原因一样马上问（owner 2026-12-31）。问就是变成一件任务加一条决定。同一个原因只问一次。处理完，漏掉的那次马上补跑。没读到算没跑成，不算「没有新东西」。
 - D8 「正在做什么」取自最近一次动作和它的次数，不靠它自己报。
 
 ### 在它做的东西上写评论（owner 2026-12-22）
@@ -83,7 +83,7 @@
 
 ## 工具
 
-除了 `suggest_task`，说明文字用实测过的（claude-sonnet-5-6，3 件任务 × 3 种做法 × 2 次）。加了 `task_change` 又先停手之后，改目标后照旧打勾的旧步骤从 6 降到 0，没读就收工从 1/6 降到 0/6。
+除了 `suggest_task`、`change_routine` 和 `stop_task`，说明文字用实测过的（claude-sonnet-5-6，3 件任务 × 3 种做法 × 2 次）。加了 `task_change` 又先停手之后，改目标后照旧打勾的旧步骤从 6 降到 0，没读就收工从 1/6 降到 0/6。
 
 | 工具 | 主对话 | 任务对话 | 说明（给模型的原文） |
 |---|---|---|---|
@@ -99,6 +99,18 @@
 | `suggest_task {title, why, detail, until?}` | | ✓ | **没有实测过。** Leave the user one suggestion: a task you could do next, that nobody asked for and that this work showed is worth doing. It starts only if they say so. Only something concrete that you can do and that lies within your duty; never a question, a reminder or a part of this task. Most work leaves none. |
 | `ask_bot {bot, question}` | ✓ | ✓ | Ask another Bot one question. The answer comes back here. |
 | `create_routine {name, schedule, prompt}` | ✓ | | Create a scheduled routine you run. |
+| `change_routine {routine, state?, name?, schedule?, prompt?}` | ✓ | | **没有实测过。** Pause a routine of yours, turn it on again, or change its name, times or instructions, when the user asks. Pausing takes effect at once; every other change waits for the user’s yes on a card. Pass only what changes; with the id alone it gives the routine as it is, instructions included. |
+| `stop_task {task, state}` | ✓ | | **没有实测过。** Stop a task of yours, or let a stopped one go on, when the user asks. It takes effect at once, for the parts of the task too. |
+
+主对话另外有普通工具里的 `list_tasks`、`michi_docs`、`memory_search` / `save` / `update` / `delete`、`read_settings`、`update_settings` 和 `edit_bot`（`MAIN_ORDINARY_TOOLS`）。
+
+### 在对话里改设置（owner 2026-12-30）
+
+- 只在人刚发的那一回合里改，而且只在主对话：任务和定时运行里没有这些工具。
+- 停下来的马上生效：定时的暂停、任务的停和继续。定时的重新打开、改时间、改内容出卡片。
+- `edit_bot`（`botEditTool.ts`）普通对话也有：名字、脸、颜色、模型直接改；职责、Where、新建、归档、恢复出卡片；读过外面的内容以后都出卡片。
+- 权限不能在对话里改，工具会拒绝并说去哪里改。Workflows、Claude Code mode 和 Bots 的开关也只在 Settings。
+- 普通对话里 `list_scheduled_jobs` 写明一条定时是哪个 Bot 的。
 
 `ask_bot` 只问同一个 workspace 里的 Bot；别的 workspace 用 `open_task` 交过去。Bot 的对话里没有 `steps`、`ask_user`、`show_blocks` 的提问卡：同一件事只有一条路。
 
@@ -131,4 +143,4 @@
 
 ## 没试过
 
-用真实 agent 只在 Claude 上跑过。没试过：Codex、Kiro 上的先停手，几个 Bot 一起做一件任务，十分钟以上的任务，`suggest_task` 会不会提得太多或太少，停在一条长命令中间，真手机和 WebKit。
+用真实 agent 只在 Claude 上跑过；定时的建、停、恢复另外在 Kiro 上跑过（2026-12-30）。没试过：Codex 上的这些、Codex 和 Kiro 上的先停手，几个 Bot 一起做一件任务，十分钟以上的任务，`suggest_task` 会不会提得太多或太少，停在一条长命令中间，真手机和 WebKit。

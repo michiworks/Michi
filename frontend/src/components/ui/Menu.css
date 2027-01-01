@@ -227,6 +227,7 @@
 .palette-more { grid-column: 3; text-align: right; color: var(--term-muted); font-size: var(--m-captionSize); line-height: 18px; font-variant-numeric: tabular-nums; }
 .michi-menu-divider { height: 1px; margin: 4px var(--m-separatorInset); background: var(--term-line); list-style: none; }
 .michi-menu-section { padding: 6px var(--m-rowX) 4px; color: var(--term-muted); font-size: var(--m-captionSize); list-style: none; }
+.michi-menu-foot { display: grid; margin-top: 4px; padding: 7px var(--m-rowX) 5px; border-top: 1px solid var(--term-line); color: var(--term-muted); font-size: var(--m-captionSize); line-height: 1.5; overflow-wrap: anywhere; }
 .michi-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .michi-menu-caption { color: var(--term-muted); font-size: var(--m-captionSize); }
 .michi-menu-sublabel { margin-left: 6px; }

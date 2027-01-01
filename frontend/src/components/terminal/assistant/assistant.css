@@ -163,10 +163,11 @@
   align-items: center;
   gap: 8px;
   margin: 6px 0 14px;
-  padding: 7px 8px 7px 10px;
-  border: 1px solid var(--term-line);
+  padding: 8px 9px 8px 14px;
+  border-radius: var(--ui-radius);
+  background: var(--ui-ground);
   font-family: var(--ui-font);
-  font-size: 12px;
+  font-size: var(--fs-md);
   color: var(--term-fg);
 }
 .assistant-receipt__glyph {

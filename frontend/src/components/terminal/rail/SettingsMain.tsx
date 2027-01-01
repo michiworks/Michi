@@ -408,7 +408,7 @@ export default function SettingsMain({ page: requestedPage, onPageChange, worksp
       body = <DelegationPane />;
       break;
     case 'workflows':
-      body = <WorkflowsPane workspaceId={activeProject?.id ?? null} onNav={onNav} />;
+      body = <WorkflowsPane workspaceId={activeProject?.id ?? null} />;
       break;
     default:
       body = <GeneralTopicPage page={page} workspaceReady={workspaceReady} onNav={onNav} />;

@@ -35,7 +35,7 @@ describe('a running tool call in a turn this renderer reattached to', () => {
       tool: { id: 't2', title: 'bash', status },
     });
     const { container, getByText } = render(
-      <MessageBlock m={next.n1.messages[1]} index={1} isDark={false} copyText={() => ''} showThoughts density="comfortable" />,
+      <MessageBlock m={next.n1.messages[1]} index={1} copyText={() => ''} showThoughts density="comfortable" />,
     );
     expect(container.querySelector('.agent-line-run[data-live]')).not.toBeNull();
     expect(getByText('Run a command…')).not.toBeNull();

@@ -1098,6 +1098,7 @@ configureScheduledJobTools(scheduledJobScheduler && scheduledJobExecutor
       scheduler: scheduledJobScheduler,
       isScheduledRunNode: (nodeId) => scheduledJobExecutor.isRunningOn(nodeId),
       workspaceName: (id) => getWorkspace(id)?.name ?? null,
+      botName: (jobId) => botRoutines.botNameOf(jobId),
       createNeedsApproval: scheduledJobCreateNeedsApproval,
     }
   : null);

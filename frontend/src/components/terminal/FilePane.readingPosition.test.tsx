@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 
 const H = vi.hoisted(() => {
@@ -15,9 +15,7 @@ const H = vi.hoisted(() => {
 declare const require: (id: string) => unknown;
 const { webcrypto } = require('node:crypto') as { webcrypto: Crypto };
 
-vi.mock('../../services/api', () => ({
-  fetchArtifactContent: H.mockFetchArtifactContent,
-}));
+vi.mock('../../services/api', () => ({ fetchArtifactContent: H.mockFetchArtifactContent, ArtifactReadError: class extends Error {} }));
 vi.mock('../../lib/electronBridge', () => ({
   getElectron: H.mockGetElectron,
 }));
@@ -43,7 +41,8 @@ vi.mock('../../state/chatStore', () => ({
   }),
 }));
 
-vi.mock('../../state/prefs', () => ({
+vi.mock('../../state/prefs', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../state/prefs')>(),
   usePrefs: () => ({ prefs: { terminalPalette: 'dark' } }),
 }));
 
@@ -66,6 +65,17 @@ function makeItem(overrides: Partial<FilePaneItem> = {}): FilePaneItem {
 }
 
 const FILE_CONTENT = Array.from({ length: 500 }, (_, i) => `line ${i + 1}`).join('\n');
+
+/** Every line is 20px tall, one under another in the pane's scroller. */
+function stackLines() {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const line = Number(this.dataset?.line ?? 0);
+    const top = line ? line * 20 - (this.closest<HTMLElement>('.term-scrollbar')?.scrollTop ?? 0) : 0;
+    return { top, bottom: top + 20, left: 0, right: 100, width: 100, height: 20, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+  });
+}
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto);
@@ -174,6 +184,7 @@ describe('FilePane reading position across page navigation', () => {
   });
 
   it('preserves reading past an already handled source request on remount', async () => {
+    stackLines();
     const item = makeItem({ sourceLocation: { line: 10 } });
     const view = render(<Page item={item} />);
     const scroll = await loadedScroll(view.container);

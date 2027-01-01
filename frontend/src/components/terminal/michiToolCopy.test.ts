@@ -12,6 +12,12 @@ describe('Bot tool copy', () => {
     expect(michiToolPhrase(name, null)?.object).not.toContain('_');
   });
 
+  it('says what was done to which Bot', () => {
+    expect(michiToolPhrase('edit_bot', { action: 'list' })).toMatchObject({ verb: 'list', object: 'Bots' });
+    expect(michiToolPhrase('edit_bot', { action: 'update', bot: 'Travel' })).toMatchObject({ verb: 'update', object: 'Bot “Travel”' });
+    expect(michiToolPhrase('edit_bot', { action: 'create' })).toMatchObject({ verb: 'create', object: 'a Bot' });
+  });
+
   it('names tasks and steps without displaying row identifiers', () => {
     expect(michiToolPhrase('open_task', { title: 'Keyboard', task_id: 'row-id' }))
       .toMatchObject({ verb: 'open', object: 'task “Keyboard”' });

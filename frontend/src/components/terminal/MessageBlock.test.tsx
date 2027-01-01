@@ -34,7 +34,7 @@ const baseMsg = {
 const noop = () => {};
 
 describe('transcript motion', () => {
-  const props = { index: 0, isDark: false, copyText: () => '', density: 'comfortable' as const, showThoughts: true };
+  const props = { index: 0, copyText: () => '', density: 'comfortable' as const, showThoughts: true };
   const reply = { ...baseMsg, role: 'assistant' as const, text: '', streaming: true };
 
   it.each(['stopped', 'failed'] as const)('fades pending dots as the %s tail enters', (end) => {
@@ -93,7 +93,6 @@ function renderMessage(
     <MessageBlock
       m={{ ...baseMsg, ...overrides }}
       index={0}
-      isDark={false}
       // Only pass onRetry when explicitly provided so MessageActions doesn't
       // render its own hover-retry button in tests that only care about the
       // error-tail row.
@@ -116,7 +115,6 @@ describe('MessageBlock — role styling', () => {
       <MessageBlock
         m={{ ...baseMsg, text: 'Ask @Research notes first', mentions: [{ kind: 'node', refId: 'n-a', label: 'Research notes' }] }}
         index={0}
-        isDark={false}
         onEdit={noop}
         copyText={() => ''}
         showThoughts={false}
@@ -137,7 +135,6 @@ describe('MessageBlock — role styling', () => {
           { kind: 'node', refId: 'n-a', label: 'Research notes' },
         ] }}
         index={0}
-        isDark={false}
         onEdit={noop}
         copyText={() => ''}
         showThoughts={false}
@@ -281,7 +278,7 @@ describe('userTextToMarkdown', () => {
 
 describe('MessageBlock — answer meta line', () => {
   const answerProps = {
-    index: 0, isDark: false, copyText: () => '', onRetry: noop, onBranch: noop, onEdit: noop, showThoughts: false,
+    index: 0, copyText: () => '', onRetry: noop, onBranch: noop, onEdit: noop, showThoughts: false,
     density: 'comfortable' as const,
   };
   const answer = { ...baseMsg, role: 'assistant' as const, text: 'The answer', createdAt: new Date(2026, 7, 18, 16, 35).getTime() };
@@ -403,7 +400,7 @@ describe('MessageBlock — content language', () => {
       ],
     };
     const { getByText, getByRole } = render(
-      <MessageBlock m={m} index={0} isDark={false} copyText={() => ''} onRetry={noop} showThoughts={false} density="comfortable" />,
+      <MessageBlock m={m} index={0} copyText={() => ''} onRetry={noop} showThoughts={false} density="comfortable" />,
     );
     expect(getByText('完了。').closest('[lang]')?.getAttribute('lang')).toBe('ja');
     expect(getByRole('button', { name: /^Copy message:/ }).closest('[lang]')).toBeNull();
@@ -426,7 +423,7 @@ describe('MessageBlock — content language', () => {
       blocks: [{ id: 'b1', kind: 'thinking', rawText: 'まずファイルの構成を読みます。', streaming: true }],
     };
     const { container } = render(
-      <MessageBlock m={m} index={0} isDark={false} copyText={() => ''} onRetry={noop} showThoughts density="comfortable" />,
+      <MessageBlock m={m} index={0} copyText={() => ''} onRetry={noop} showThoughts density="comfortable" />,
     );
     expect(container.querySelector('.terminal-message-assistant')?.getAttribute('lang')).toBe('ja');
   });
@@ -440,7 +437,7 @@ describe('MessageBlock — content language', () => {
       blocks: [{ id: 'b1', kind: 'answer', rawText, streaming: true }],
     });
     const head = '我们先读一下这个文件的结构。'.repeat(700);
-    const props = { index: 0, isDark: false, copyText: () => '', onRetry: noop, showThoughts: false, density: 'comfortable' as const };
+    const props = { index: 0, copyText: () => '', onRetry: noop, showThoughts: false, density: 'comfortable' as const };
     const { container, rerender } = render(<MessageBlock m={reply(head)} {...props} />);
     vi.mocked(contentLang).mockClear();
     rerender(<MessageBlock m={reply(`${head}然后改测试。`)} {...props} />);
@@ -455,7 +452,6 @@ describe('MessageBlock — actions at rest', () => {
       <MessageBlock
         m={{ ...baseMsg, role: 'assistant', text: 'done' }}
         index={0}
-        isDark={false}
         onRetry={noop}
         copyText={() => ''}
         onBranch={noop}
@@ -492,7 +488,7 @@ describe('MessageBlock — error-tail row', () => {
     const { container, getByTestId, getByRole, getAllByRole } = render(
       <MessageBlock
         m={{ ...baseMsg, role: 'assistant', text: 'Codex needs a login' }}
-        index={0} isDark={false} onEdit={noop} copyText={() => ''} showThoughts={false}
+        index={0} onEdit={noop} copyText={() => ''} showThoughts={false}
         density="comfortable"
         isErrorTail errorKind="login_required" onRetry={noop} onTestConnection={async () => ({ ok: false })}
       />,
@@ -510,7 +506,7 @@ describe('MessageBlock — error-tail row', () => {
     const { getByTestId } = render(
       <MessageBlock
         m={{ ...baseMsg, role: 'assistant', text: 'cannot connect' }}
-        index={0} isDark={false} onEdit={noop} copyText={() => ''} showThoughts={false}
+        index={0} onEdit={noop} copyText={() => ''} showThoughts={false}
         density="comfortable"
         isErrorTail errorKind="connection"
         onTestConnection={() => new Promise((resolve) => { finish = resolve; })}
@@ -533,7 +529,7 @@ describe('MessageBlock — error-tail row', () => {
 
 describe('MessageBlock — highlight frame', () => {
   const props = {
-    index: 0, isDark: false, onEdit: noop, copyText: () => '', onRetry: noop, showThoughts: false,
+    index: 0, onEdit: noop, copyText: () => '', onRetry: noop, showThoughts: false,
     density: 'comfortable' as const,
   };
   const reply = { ...baseMsg, role: 'assistant' as const, text: 'The cited reply' };
@@ -564,7 +560,7 @@ describe('MessageBlock — copy', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
   const press = async (copyText: () => string) => {
     const view = render(
-      <MessageBlock m={reply} index={0} isDark={false} copyText={copyText} showThoughts={false} density="comfortable" />,
+      <MessageBlock m={reply} index={0} copyText={copyText} showThoughts={false} density="comfortable" />,
     );
     const button = view.getByRole('button', { name: /^Copy message:/ });
     await act(async () => { fireEvent.click(button); });
@@ -644,7 +640,6 @@ describe('MessageBlock — editing a sent message', () => {
       <MessageBlock
         m={baseMsg}
         index={0}
-        isDark={false}
         onEdit={noop}
         copyText={() => ''}
         showThoughts={false}
@@ -668,7 +663,7 @@ describe('MessageBlock — editing a sent message', () => {
     function Editable() {
       const [editing, setEditing] = React.useState(true);
       return (
-        <MessageBlock m={baseMsg} index={0} isDark={false} copyText={() => ''} showThoughts={false} density="comfortable"
+        <MessageBlock m={baseMsg} index={0} copyText={() => ''} showThoughts={false} density="comfortable"
           editing={editing} onEdit={editing ? undefined : () => setEditing(true)} onEditCancel={() => setEditing(false)} onEditSave={noop} />
       );
     }
@@ -687,7 +682,7 @@ describe('MessageBlock — editing a sent message', () => {
   });
 
   it('cross-fades the editor into the resent bubble in the same row, and mounts either one settled', async () => {
-    const props = { index: 0, isDark: false, onEdit: noop, copyText: () => '', showThoughts: false, density: 'comfortable' as const, onEditCancel: noop, onEditSave: noop };
+    const props = { index: 0, onEdit: noop, copyText: () => '', showThoughts: false, density: 'comfortable' as const, onEditCancel: noop, onEditSave: noop };
     const { container, rerender } = render(<MessageBlock m={baseMsg} {...props} editing />);
     // Whatever the row mounts with renders settled: the editor's layer is opaque from its first frame.
     const editorLayer = container.querySelector('textarea.user-edit-area')!.closest('.user-message-layer') as HTMLElement;
@@ -714,7 +709,6 @@ describe('MessageBlock — editing a sent message', () => {
       <MessageBlock
         m={baseMsg}
         index={0}
-        isDark={false}
         onEdit={noop}
         copyText={() => ''}
         showThoughts={false}
@@ -765,7 +759,6 @@ describe('MessageBlock — subagents forwarding', () => {
       <MessageBlock
         m={m}
         index={0}
-        isDark={true}
         copyText={() => ''}
         showThoughts={true}
         density="comfortable"
@@ -881,7 +874,7 @@ describe('MessageBlock — branch anchors motion', () => {
     ({ childNodeId, title: `Branch ${childNodeId}`, messageCount: 1, createdAt, status: 'idle' as const });
   const block = (anchors: ReturnType<typeof anchor>[]) => (
     <MessageBlock
-      m={reply} index={0} isDark={false} onEdit={noop} copyText={() => ''} showThoughts={false}
+      m={reply} index={0} onEdit={noop} copyText={() => ''} showThoughts={false}
       density="comfortable" turnAnchors={anchors} onOpenBranch={noop}
     />
   );
@@ -975,7 +968,6 @@ describe('MessageBlock — thought activity sync', () => {
       <MessageBlock
         m={m}
         index={0}
-        isDark={false}
         copyText={() => ''}
         showThoughts
         density="comfortable"
@@ -1155,7 +1147,7 @@ describe('MessageBlock — durable agent timer', () => {
 
   function renderTurn(m: ChatMessage) {
     return render(
-      <MessageBlock m={m} index={0} isDark={false} copyText={() => ''} showThoughts density="comfortable" />,
+      <MessageBlock m={m} index={0} copyText={() => ''} showThoughts density="comfortable" />,
     );
   }
 

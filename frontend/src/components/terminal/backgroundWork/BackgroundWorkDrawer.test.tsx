@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import {
-  AgentRunInvocationMode, AgentRunStatus, AgentRunWaitingReason, SUBAGENT_UNTRACKED_ERROR,
-  type AgentRunDtoV1, type AgentRunInteractionDtoV1, type MultiModelRunView, type WorkflowRunDtoV1,
+  AgentRunEventType, AgentRunInvocationMode, AgentRunStatus, AgentRunWaitingReason, SUBAGENT_UNTRACKED_ERROR,
+  type AgentRunDtoV1, type AgentRunEventV1, type AgentRunInteractionDtoV1, type MultiModelRunView, type WorkflowRunDtoV1,
 } from 'michi-shared';
 import { ChatNodeStoreContext } from '../../../state/chatStore';
 import type { ChatMessage, ChatNodeState, SubagentInfo } from '../../../state/chatTypes';
@@ -168,10 +168,10 @@ function setup(request: OpenBackgroundWorkDetail, initialRuns: WorkflowRunDtoV1[
   );
   const result = render(ui(request, 1));
   /** The conversation's own Runs, as the agent domain hears of them. */
-  const giveRuns = async (...values: Array<{ run: AgentRunDtoV1; interactions?: AgentRunInteractionDtoV1[] }>) => {
+  const giveRuns = async (...values: Array<{ run: AgentRunDtoV1; events?: AgentRunEventV1[]; interactions?: AgentRunInteractionDtoV1[] }>) => {
     await act(async () => {
-      for (const { run: value, interactions = [] } of values) {
-        agents!.dispatch({ type: 'replace-run-feed', resource: { backendConnectionId: 'local', value }, events: [], interactions });
+      for (const { run: value, events = [], interactions = [] } of values) {
+        agents!.dispatch({ type: 'replace-run-feed', resource: { backendConnectionId: 'local', value }, events, interactions });
       }
     });
   };
@@ -473,6 +473,22 @@ describe('inside an item', () => {
     expect(screen.getByTestId('background-work-agent')).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop' })); });
     expect(agentApi.cancelRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows an ended Run’s result once: its last words, else what it handed over', async () => {
+    const event = (seq: number, type: AgentRunEventType, payload: Record<string, unknown>) => ({ version: 1, runId: 'live', seq, attemptId: 'at', type, createdAt: 20 + seq, payload: { version: 1, ...payload } }) as AgentRunEventV1;
+    const submit = event(0, AgentRunEventType.ToolCall, { toolCallId: 't1', title: 'submit_agent_result', status: 'completed' });
+    const ended = (latestEventSeq: number) => agentRun('live', {
+      status: AgentRunStatus.Completed, completedAt: 40, activeAttemptId: null, latestEventSeq, executionEnvironment: { kind: 'shared_workspace', cwd: '/w' } as AgentRunDtoV1['executionEnvironment'],
+      resultBundle: { version: 1, status: 'completed', source: 'submitted', handoff: { conclusion: 'Handed over: 3 lines.', artifactsOrChanges: 'None.', unresolvedIssues: '' }, artifacts: [], resourceMutations: [], externalActions: [] },
+    });
+    const { giveRuns } = setup({ nodeId: 'root', focus: { kind: 'subagent', sessionId: 'agent-run:local:live' } });
+    await giveRuns({ run: ended(0), events: [submit] });
+    expect(screen.getByTestId('background-work-result').textContent).toBe('Handed over: 3 lines.\nNone.');
+    await giveRuns({ run: ended(1), events: [submit, event(1, AgentRunEventType.Assistant, { text: 'The picture has three lines.' })] });
+    expect(screen.getByTestId('background-work-result').textContent).toBe('The picture has three lines.');
+    expect(screen.getByTestId('background-work-agent').textContent).not.toContain('Handed over');
+    expect(screen.getByTestId('background-work-steps').textContent).not.toContain('three lines');
   });
 
   it('answers at the foot of a Run that asks', async () => {

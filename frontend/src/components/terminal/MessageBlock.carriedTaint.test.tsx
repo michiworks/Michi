@@ -13,7 +13,6 @@ function view(message: Partial<ChatMessage>, decorations: MetaChatDecorations | 
     <MessageBlock
       m={{ id: 'u-1', role: 'user', text: 'And now run the deploy.', toolCalls: [], streaming: false, ...message }}
       index={0}
-      isDark={false}
       onEdit={noop}
       copyText={() => ''}
       showThoughts={false}

@@ -37,8 +37,8 @@ export function CardHandoff({ phase, loading, children }: { phase: ChatCardPhase
 /**
  * The pieces every chat card is drawn from (owner 2026-12-24): the raised
  * ground (`.chat-ground`) with no frame; a card that waits on the person
- * opens with the yellow waiting mark and its title, and what it holds starts
- * under the title's words; an answered, skipped or answered-in-chat card is
+ * opens with its title, and what it holds starts at the same edge: the whole
+ * card waits, so no mark says so (owner 2027-01-01); an answered, skipped or answered-in-chat card is
  * one row of the same family (WorkRow: a mark, the question → what was
  * answered, the time), a submitted form that row with its answers under it.
  * The card is as wide as the reply; what it holds is laid out by the card's
@@ -78,12 +78,21 @@ export function CardRoot({ answer, label, labelledBy, describedBy, row, bare, ch
 }
 
 /**
- * The head of a card that has not ended: the waiting mark, read as "Needs
- * you" (a hollow ring where it cannot be answered), and its title. The ask
- * card draws the same one, with a class of its own for a question too long
- * to be a title.
+ * The head of a card that has not ended: its title, read after "Needs you"
+ * where it waits on the person. A mark stands before it where the card is not
+ * simply waiting: a hollow ring where it cannot be answered, the waiting mark
+ * on an answer that did not go out (`unsent`). The ask card draws the same
+ * one, with a class of its own for a question too long to be a title.
  */
-export function CardHead({ waiting, title, titleId, titleClass = 't-cb-title' }: { waiting: boolean; title: React.ReactNode; titleId?: string; titleClass?: string }) {
+export function CardHead({ waiting, unsent, title, titleId, titleClass = 't-cb-title' }: { waiting: boolean; unsent?: boolean; title: React.ReactNode; titleId?: string; titleClass?: string }) {
+  if (waiting && !unsent) {
+    return (
+      <div className="t-cb-ask">
+        <span className="sr-only">{CHAT_BLOCK_STRINGS.needsYou}: </span>
+        <span className={titleClass} id={titleId}>{title}</span>
+      </div>
+    );
+  }
   return (
     <WorkRow className="t-cb-head" mark={waiting ? 'waiting' : null} glyph={<StepMarkIcon size="lg" filled={false} />}
       spoken={waiting ? CHAT_BLOCK_STRINGS.needsYou : undefined}>
@@ -92,7 +101,7 @@ export function CardHead({ waiting, title, titleId, titleClass = 't-cb-title' }:
   );
 }
 
-/** What a card holds, from its title's words on; at the ground's edge on a narrow card. */
+/** What a card holds, from its title's words on; past a mark, at the ground's edge on a narrow card. */
 export function CardBody({ children }: { children: React.ReactNode }) {
   return <div className="t-cb-in">{children}</div>;
 }

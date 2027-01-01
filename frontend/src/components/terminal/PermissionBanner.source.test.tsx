@@ -170,4 +170,11 @@ describe('PermissionBanner source label', () => {
     );
     expect(screen.getByTestId('permission-source').textContent).toBe('Codex approval');
   });
+
+  it('heads the request with no mark, read as Waiting for you once', () => {
+    render(<PermissionBanner permission={{ title: 'Push the branch', options: [{ optionId: 'once', kind: 'allow_once', name: 'Allow once' }] }} onRespond={vi.fn()} />);
+    const head = screen.getByRole('status');
+    expect(head.querySelector('svg')).toBeNull();
+    expect(head.textContent!.match(/Waiting for you/g)).toHaveLength(1);
+  });
 });

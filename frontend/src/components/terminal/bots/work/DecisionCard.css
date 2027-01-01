@@ -2,7 +2,7 @@
    their facts line up in columns; in a narrow page (TaskPage.css names the
    container) the facts go under the label, still in columns. Facts that are
    words rather than figures run on under the label. The first column holds a
-   card's own 15px padding and 1px edge beside the 14px radio. */
+   card's own 16px padding beside the 14px radio. */
 .decision-card { display: grid; gap: 14px; color: var(--term-fg); font-family: var(--ui-font); }
 .decision-card:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .decision-card__question { margin: 0; font-size: var(--fs-2xl); font-weight: 600; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; }
@@ -15,18 +15,18 @@
   grid-template-columns: subgrid;
   gap: 4px 14px;
   align-items: center;
-  padding: 13px 15px;
-  border: 1px solid var(--term-line);
+  padding: 14px 16px;
   border-radius: var(--ui-radius);
+  background: var(--ui-fill);
   font-size: var(--fs-xl);
   line-height: 20px;
   cursor: pointer;
 }
 @media (hover: hover) {
-  .decision-card__option:hover { background: var(--term-hover-bg, var(--term-alt)); }
+  .decision-card__option:hover { background: var(--ui-fill-hover); }
 }
-.decision-card__option:active { background: var(--term-hover-bg, var(--term-alt)); }
-.decision-card__option:has(> input:checked) { border-color: var(--term-fg); background: var(--term-alt); }
+.decision-card__option:active { background: var(--ui-fill-hover); }
+.decision-card__option:has(> input:checked) { background: color-mix(in srgb, var(--term-fg) 20%, transparent); }
 .decision-card__option:has(> input:focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
 .decision-card__options[aria-disabled='true'] > .decision-card__option { cursor: progress; }
 .decision-card__option > input {

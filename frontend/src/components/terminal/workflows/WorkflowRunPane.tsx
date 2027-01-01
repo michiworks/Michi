@@ -58,7 +58,7 @@ function Section({ label, aside, children }: { label: string; aside?: React.Reac
     <section style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span className={LABEL_CLASS} style={labelStyle}>{label}</span>
-        <span aria-hidden style={{ flex: 1, borderTop: '1px solid var(--term-line)' }} />
+        <span aria-hidden style={{ flex: 1 }} />
         {aside}
       </div>
       {children}
@@ -189,7 +189,7 @@ function NodeRow({ node, runtime, depth, now, script, actions }: { node: Workflo
         )}
         <NodeActionLinks node={node} actions={actions} />
         {open && hasDetail && (
-          <div id={detailId} data-testid="workflow-node-detail" style={{ border: '1px solid var(--term-line)', background: 'var(--term-alt)', padding: '6px 10px 8px', display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
+          <div id={detailId} data-testid="workflow-node-detail" style={{ borderRadius: 'var(--ui-radius)', background: 'var(--ui-ground)', padding: '6px 10px 8px', display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
             {node.prompt && (
               <div>
                 <div className={LABEL_CLASS} style={{ ...labelStyle, fontSize: 'var(--fs-2xs)', marginBottom: 2 }}>Task</div>
@@ -306,7 +306,7 @@ export function WorkflowRunDetail({ run, identity, now, pending, error, onAction
           </button>
         )}>
           {definitionOpen && (
-            <pre data-testid="workflow-definition" className="term-scrollbar" style={{ margin: 0, maxHeight: 320, overflow: 'auto', border: '1px solid var(--term-line)', background: 'var(--term-alt)', padding: '8px 10px', fontFamily: MONO, fontSize: 'var(--fs-xs)', lineHeight: 1.5, color: 'var(--term-mid)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontVariantLigatures: 'none' }}>
+            <pre data-testid="workflow-definition" className="term-scrollbar" style={{ margin: 0, maxHeight: 320, overflow: 'auto', borderRadius: 'var(--ui-radius)', background: 'var(--ui-ground)', padding: '8px 10px', fontFamily: MONO, fontSize: 'var(--fs-xs)', lineHeight: 1.5, color: 'var(--term-mid)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontVariantLigatures: 'none' }}>
               {run.definition}
             </pre>
           )}
@@ -345,13 +345,13 @@ export function WorkflowRunDetail({ run, identity, now, pending, error, onAction
 
       {run.result && (
         <Section label="Result">
-          <div data-testid="workflow-result" style={{ border: '1px solid var(--term-line)', background: 'var(--term-surface)', padding: '8px 10px' }}>
+          <div data-testid="workflow-result" style={{ borderRadius: 'var(--ui-radius)', background: 'var(--ui-ground)', padding: '10px 12px' }}>
             <MarkdownContent text={run.result} size="sm" style={{ fontSize: 'var(--fs-lg)', lineHeight: 1.55 }} />
           </div>
         </Section>
       )}
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)', borderTop: '1px solid var(--term-line)', paddingTop: 8 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
         <span>{runtimeLabel}</span>
         <span aria-hidden>·</span>
         <span>{run.nativeId}</span>
@@ -388,7 +388,7 @@ export function WorkflowRunPane({ contentRef, run, identity, pending, error, onC
   const runtimes = run.runtime === 'michi' ? workflowRuntimes(run) : [];
   return (
     <section ref={contentRef} data-testid="workflow-run-pane" style={{ display: 'flex', flexDirection: 'column', minWidth: 0, height: '100%', background: 'var(--term-bg)', color: 'var(--term-fg)', fontFamily: 'var(--ui-font)' }}>
-      <header style={{ height: 36, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--term-line)', padding: '0 12px', background: 'var(--term-surface)', flexShrink: 0, minWidth: 0 }}>
+      <header style={{ height: 36, display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', background: 'var(--term-surface)', flexShrink: 0, minWidth: 0 }}>
         <WorkflowIcon size="sm" style={{ color: 'var(--term-mauve)', flexShrink: 0 }} />
         <span style={{ color: 'var(--term-fg)', fontSize: 'var(--fs-lg)', fontWeight: 700, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{run.name}</span>
         <span className="t-small-heading wf-run__status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: MONO, fontSize: 'var(--fs-xs)', color, flexShrink: 0 }}>

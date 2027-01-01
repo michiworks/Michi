@@ -13,6 +13,8 @@ describe('turnInterruptionCause', () => {
     for (const error of [
       'Claude authentication failed. Refresh the CLI credentials and retry; the original session is retained.',
       'stream disconnected before completion: failed to load AWS credentials: AWS credential export command failed',
+      'API Error: Could not load AWS credentials · Could not load credentials from any providers. Check or refresh your AWS credentials and try again.',
+      'Could not load credentials from any providers',
       'Internal error: ExpiredTokenException: the SSO session has expired',
       'The security token included in the request is expired',
     ]) assert.equal(turnInterruptionCause(error), 'credentials', error);

@@ -16,6 +16,13 @@ test('each runtime keeps the answer before its final presentation or bookkeeping
   }
 });
 
+test('a Code Mode script is what the calls it made are: one that only asked keeps the answer before it', () => {
+  const blocks = [tool('s1'), tool('work'), answer('The issue is fixed.'), tool('s2'), tool('ask'), answer('Pick one.')];
+  const toolCalls = (title: string) => [call('s1', 'REPL'), call('work', 'Bash'), call('s2', 'REPL'), call('ask', title)];
+  assert.equal(finalAnswerText({ blocks, toolCalls: toolCalls('mcp____michi_internal____show_blocks') }), 'The issue is fixed.Pick one.');
+  assert.equal(finalAnswerText({ blocks, toolCalls: toolCalls('Bash') }), 'Pick one.');
+});
+
 test('failed, stopped and tool-only turns do not quote their progress as a result', () => {
   for (const status of ['failed', 'interrupted', 'running']) {
     assert.equal(finalAnswerText({ content: 'I will inspect it.', blocks: [answer('I will inspect it.'), tool('work')], toolCalls: [call('work', 'Bash', status)] }), '');

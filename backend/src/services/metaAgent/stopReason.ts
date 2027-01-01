@@ -28,7 +28,7 @@ const SIGNED_OUT = [
 ];
 
 const AWS_CREDENTIALS = [
-  /\bfailed to load aws credentials\b/, /\baws credential export command\b/, /\baws credentials (unavailable|expired)\b/,
+  /\b(failed to|could not) load (aws )?credentials\b/, /\baws credential export command\b/, /\baws credentials (unavailable|expired)\b/,
 ];
 
 // Signed in, but the provider rejected the credentials: Claude's own

@@ -1,4 +1,4 @@
-/* The runtime choice: native radios in bordered rows, each row the radio's
+/* The runtime choice: native radios in filled rows, each row the radio's
    label so all of it is the target. */
 .first-run-runtimes {
   display: flex;
@@ -9,33 +9,35 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  /* 12px 14px inside the 1px border. */
-  padding: 11px 13px;
-  border: 1px solid var(--term-line);
+  padding: 12px 14px;
+  border-radius: var(--ui-radius);
+  background-color: var(--ui-ground);
   font-family: var(--ui-font);
   cursor: pointer;
-  transition: border-color var(--t-soft) var(--t-ease),
-              background-color var(--t-soft) var(--t-ease);
+  transition: background-color var(--t-soft) var(--t-ease);
 }
 .first-run-runtime > input {
+  /* Settings' radio (Settings.css .settings-radio__input). */
+  appearance: none;
   flex-shrink: 0;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   margin: 0;
-  accent-color: var(--term-accent);
+  border: 1px solid var(--term-line-s);
+  border-radius: var(--ui-radius-pill);
   cursor: inherit;
 }
+.first-run-runtime > input:checked { border-color: var(--term-accent); background: var(--term-accent); box-shadow: inset 0 0 0 4px var(--term-surface); }
 .first-run-runtime:has(> input:checked) {
-  border-color: var(--term-accent);
-  background-color: color-mix(in srgb, var(--term-accent) 6%, var(--term-surface));
+  background-color: var(--ui-fill-hover);
 }
 @media (hover: hover) {
   .first-run-runtimes:not([aria-disabled='true']) > .first-run-runtime:not(:has(> input:checked, > input:disabled)):hover {
-    border-color: var(--term-line-s);
+    background-color: var(--ui-fill);
   }
 }
 .first-run-runtimes:not([aria-disabled='true']) > .first-run-runtime:not(:has(> input:checked, > input:disabled)):active {
-  background-color: color-mix(in srgb, var(--term-alt) 70%, transparent);
+  background-color: var(--ui-fill);
 }
 /* Not available here: its note says why. */
 .first-run-runtime:has(> input:disabled) {

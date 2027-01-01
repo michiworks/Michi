@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  nodePermissionForTier, storedFinalAnswerText, TURN_ERROR_CODES, WORK_LIMITS, type BotPermissionTier, type BotRuntimeProfile, type BotScope,
+  nodePermissionForTier, SCHEDULED_JOB_LIMITS, storedFinalAnswerText, TURN_ERROR_CODES, WORK_LIMITS, type BotPermissionTier, type BotRuntimeProfile, type BotScope,
   type BotRoutine, type CreateRoutine, type DecisionDto, type RoutineReport, type RoutineRun,
   type ScheduledJobRunTrigger, type ScheduledJobSchedule,
 } from 'michi-shared';
@@ -14,11 +14,14 @@ import { metaAgentGuardFailureOf } from '../../metaAgent/guardStatus';
 import { computeNextRun } from '../../scheduledJobs/schedule';
 import { ScheduledJobsRepository, type JobUpdate, type ScheduledJobRecord, type ScheduledJobRunRecord } from '../../scheduledJobs/repository';
 import { ScheduledJobConflictError, type ScheduledJobScheduler, type ScheduledRunOutcome } from '../../scheduledJobs/scheduler';
+import { JobValidationError } from '../../scheduledJobs/validation';
 import type { ScheduledRunPolicy } from '../../scheduledJobs/runPolicy';
 import { getAssistantMessage } from '../../repository/messages';
 import type { DecisionService, WorkTaskService } from './contract';
 
 export const ROUTINE_RETRY_MS = 3 * 60_000;
+/** How long a routine may go without a run that works, on a failure that clears by itself, before it asks. */
+export const ROUTINE_QUIET_MS = 24 * 3600_000;
 /** The turn a routine's words are in, once they are in its Bot's conversation. */
 export const SAID_BY_ROUTINE = 'work-said-';
 /** A row shows one line of it. */
@@ -32,8 +35,11 @@ interface State {
   job_id: string; retry_of: string | null; resume_at: number | null; cause_ref: string | null;
   question: string | null; detail: string | null; task_id: string | null; decision_id: string | null; catchup: number;
 }
-interface Cause { ref: string; question: string; detail: string }
-type Scheduler = Pick<ScheduledJobScheduler, 'validateCreate' | 'createJob' | 'runNow' | 'tick'>;
+/** `passing`: it clears without a change to the routine (a sign-in, a limit, the network). */
+interface Cause { ref: string; question: string; detail: string; passing: boolean }
+type Scheduler = Pick<ScheduledJobScheduler, 'validateCreate' | 'createJob' | 'validateUpdate' | 'updateJob' | 'runNow' | 'tick'>;
+/** What its Bot can change of a routine. Where and as what it runs follow the Bot. */
+export type RoutineFields = Pick<ScheduledJobRecord, 'name' | 'schedule' | 'prompt' | 'enabled'>;
 type WorkServices = { tasks: WorkTaskService; decisions: DecisionService };
 
 /** Codes are authoritative. Text-only adapters fall back to the same classifier as ordinary jobs. */
@@ -46,15 +52,16 @@ export function routineFailureCause(job: ScheduledJobRecord, error: string | nul
         : knownCode && ['connection', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN'].includes(knownCode) ? 'connection'
           : knownCode ? 'other' : classifyTurnFailure(error);
   const guard = metaAgentGuardFailureOf(error);
+  const passing = !guard && ['auth', 'credentials', 'limited', 'throttled', 'connection', 'transient'].includes(kind);
   const identity = guard ? ['guard', guard.runtimeId, [...guard.unexpectedTools].sort()]
     : kind === 'auth' ? ['auth']
-      : ['credentials', 'limited', 'throttled', 'connection', 'transient'].includes(kind) ? [kind, provider]
+      : passing ? [kind, provider]
         : ['job', job.id, knownCode || 'unreadable'];
   const question = kind === 'credentials' || kind === 'auth' ? `Sign in to ${kind === 'auth' ? 'this computer' : provider} again?`
     : kind === 'limited' ? `Check the usage limit for ${provider}?`
       : kind === 'throttled' || kind === 'connection' || kind === 'transient' ? `Try ${provider} again when it is available?`
         : guard ? 'Check the agent’s tool permissions?' : 'Check what stopped this routine?';
-  return { ref: `routine:${JSON.stringify(identity)}`, question: question.slice(0, 200), detail: (error || report?.reason || 'Could not read the source.').slice(0, 1000) };
+  return { ref: `routine:${JSON.stringify(identity)}`, passing, question: question.slice(0, 200), detail: (error || report?.reason || 'Could not read the source.').slice(0, 1000) };
 }
 
 function clip(value: string, limit: number): string {
@@ -62,7 +69,11 @@ function clip(value: string, limit: number): string {
   return points.length <= limit ? value : `${points.slice(0, limit - 1).join('')}…`;
 }
 
-function words(schedule: ScheduledJobSchedule): string {
+/** A one-time moment as a tool gives it, an ISO date-time, becomes the milliseconds the job validators take. */
+const jobSchedule = (schedule: CreateRoutine['schedule'] | ScheduledJobSchedule) =>
+  (schedule.kind === 'at' && typeof schedule.at === 'string' ? { kind: 'at', at: Date.parse(schedule.at) } : schedule) as ScheduledJobSchedule;
+
+export function scheduleWords(schedule: ScheduledJobSchedule): string {
   if (schedule.kind === 'at') return `Once on ${new Date(schedule.at).toISOString()}`;
   if (schedule.kind === 'every') {
     const unit = schedule.everySeconds % 86400 === 0 ? ['day', 86400] as const
@@ -82,7 +93,7 @@ function words(schedule: ScheduledJobSchedule): string {
   return `Minutes ${minute}, hours ${hour}, days ${day}, months ${month}, weekdays ${weekday}${zone}`;
 }
 
-/** D7: each failed occurrence owns one durable retry, then waits on one cause. */
+/** D7: each failed occurrence owns one durable retry. Then a passing cause waits for its next time, up to a day; any other waits on one question. */
 export class BotRoutineService implements ScheduledRunPolicy {
   private readonly repo = new ScheduledJobsRepository();
   private scheduler?: Scheduler;
@@ -144,10 +155,7 @@ export class BotRoutineService implements ScheduledRunPolicy {
       throw new BotError('invalid', 'The origin is not this Bot’s conversation');
     }
     const runtime = JSON.parse(bot.runtime_profile) as BotRuntimeProfile;
-    // validateCreate is the create_scheduled_job validator; at strings are normalized by its tool as well.
-    const schedule = input.schedule.kind === 'at' && typeof input.schedule.at === 'string'
-      ? { kind: 'at', at: Date.parse(input.schedule.at) } : input.schedule;
-    const fields = this.scheduler.validateCreate({ ...input, schedule, workspaceId, ...runtime,
+    const fields = this.scheduler.validateCreate({ ...input, schedule: jobSchedule(input.schedule), workspaceId, ...runtime,
       permissionMode: nodePermissionForTier(bot.permission_tier).mode, sessionMode: 'fresh', visibility: 'scheduled', notify: false });
     const id = `job-${randomUUID()}`;
     runInTransaction(() => {
@@ -171,9 +179,45 @@ export class BotRoutineService implements ScheduledRunPolicy {
       const last = getDb().prepare(`SELECT summary FROM scheduled_job_runs WHERE job_id=? AND status='succeeded'
         AND COALESCE(routine_outcome,'spoke') IN ('spoke','recovered') AND summary IS NOT NULL ORDER BY started_at DESC LIMIT 1`).get(job.id) as { summary: string } | undefined;
       const said = last && clip(last.summary.replace(/\s+/g, ' ').trim(), SAID_LINE);
-      return { jobId: job.id, name: job.name, schedule: words(job.schedule), enabled: job.enabled,
+      return { jobId: job.id, name: job.name, schedule: scheduleWords(job.schedule), enabled: job.enabled,
         nextRunAt: job.enabled ? job.nextRunAt : null, runs, ...(said ? { said } : {}) };
     });
+  }
+
+  /** Whose routine a scheduled job is; null for the user's own job. */
+  botNameOf(jobId: string): string | null {
+    return (getDb().prepare('SELECT b.name FROM scheduled_jobs j JOIN bots b ON b.id=j.bot_id WHERE j.id=?').get(jobId) as { name: string } | undefined)?.name ?? null;
+  }
+
+  routineFields(owner: string, botId: string, id: string): RoutineFields {
+    const { name, schedule, prompt, enabled } = this.job(owner, botId, id);
+    return { name, schedule, prompt, enabled };
+  }
+
+  /** What of `asked` differs from the routine as it is, checked as it would be saved. Saves nothing. */
+  routineChanges(owner: string, botId: string, id: string, asked: Partial<RoutineFields>): Partial<RoutineFields> {
+    if (!this.scheduler) throw new BotError('unavailable', 'Routine scheduler is not attached');
+    const job = this.job(owner, botId, id);
+    try {
+      const changes = this.scheduler.validateUpdate(id, { ...asked, ...(asked.schedule ? { schedule: jobSchedule(asked.schedule) } : {}) }) as Partial<RoutineFields>;
+      const schedule = changes.schedule ?? job.schedule;
+      if (changes.enabled && schedule.kind === 'at' && schedule.at <= this.clock()) throw new BotError('invalid', 'Its one time has passed: give it a new schedule to turn it on again.');
+      return changes;
+    } catch (error) { throw error instanceof JobValidationError ? new BotError('invalid', error.message) : error; }
+  }
+
+  changeRoutine(owner: string, botId: string, id: string, asked: Partial<RoutineFields>): BotRoutine {
+    const { enabled, ...fields } = this.routineChanges(owner, botId, id, asked), job = this.job(owner, botId, id), state = this.state(id);
+    runInTransaction(() => {
+      if (Object.keys(fields).length) {
+        this.scheduler!.updateJob(id, fields);
+        // A run it still owes, or a question it waits on, stays before the new times (D7).
+        if (state?.cause_ref || state?.retry_of || state?.catchup) this.repo.updateJob(id, { nextRunAt: job.nextRunAt });
+        this.changed(job);
+      }
+      if (enabled !== undefined) this.setRoutineEnabled(owner, botId, id, enabled);
+    });
+    return this.routinesOf(owner, botId).find(r => r.jobId === id)!;
   }
 
   setRoutineEnabled(owner: string, botId: string, id: string, enabled: boolean): void {
@@ -234,6 +278,12 @@ export class BotRoutineService implements ScheduledRunPolicy {
       update.nextRunAt = job.enabled ? now + ROUTINE_RETRY_MS : null;
     } else if (failed) {
       const cause = routineFailureCause(job, run.error, report, code);
+      if (cause.passing && this.canWait(job)) {
+        // Its next time is already set: the retry's claim put it there (nextRunAt).
+        getDb().prepare('DELETE FROM bot_routine_state WHERE job_id=?').run(job.id);
+        this.changed(job);
+        return update;
+      }
       getDb().prepare(`UPDATE bot_routine_state SET cause_ref=?,question=?,detail=?,catchup=0 WHERE job_id=?`)
         .run(cause.ref, cause.question, cause.detail, job.id);
       update.nextRunAt = null;
@@ -246,6 +296,18 @@ export class BotRoutineService implements ScheduledRunPolicy {
     }
     this.changed(job);
     return update;
+  }
+
+  /**
+   * Its next time comes within a day of the first run since one that worked. History keeps a limited
+   * number of runs: a routine so frequent that none of them worked has waited long enough.
+   */
+  private canWait(job: ScheduledJobRecord): boolean {
+    if (job.nextRunAt === null) return false;
+    const { since, runs } = getDb().prepare(`SELECT MIN(started_at) AS since,COUNT(*) AS runs FROM scheduled_job_runs WHERE job_id=?
+      AND started_at>COALESCE((SELECT MAX(started_at) FROM scheduled_job_runs WHERE job_id=? AND status='succeeded'),0)`)
+      .get(job.id, job.id) as { since: number; runs: number };
+    return runs < SCHEDULED_JOB_LIMITS.runHistoryPerJob && job.nextRunAt <= since + ROUTINE_QUIET_MS;
   }
 
   skipped(job: ScheduledJobRecord, at: number): void {
@@ -374,5 +436,8 @@ export class BotRoutineService implements ScheduledRunPolicy {
 export const botRoutines = new BotRoutineService();
 export const createRoutine = botRoutines.createRoutine.bind(botRoutines);
 export const routinesOf = botRoutines.routinesOf.bind(botRoutines);
+export const routineFields = botRoutines.routineFields.bind(botRoutines);
+export const routineChanges = botRoutines.routineChanges.bind(botRoutines);
+export const changeRoutine = botRoutines.changeRoutine.bind(botRoutines);
 export const setRoutineEnabled = botRoutines.setRoutineEnabled.bind(botRoutines);
 export const runRoutineNow = botRoutines.runRoutineNow.bind(botRoutines);

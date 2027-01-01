@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_COMPANION_SETTINGS, TURN_ERROR_CODES, type DecisionDto, type WorkTaskDto } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
-import { BotRoutineService, ROUTINE_RETRY_MS, routineFailureCause } from '../src/services/bots/work/routines';
+import { BotRoutineService, ROUTINE_QUIET_MS, ROUTINE_RETRY_MS, routineFailureCause } from '../src/services/bots/work/routines';
 import type { AskInput, DecisionService, OpenWork, WorkTaskService } from '../src/services/bots/work/contract';
 import { workTasks } from '../src/services/bots/work/tasks';
 import { workDecisions } from '../src/services/bots/work/decisions';
@@ -90,6 +90,13 @@ describe('Bot routines', () => {
   function create(name = 'Read mail') {
     return service.createRoutine('local-user', 'bot', { name, prompt: 'Read the source', schedule: { kind: 'every', everySeconds: 3600 } }).jobId;
   }
+  /** One that has not worked for a day: a passing failure asks now. */
+  function stuck(name?: string) {
+    const id = create(name), at = now - ROUTINE_QUIET_MS;
+    getDb().prepare(`INSERT INTO scheduled_job_runs(id,job_id,workspace_id,claimed_by,status,trigger,scheduled_for,started_at,finished_at,routine_outcome)
+      VALUES(?,?,'ws','t','failed','scheduled',?,?,?,'failed')`).run(`old-${id}`, id, at, at, at);
+    return id;
+  }
   async function run(id: string, outcome: ScheduledRunOutcome = failed) {
     await scheduler.runNow(id);
     await flush();
@@ -121,6 +128,26 @@ describe('Bot routines', () => {
     closeDb(); fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  test('new times wait for a run it still owes, and its one time cannot be turned on again once past', async () => {
+    const id = create();
+    service.changeRoutine('local-user', 'bot', id, { schedule: { kind: 'every', everySeconds: 7200 } });
+    assert.equal(repo.getJob(id)!.record.nextRunAt, now + 7200_000);
+    await run(id);
+    const retry = repo.getJob(id)!.record.nextRunAt;
+    service.changeRoutine('local-user', 'bot', id, { schedule: { kind: 'every', everySeconds: 3600 }, name: 'Mail' });
+    assert.equal(repo.getJob(id)!.record.nextRunAt, retry);
+    assert.equal(retry, now + ROUTINE_RETRY_MS);
+    const once = create('Once');
+    service.changeRoutine('local-user', 'bot', once, { schedule: { kind: 'at', at: now + 1000 }, enabled: false });
+    assert.equal(repo.getJob(once)!.record.nextRunAt, null);
+    now += 2000;
+    assert.throws(() => service.changeRoutine('local-user', 'bot', once, { enabled: true }), /one time has passed/);
+    service.changeRoutine('local-user', 'bot', once, { enabled: true, schedule: { kind: 'at', at: now + 5000 } });
+    assert.equal(repo.getJob(once)!.record.nextRunAt, now + 5000);
+    assert.equal(service.botNameOf(once), 'Mail');
+    assert.equal(service.botNameOf('job-nowhere'), null);
+  });
+
   test('retry succeeds silently and records recovered, without drifting the schedule', async () => {
     const id = create();
     await run(id);
@@ -145,7 +172,7 @@ describe('Bot routines', () => {
   });
 
   test('retry fails into exactly one task and question, then holds scheduled and manual starts', async () => {
-    const id = create(); await run(id); await retryAll();
+    const id = stuck(); await run(id); await retryAll();
     assert.equal(fakes.tasks.length, 1); assert.equal(fakes.tasks[0].routineId, id);
     assert.equal(fakes.decisions.length, 1); assert.deepEqual(fakes.decisions[0].options, [{ label: 'Done' }, { label: 'Turn it off' }]);
     assert.equal(fakes.decisions[0].why, 'Token expired.');
@@ -163,8 +190,45 @@ describe('Bot routines', () => {
     assert.equal(completions.length, 1);
   });
 
+  test('a failure that clears by itself waits for the next time, and asks once a day has gone without a run that worked', async () => {
+    const lost = { status: 'failed', summary: null, error: 'API Error: Could not load AWS credentials · Could not load credentials from any providers.' } as const;
+    const id = create(), started = now;
+    service.changeRoutine('local-user', 'bot', id, { schedule: { kind: 'every', everySeconds: 4 * 3600 } });
+    const slot = async () => { now = repo.getJob(id)!.record.nextRunAt!; await scheduler.tick(); await flush(); completions.at(-1)!.resolve(lost); await flush(); await retryAll(lost); };
+    for (let i = 1; i <= 6; i++) {
+      await slot();
+      assert.equal(fakes.decisions.length, 0, `slot ${i}`); assert.equal(fakes.tasks.length, 0);
+      assert.equal(repo.getJob(id)!.record.nextRunAt, started + (i + 1) * 4 * 3600_000);
+    }
+    await slot();
+    assert.equal(fakes.decisions.length, 1); assert.equal(fakes.decisions[0].question, 'Sign in to Outlook again?');
+    assert.equal(repo.getJob(id)!.record.nextRunAt, null);
+  });
+
+  test('a run that works starts the day again', async () => {
+    const id = stuck(); now += 3600_000; await run(id, quiet); now += 3600_000;
+    await run(id); await retryAll();
+    assert.equal(fakes.decisions.length, 0);
+  });
+
+  test('it asks at once when waiting would not help: another cause, a next time over a day away, or a history full of failures', async () => {
+    const broken = create('Broken'); const unknown = { ...failed, error: 'Unknown error', errorCode: undefined };
+    await run(broken, unknown); await retryAll(unknown);
+    assert.equal(fakes.decisions.length, 1); assert.equal(fakes.decisions[0].question, 'Check what stopped this routine?');
+    const weekly = create('Weekly');
+    service.changeRoutine('local-user', 'bot', weekly, { schedule: { kind: 'every', everySeconds: 7 * 86400 } });
+    await run(weekly); await retryAll();
+    assert.equal(fakes.decisions.length, 2); assert.equal(repo.getJob(weekly)!.record.nextRunAt, null);
+    const often = create('Often');
+    const past = getDb().prepare(`INSERT INTO scheduled_job_runs(id,job_id,workspace_id,claimed_by,status,trigger,scheduled_for,started_at,finished_at)
+      VALUES(?,?,'ws','t','failed','scheduled',?,?,?)`);
+    for (let i = 1; i <= 48; i++) past.run(`often-${i}`, often, now - i, now - i, now - i);
+    await run(often, { ...failed, errorCode: TURN_ERROR_CODES.providerLimited }); await retryAll({ ...failed, errorCode: TURN_ERROR_CODES.providerLimited });
+    assert.equal(fakes.decisions.length, 3);
+  });
+
   test('two routines share a cause and the question lists later arrivals', async () => {
-    const a = create('Mail'); const b = create('Calendar');
+    const a = stuck('Mail'); const b = stuck('Calendar');
     await run(a); await retryAll();
     await run(b); await retryAll();
     assert.equal(fakes.tasks.length, 1); assert.equal(fakes.decisions.length, 1);
@@ -172,7 +236,7 @@ describe('Bot routines', () => {
   });
 
   test('two causes produce two questions, even for the same Bot', async () => {
-    const a = create('Mail'); const b = create('Calendar');
+    const a = stuck('Mail'); const b = stuck('Calendar');
     await run(a); await run(b, { ...failed, errorCode: TURN_ERROR_CODES.providerLimited });
     now += ROUTINE_RETRY_MS; const previous = completions.length;
     await scheduler.tick(); await flush();
@@ -182,7 +246,7 @@ describe('Bot routines', () => {
   });
 
   test('Done runs each held routine once, regardless of missed slots or repeated answers', async () => {
-    const a = create('Mail'); const b = create('Calendar'); await run(a); await run(b); await retryAll();
+    const a = stuck('Mail'); const b = stuck('Calendar'); await run(a); await run(b); await retryAll();
     now += 48 * 3600_000; await scheduler.tick(); const previous = completions.length;
     fakes.answer(0, 'Done'); fakes.answer(0, 'Done'); await flush(); await scheduler.tick(); await flush();
     assert.deepEqual(completions.slice(previous).map(c => c.id).sort(), [a, b].sort());
@@ -192,7 +256,7 @@ describe('Bot routines', () => {
   });
 
   test('Turn it off pauses every routine blocked by that question', async () => {
-    const a = create('Mail'); const b = create('Calendar'); await run(a); await run(b); await retryAll();
+    const a = stuck('Mail'); const b = stuck('Calendar'); await run(a); await run(b); await retryAll();
     fakes.answer(0, 'Turn it off'); now += 86400_000; await scheduler.tick();
     assert.equal(repo.getJob(a)!.record.enabled, false); assert.equal(repo.getJob(b)!.record.enabled, false);
     assert.equal(completions.length, 4);
@@ -207,7 +271,7 @@ describe('Bot routines', () => {
   });
 
   test('could not read overrides a successful turn; a failed turn overrides nothing', async () => {
-    const id = create();
+    const id = stuck();
     await run(id, { status: 'succeeded', error: null, summary: 'No news', report: { outcome: 'could_not_read', reason: 'Inbox unavailable', source: 'Outlook' } });
     assert.equal(repo.getJob(id)!.record.lastStatus, 'failed');
     await retryAll({ ...failed, report: { outcome: 'nothing' } });
@@ -221,7 +285,7 @@ describe('Bot routines', () => {
     beforeEach(() => { service.registerWorkServices({ tasks: workTasks, decisions: workDecisions }); });
 
     test('a long error still opens one short question, and later arrivals join it', async () => {
-      const a = create('Mail'), b = create('Calendar');
+      const a = stuck('Mail'), b = stuck('Calendar');
       await run(a, long); await retryAll(long);
       assert.equal(open().length, 1);
       const [task] = workTasks.openOf('local-user', 'bot');
@@ -235,7 +299,7 @@ describe('Bot routines', () => {
     });
 
     test('an answer in their own words runs it again; a run that still fails asks again', async () => {
-      const id = create(); await run(id); await retryAll();
+      const id = stuck(); await run(id); await retryAll();
       const first = open()[0], before = completions.length;
       workDecisions.answer('local-user', first.id, { text: 'Signed in, try now', by: 'user' });
       await flush(); await scheduler.tick(); await flush();
@@ -245,7 +309,7 @@ describe('Bot routines', () => {
     });
 
     test('closing the question without an answer leaves the routine on its schedule', async () => {
-      const id = create(); await run(id); await retryAll();
+      const id = stuck(); await run(id); await retryAll();
       assert.equal(repo.getJob(id)!.record.nextRunAt, null);
       workTasks.close('local-user', open()[0].taskId!, { outcome: 'dropped', by: 'user' });
       await scheduler.tick(); await flush();
@@ -262,7 +326,7 @@ describe('Bot routines', () => {
   });
 
   test('a failed routine has no duplicate Today row, while an ordinary failed job does', async () => {
-    const id = create(); await run(id); await retryAll();
+    const id = stuck(); await run(id); await retryAll();
     const ordinary = scheduler.createJob({ workspaceId: 'ws', name: 'Ordinary', prompt: 'Check', schedule: { kind: 'every', everySeconds: 3600 } }).id;
     await run(ordinary, { ...failed, error: 'Failed to read' });
     const source = createMichiSource({ live: () => null });

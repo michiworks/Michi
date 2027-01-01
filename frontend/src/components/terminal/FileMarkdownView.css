@@ -1,0 +1,8 @@
+/* The transcript's leading (index.css .terminal-pane__transcript). */
+.file-markdown {
+  --message-body-leading: 1.65;
+  color: var(--term-fg);
+  overflow-wrap: anywhere;
+}
+/* A saved page's thumbnail keeps the scale it was drawn at. */
+.pv-thumb-doc .file-markdown { --message-body-size: 14px; --message-body-leading: 1.5; }

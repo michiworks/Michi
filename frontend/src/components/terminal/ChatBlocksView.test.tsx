@@ -58,8 +58,9 @@ describe('ChatBlocksView', () => {
     for (const name of ['Details', 'Which day?', 'Seat?', 'Actions']) expect(card(name)).toBeTruthy();
     expect([...container.querySelectorAll('[data-block-id]')].map((el) => el.getAttribute('data-block-id')))
       .toEqual(['cb-form', 'cb-poll', 'cb-choice', 'cb-actions', 's1', 's2', 'kv']);
-    // A card waiting on the person opens with the waiting mark; next-step buttons, which need no answer, do not.
-    expect([...container.querySelectorAll('[data-mark="waiting"] .t-cb-title')].map((el) => el.textContent)).toEqual(['Details', 'Which day?', 'Seat?']);
+    // A card waiting on the person is headed by its title, with no mark before it (owner 2027-01-01); next-step buttons have no head.
+    expect(container.querySelector('[data-mark="waiting"]')).toBeNull();
+    expect([...container.querySelectorAll('.t-cb-ask .t-cb-title')].map((el) => el.textContent)).toEqual(['Details', 'Which day?', 'Seat?']);
     expect(container.querySelectorAll('.run-chip')).toHaveLength(0);
     // Stats that come together sit in one row, with no frame of their own.
     expect(container.querySelectorAll('.t-cb-stats')).toHaveLength(1);
@@ -259,10 +260,10 @@ describe('ChatBlocksView', () => {
 });
 
 describe('ChatBlocksView: how a card reads what the agent wrote', () => {
-  it('heads each card with its title beside the waiting mark, read as Needs you, and tells assistive tech where several can be picked', () => {
+  it('heads each card with its title, read as Needs you, and tells assistive tech where several can be picked', () => {
     draw({ nodeId: 'n', send: () => true }, [shown([FORM, POLL, { ...POLL, id: 'cb-many', question: 'Which days?', multi: true }, CHOICE])]);
     // A poll of several picks names its options' group too: the card is the outer one.
-    const head = (name: string) => screen.getAllByRole('group', { name })[0].querySelector('.work-row')!.textContent;
+    const head = (name: string) => screen.getAllByRole('group', { name })[0].querySelector('.t-cb-ask')!.textContent;
     const names = ['Details', 'Which day?', 'Which days?', 'Seat?'];
     expect(names.map(head)).toEqual(names.map((name) => `Needs you: ${name}`));
     const many = screen.getAllByRole('group', { name: 'Which days?' })[1];

@@ -18,10 +18,11 @@ import './StepsCard.css';
 
 const SPOKEN: Record<StepStatus, string> = { completed: 'Done', in_progress: 'In progress', blocked: 'Blocked', pending: 'To do' };
 
-/** The row's mark. A step under way in a turn that is over is a muted dot: it ended part-way. */
+/** The row's mark. A step under way in a turn that is over is a muted dot: it ended part-way. So is a blocked one: it mostly
+    waits on something outside, not on the person (owner 2027-01-01). */
 function stepMark(status: StepStatus, live: boolean, held: boolean): WorkMark {
   if (status === 'completed') return 'done';
-  if (status === 'blocked') return 'waiting';
+  if (status === 'blocked') return 'stopped';
   if (status === 'pending') return 'pending';
   return held ? 'waiting' : live ? 'running' : 'stopped';
 }
@@ -150,7 +151,7 @@ function StepHead({ step, live, held, open, latest, frag, button }: {
       end={<>{frag}<StepTime step={step} live={live} /></>}
       second={blocked ? step.note : waits ? (latest ? `Waiting for you: ${latest}` : 'Waiting for you')
         : running && live && !open && latest ? <LatestCall text={latest} /> : undefined}
-      secondTone={blocked || waits ? 'waiting' : 'muted'}
+      secondTone={waits ? 'waiting' : 'muted'}
       button={button}
     >
       {step.text}

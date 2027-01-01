@@ -115,7 +115,8 @@ test('selection keeps its destination and read version through focus drift and r
   await expect(input).toHaveValue('Please tighten this original passage.');
   await page.locator('[data-sidebar-row="other"]').evaluate(el => (el as HTMLElement).click());
   await expect(page.getByRole('combobox', { name: 'File feedback thread' })).toHaveValue('target');
-  await page.getByRole('button', { name: 'Reload file', exact: true }).evaluate(el => (el as HTMLElement).click());
+  await page.getByRole('button', { name: 'Actions for notes.md', exact: true }).evaluate(el => (el as HTMLElement).click());
+  await page.getByRole('menuitem', { name: 'Reload', exact: true }).evaluate(el => (el as HTMLElement).click());
   await expect(page.locator('[data-pane-kind="file"] .prose p').first()).toContainText('new paragraph');
   await expect(input).toHaveValue('Please tighten this original passage.');
   await expect(page.getByText('File changed since this selection.', { exact: true })).toBeVisible();
@@ -127,6 +128,8 @@ test('selection keeps its destination and read version through focus drift and r
   await page.getByRole('button', { name: /^Save/ }).click();
   const targetPane = page.locator('.terminal-dashboard > [data-node-id="target"]');
   const otherPane = page.locator('.terminal-dashboard > [data-node-id="other"]');
+  // The file's menu brought its pane to the middle; the target pane, off the strip, renders nothing until it is back in view.
+  await targetPane.scrollIntoViewIfNeeded();
   await expect(targetPane.getByText('Please tighten this original passage.', { exact: true })).toBeVisible();
   await expect(otherPane.getByText('Please tighten this original passage.', { exact: true })).toHaveCount(0);
   const composer = targetPane.getByRole('textbox', { name: 'Message', exact: true });

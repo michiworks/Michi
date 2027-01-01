@@ -1,9 +1,12 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef } from 'react';
 import type { PaneItem, SourceLocation } from '../../state/paneItems';
+import type { ReadingPart } from './filePlace';
 
 export interface FileReadingPosition {
   scrollTop: number;
   scrollLeft: number;
+  /** The line or block that was at the top: blocks above it may not have their height yet when the view opens again. */
+  reading?: ReadingPart;
   resolvedFilePath: string;
   modifiedAt: number;
   size: number;

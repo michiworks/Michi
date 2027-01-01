@@ -12,10 +12,13 @@ const H = vi.hoisted(() => ({
   fetch: vi.fn(), comment: vi.fn(), draft: vi.fn(), branch: vi.fn(), update: vi.fn(), focus: vi.fn(),
   nodes: {} as Record<string, ChatNodeState>, projects: [] as Project[],
 }));
-vi.mock('../../services/api', () => ({ fetchArtifactContent: H.fetch }));
+vi.mock('../../services/api', () => ({ fetchArtifactContent: H.fetch, ArtifactReadError: class extends Error {} }));
 vi.mock('../../lib/electronBridge', () => ({ getElectron: () => null }));
 vi.mock('../../hooks/usePaneShellStyle', () => ({ usePaneShellStyle: () => ({}) }));
-vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: { terminalPalette: 'dark' } }) }));
+vi.mock('../../state/prefs', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../state/prefs')>(),
+  usePrefs: () => ({ prefs: { terminalPalette: 'dark' } }),
+}));
 vi.mock('../MarkdownContent', () => ({ default: () => null }));
 vi.mock('../SelectionActions', () => ({ default: (props: SelectionActionsProps) => { H.props = props; return null; } }));
 vi.mock('../../state/chatStore', async () => {
@@ -28,14 +31,16 @@ vi.mock('../../state/chatStore', async () => {
   };
 });
 import FilePane from './FilePane';
+import { FileBar } from '../../test/fileBar';
 import { resetSourceNavForTests } from '../../state/sourceNav/sourceNav';
 
 const item: FilePaneItem = { id: 'file', kind: 'file', projectId: 'p1', treeId: 't1', originChatNodeId: 'a', title: 'doc', createdAt: 1, filePath: '/doc.txt', viewMode: 'source' };
 const v1 = 'first line\nselected 中文🙂 passage\nlast line';
+/** The second line, which holds its own line break. */
 function capture(container: HTMLElement) {
-  const text = container.querySelector('pre')!.firstChild!;
+  const text = container.querySelector('[data-line="2"]')!.firstChild!;
   const range = document.createRange();
-  range.setStart(text, 11); range.setEnd(text, v1.indexOf('\nlast'));
+  range.setStart(text, 0); range.setEnd(text, text.textContent!.trimEnd().length);
   return H.props!.captureSelectionContext!(range.toString(), range);
 }
 async function loaded(container: HTMLElement, text = v1) {
@@ -65,11 +70,11 @@ describe('FilePane captured feedback', () => {
   });
 
   it('keeps the selected version, selector and target after reload and origin changes', async () => {
-    const view = render(<FilePane item={item} />); await loaded(view.container);
+    const view = render(<><FileBar id="file" /><FilePane item={item} /></>); await loaded(view.container);
     let context: unknown; act(() => { context = capture(view.container); });
     H.fetch.mockResolvedValue({ content: 'v2 completely changed', size: 21, modifiedAt: 2, extension: 'txt' });
-    view.rerender(<FilePane item={{...item, originChatNodeId:'b'}} />);
-    fireEvent.click(screen.getByRole('button', {name:'Reload file'})); await loaded(view.container, 'v2 completely changed');
+    view.rerender(<><FileBar id="file" /><FilePane item={{...item, originChatNodeId:'b'}} /></>);
+    fireEvent.click(screen.getByRole('button', {name:'Reload'})); await loaded(view.container, 'v2 completely changed');
     act(() => { expect(H.props!.onComment('selected 中文🙂 passage', 'review this', undefined, context)).toBe(true); });
     expect(H.comment).toHaveBeenCalledWith('a', 'selected 中文🙂 passage', 'review this', expect.objectContaining({
       filePath:'/doc.txt', selector:expect.objectContaining({exact:'selected 中文🙂 passage',startLine:2}),
@@ -140,10 +145,10 @@ describe('FilePane captured feedback', () => {
   });
 });
 
-describe('FilePane footer', () => {
-  it('shows a file over 1 MB in MB', async () => {
-    H.fetch.mockResolvedValue({ content: v1, size: 4_194_304, modifiedAt: 1, extension: 'txt' });
-    const view = render(<FilePane item={item} />); await loaded(view.container);
-    expect(screen.getByText('4.0 MB')).toBeTruthy();
+describe('FilePane facts', () => {
+  it('count the lines, give a file over 1 MB in MB, and say the day it was saved when that is not today', async () => {
+    H.fetch.mockResolvedValue({ content: v1, size: 4_194_304, modifiedAt: new Date(2020, 2, 4, 9).getTime(), extension: 'txt' });
+    const view = render(<><FileBar id="file" /><FilePane item={item} /></>); await loaded(view.container);
+    expect(screen.getByTestId('file-bar-facts').textContent).toBe('3 lines · 4.0 MB · Mar 4, 2020');
   });
 });

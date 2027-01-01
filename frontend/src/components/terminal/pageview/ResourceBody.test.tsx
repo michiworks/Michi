@@ -37,8 +37,7 @@ describe('ResourceBody', () => {
     const view = render(<ResourceBody workspaceId="ws" source={{ kind: 'file', path: 'docs/plan.md' }} mode="full" />);
     const rendered = await screen.findByTestId('markdown');
     expect(rendered.textContent).toBe('# Plan\n\nShip it.');
-    expect(rendered.className).toContain('prose');
-    expect(rendered.className).toContain('wrap-break-word');
+    expect(rendered.closest('.file-markdown')).not.toBeNull();
     expect(H.fetch).toHaveBeenCalledWith('ws', 'docs/plan.md', false, expect.any(AbortSignal));
 
     view.rerender(<ResourceBody workspaceId="ws" source={{ kind: 'file', path: 'docs/plan.md' }} mode="full" markdownSource />);

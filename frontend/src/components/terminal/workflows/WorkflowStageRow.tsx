@@ -99,9 +99,9 @@ function asksLine(asks: readonly WorkflowApprovalDto[]): string {
   return `Waiting for you: ${asks[0].title}${asks.length > 1 ? `, and ${asks.length - 1} more` : ''}`;
 }
 
-/** A request with no stage to stand under. */
-export function WorkflowAsksRow({ asks }: { asks: readonly WorkflowApprovalDto[] }) {
-  return <Seat size="s" className="wf-seat" mark="waiting" spoken=""><span className="wf-waits">{asksLine(asks)}</span></Seat>;
+/** A request with no stage to stand under: marked among an open card's rows; `alone` under a shut one, where the fill and the words say it. */
+export function WorkflowAsksRow({ asks, alone }: { asks: readonly WorkflowApprovalDto[]; alone?: boolean }) {
+  return <Seat size="s" className={alone ? 'wf-seat wf-asks' : 'wf-seat'} mark={alone ? null : 'waiting'} spoken=""><span className="wf-waits">{asksLine(asks)}</span></Seat>;
 }
 
 /* ── Which columns ── */

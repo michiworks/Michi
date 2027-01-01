@@ -4,11 +4,8 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { WorkflowScriptSource } from 'michi-shared';
 import { backendConnectionIdForWorkspace, LOCAL_BACKEND_CONNECTION_ID } from '../../../../config/backendConnections';
-import { backendEntityId } from '../../../../config/backendIdentity';
 import { copyText } from '../../../../lib/clipboard';
-import type { PageId } from '../../../../state/commands';
 import { useCachedRead } from '../../../../state/cachedRead';
-import { useOptionalChatActions } from '../../../../state/chatStore';
 import { resourceKey } from '../../../../state/pages/resourceCache';
 import { SettingsEmpty, SettingsErrorRow, SettingsSkeleton } from './SettingsStatus';
 import { Button } from '../../../ui/controls';
@@ -17,12 +14,11 @@ import { ErrorDetails } from '../../../ui/ErrorDetails';
 import { DiffView } from '../../diff/DiffView';
 import { diffTextToReviewFileDiff } from 'michi-review/diff';
 import { useWorkflowLibrarySource, type WorkflowLibraryEntry, type WorkflowLibrarySource } from '../../workflows/workflowScriptCommands';
-import { ArrowUpRightIcon, BranchIcon, CodeIcon, CopyIcon, EyeOffIcon, RepeatIcon, WorkflowIcon } from '../../icons';
+import { BranchIcon, CodeIcon, CopyIcon, EyeOffIcon, RepeatIcon, WorkflowIcon } from '../../icons';
 import { HistoryDetail } from './HistoryList';
 import { useOpenSettingsPage } from './settingsPhone';
 import { SettingsNavRow, SettingsSection } from './SettingsSection';
-import { SummaryGround } from './SettingsSummary';
-import { LastRuns, limitsText, RunOutcome, shapeWrites, WorkflowShapeStrip, WorkflowStepsGraph } from './WorkflowShape';
+import { limitsText, shapeWrites, WorkflowShapeStrip, WorkflowStepsGraph } from './WorkflowShape';
 import './workflowsSettings.css';
 
 
@@ -30,9 +26,8 @@ import './workflowsSettings.css';
  * Settings › Workflows (Settings › Experimental › Workflows on): the
  * templates of this repo's .michi/workflows/, the user's ~/.michi/workflows/
  * and Michi's built-ins, a same-name one higher up hiding the rest. Each is
- * a row with its steps on one line, drawn from meta (WorkflowShape.tsx), and how
- * its last ended run went, which the picture at the top shows for them all; opening one shows its graph, that run on it, its limits
- * and script. Repo and personal ones say whether this version is trusted:
+ * a row with its steps on one line, drawn from meta (WorkflowShape.tsx);
+ * opening one shows its graph, its limits and script. Repo and personal ones say whether this version is trusted:
  * an untrusted or changed repo file waits for Start. Personal and built-in
  * templates start directly unless another approval rule applies. The
  * Workflows need approval setting restores the saved-recipe trust rules. This page is the only place trust
@@ -126,10 +121,7 @@ function WorkflowCard({ entry, onOpen, onReview }: { entry: WorkflowLibraryEntry
         <TrustTag entry={entry} />
       </div>
       {entry.shape ? <WorkflowShapeStrip shape={entry.shape} /> : entry.description && <p className="wf-lib-note">{entry.description}</p>}
-      {(entry.lastRun || needsReview) && <div className="wf-card-end">
-        {entry.lastRun && <RunOutcome run={entry.lastRun} />}
-        {needsReview && <Button size="sm" onClick={onReview}>{reviewLabel(entry)}</Button>}
-      </div>}
+      {needsReview && <div className="wf-card-end"><Button size="sm" onClick={onReview}>{reviewLabel(entry)}</Button></div>}
     </li>
   );
 }
@@ -147,26 +139,15 @@ function CommandLine({ entry }: { entry: WorkflowLibraryEntry }) {
   );
 }
 
-function WorkflowDetail({ entry, workspaceId, busy, revokeError, onBack, onReview, onView, onRevoke, onNav }: {
+function WorkflowDetail({ entry, busy, revokeError, onBack, onReview, onView, onRevoke }: {
   entry: WorkflowLibraryEntry;
-  workspaceId: string | null;
   busy: boolean;
   revokeError: { detail?: string } | null;
   onBack: () => void;
   onReview: () => void;
   onView: () => void;
   onRevoke?: () => void;
-  onNav?: (page: PageId) => void;
 }) {
-  const chat = useOptionalChatActions();
-  const run = entry.lastRun;
-  const connectionId = workspaceId ? backendConnectionIdForWorkspace(workspaceId) : LOCAL_BACKEND_CONNECTION_ID;
-  const canOpenRun = !!(chat && onNav && workspaceId && run?.nodeId);
-  const openRun = () => {
-    if (!chat || !onNav || !workspaceId || !run?.nodeId) return;
-    if (!chat.revealNode(backendEntityId(connectionId, run.nodeId), { workspaceId })) chat.selectProject(workspaceId);
-    onNav('dashboard');
-  };
   const builtin = entry.source === 'builtin';
   const kind = builtin ? 'Built-in workflow · Shows a plan card'
     : `${SOURCE_LABEL[entry.source]} workflow · ${entry.trust === 'trusted' ? 'Trusted: runs without a plan card' : entry.trust === 'changed' ? 'Changed since trusted' : 'Not trusted'}`;
@@ -182,13 +163,7 @@ function WorkflowDetail({ entry, workspaceId, busy, revokeError, onBack, onRevie
         <div className="wf-detail" data-testid="workflow-detail">
           {entry.whenToUse && <p className="wf-detail-when">{entry.whenToUse}</p>}
           <CommandLine entry={entry} />
-          {entry.shape ? <WorkflowStepsGraph shape={entry.shape} run={run} /> : entry.description && <p className="wf-lib-note">{entry.description}</p>}
-          {run && (
-            <div className="wf-detail-run">
-              <RunOutcome run={run} withDuration />
-              {canOpenRun && <Button size="sm" onClick={openRun}><ArrowUpRightIcon size="sm" />Open run</Button>}
-            </div>
-          )}
+          {entry.shape ? <WorkflowStepsGraph shape={entry.shape} /> : entry.description && <p className="wf-lib-note">{entry.description}</p>}
         </div>
       }
       actions={<>
@@ -201,7 +176,7 @@ function WorkflowDetail({ entry, workspaceId, busy, revokeError, onBack, onRevie
   );
 }
 
-function Library({ source, workspaceId, cacheKey, onNav }: { source: WorkflowLibrarySource; workspaceId: string | null; cacheKey: string; onNav?: (page: PageId) => void }) {
+function Library({ source, workspaceId, cacheKey }: { source: WorkflowLibrarySource; workspaceId: string | null; cacheKey: string }) {
   const { data: entries, error, refresh: load } = useCachedRead(cacheKey, () => source.list(workspaceId).catch((cause: unknown) => {
     throw new Error(detail(cause));
   }));
@@ -254,7 +229,7 @@ function Library({ source, workspaceId, cacheKey, onNav }: { source: WorkflowLib
   if (open) {
     return (
       <div ref={root}>
-        <WorkflowDetail entry={open} workspaceId={workspaceId} onNav={onNav} busy={revoking === openKey} revokeError={actionError?.key === openKey ? actionError : null}
+        <WorkflowDetail entry={open} busy={revoking === openKey} revokeError={actionError?.key === openKey ? actionError : null}
           onBack={back} onReview={() => openReview(open)} onView={() => openReview(open, true)}
           onRevoke={open.trust === 'trusted' && open.trustId ? () => revoke(open) : undefined} />
         {dialog}
@@ -263,7 +238,6 @@ function Library({ source, workspaceId, cacheKey, onNav }: { source: WorkflowLib
   }
 
   const failure = error !== null && <SettingsErrorRow message="Couldn’t load the workflows" detail={error} onRetry={load} />;
-  const runnable = entries?.filter((entry) => !entry.shadowed) ?? [];
   let body: React.ReactNode;
   if (!entries) body = failure || <SettingsSkeleton />;
   else if (entries.length === 0) body = <>{failure}<SettingsEmpty size="card">No workflows yet. Save one from a finished run’s card, or put a .js file in .michi/workflows/.</SettingsEmpty></>;
@@ -277,11 +251,7 @@ function Library({ source, workspaceId, cacheKey, onNav }: { source: WorkflowLib
       </ul>
     </>;
   }
-  return <div ref={root}>
-    {runnable.length > 0 && <SummaryGround label="Last runs" count={runnable.length} unit={runnable.length === 1 ? 'workflow' : 'workflows'}>
-      <LastRuns entries={runnable.map((entry) => ({ key: keyOf(entry), name: entry.name, lastRun: entry.lastRun }))} />
-    </SummaryGround>}
-    <LibrarySection>{body}</LibrarySection>{dialog}</div>;
+  return <div ref={root}><LibrarySection>{body}</LibrarySection>{dialog}</div>;
 }
 
 function LibrarySection({ children }: { children: React.ReactNode }) {
@@ -295,11 +265,11 @@ function LibrarySection({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function WorkflowsPane({ workspaceId, onNav }: { workspaceId: string | null; onNav?: (page: PageId) => void }) {
+export function WorkflowsPane({ workspaceId }: { workspaceId: string | null }) {
   const source = useWorkflowLibrarySource();
   const open = useOpenSettingsPage();
   const connectionId = workspaceId ? backendConnectionIdForWorkspace(workspaceId) : LOCAL_BACKEND_CONNECTION_ID;
   const cacheKey = resourceKey('workflow-library', connectionId, workspaceId);
-  if (source) return <Library key={cacheKey} cacheKey={cacheKey} source={source} workspaceId={workspaceId} onNav={onNav} />;
+  if (source) return <Library key={cacheKey} cacheKey={cacheKey} source={source} workspaceId={workspaceId} />;
   return <LibrarySection><SettingsNavRow label="Experimental" description="This backend has not loaded its workflows." onOpen={() => open('experimental', 'Workflows')} /></LibrarySection>;
 }

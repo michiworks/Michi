@@ -6,8 +6,6 @@
 .mm-seats:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
 /* ── The head: title, what the run does when no seat says it, time, controls ── */
-.mm-head-mark { display: grid; flex: none; place-items: center; }
-.mm-head-mark[data-mark='waiting'] { color: var(--term-waiting); }
 .mm-title { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; font: inherit; text-overflow: ellipsis; white-space: nowrap; }
 .mm-chip { display: inline-flex; flex: none; gap: 6px; color: var(--term-muted); font-size: var(--fs-md); font-weight: 400; font-variant-numeric: tabular-nums; }
 .mm-chip[data-tone='fail'] { color: var(--term-danger-text); }

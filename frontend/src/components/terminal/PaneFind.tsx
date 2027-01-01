@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { usePaneVisibilityTransition } from './paneStatusMotion';
 import { smoothScrollBehavior } from '../../hooks/useReducedMotion';
 import { isImeComposing } from '../../lib/ime';
-import { usePaneFindMatches } from './paneFindMatches';
+import { usePaneFindMatches, type FindCollector } from './paneFindMatches';
 import { revealFindMatch } from './findFolds';
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons';
 
@@ -40,6 +40,8 @@ export interface PaneFindProps {
    */
   onSearch?: (query: string) => void;
   searched?: string;
+  /** What find reads under the root. The messages of a transcript unless a file's view passes its own (collectFileRanges). */
+  collect?: FindCollector;
 }
 
 // One highlight name for every pane: find closes when its pane loses focus,
@@ -48,7 +50,7 @@ const HIGHLIGHT_NAME = 'pane-find';
 /** The match the counter names. */
 const ACTIVE_NAME = 'pane-find-active';
 
-export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNonce, olderHistory, onLoadOlder, onSearch, searched }: PaneFindProps) {
+export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNonce, olderHistory, onLoadOlder, onSearch, searched, collect }: PaneFindProps) {
   const animateOpen = usePaneVisibilityTransition(open);
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -60,7 +62,7 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelVisitRef = useRef<(() => void) | null>(null);
   const searchedQuery = onSearch ? searched ?? '' : debounced;
-  const [matches, recollect] = usePaneFindMatches(rootRef, open ? searchedQuery : '');
+  const [matches, recollect] = usePaneFindMatches(rootRef, open ? searchedQuery : '', collect);
 
   useEffect(() => { onSearch?.(open ? debounced : ''); }, [onSearch, open, debounced]);
 

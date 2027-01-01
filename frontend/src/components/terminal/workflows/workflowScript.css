@@ -52,10 +52,9 @@
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--term-line);
-  border-radius: min(6px, var(--term-composer-radius));
-  background: transparent;
+  padding: 11px 13px;
+  border-radius: var(--ui-radius);
+  background: var(--ui-ground);
   font-size: var(--fs-md);
 }
 .wf-changes-head {
@@ -139,10 +138,9 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--term-line);
-  border-radius: min(6px, var(--term-composer-radius));
-  background: transparent;
+  padding: 11px 13px;
+  border-radius: var(--ui-radius);
+  background: var(--ui-ground);
   font-size: var(--fs-md);
 }
 .wf-save-label { color: var(--term-muted); }
@@ -151,10 +149,9 @@
   color: var(--term-fg);
 }
 .wf-save-name--box {
-  padding: 0 6px;
-  border: 1px solid var(--term-line);
+  padding: 1px 7px;
   border-radius: var(--ui-radius-sm);
-  background: var(--term-alt);
+  background: var(--ui-fill);
 }
 .wf-save-done { color: var(--term-mid); }
 .wf-save-spacer { flex: 1; }
@@ -171,9 +168,9 @@
 /* Where it saves: two radios drawn as one segmented control. */
 .wf-seg {
   display: inline-flex;
-  border: 1px solid var(--term-line-s);
+  padding: 1px;
   border-radius: var(--ui-radius);
-  overflow: hidden;
+  background: var(--ui-ground);
 }
 .wf-seg label {
   position: relative;
@@ -181,13 +178,13 @@
   align-items: center;
   min-height: 24px;
   padding: 0 9px;
+  border-radius: var(--ui-radius-sm);
   color: var(--term-muted);
   font-size: var(--fs-sm);
   cursor: pointer;
 }
-.wf-seg label + label { border-left: 1px solid var(--term-line-s); }
 .wf-seg label[data-on] {
-  background: var(--term-alt);
+  background: var(--ui-fill-hover);
   color: var(--term-fg);
 }
 .wf-seg label[data-disabled] {
@@ -207,11 +204,11 @@
   outline-offset: -2px;
 }
 .wf-seg label:not([data-on]):not([data-disabled]):active {
-  background: var(--term-hover-bg, var(--term-alt));
+  background: var(--ui-fill);
 }
 @media (hover: hover) {
   .wf-seg label:not([data-on]):not([data-disabled]):hover {
-    background: var(--term-hover-bg, var(--term-alt));
+    background: var(--ui-fill);
   }
 }
 

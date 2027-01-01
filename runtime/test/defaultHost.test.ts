@@ -80,7 +80,7 @@ describe('createDefaultHost', () => {
     const prompt = createDefaultHost({ logLevel: 'silent' }).prompt;
     assert.equal(prompt.firstTurnPrefix({ cwd: '/w' }), '');
     assert.equal(prompt.preamble({ cwd: '/w', enableFollowUps: true }), '');
-    assert.equal(prompt.stableSystemPrompt('sentinel-followups-tool-overview', true, true), '');
+    assert.equal(prompt.stableSystemPrompt(chat, 'sentinel-followups-tool-overview', true, true), '');
     for (const metadataChannel of ['tools', 'inline'] as const) {
       assert.equal(prompt.turnSuffix({ metadataChannel, userTurnCount: 20, enableFollowUps: true, owner: chat }), '');
     }

@@ -23,7 +23,7 @@ describe('failed turn explanation', () => {
     const onRetry = vi.fn();
     const onRetryOnModel = vi.fn();
     const { container } = render(<MessageBlock
-      m={message} index={0} isDark={false} showThoughts={false} density="comfortable" copyText={() => ''}
+      m={message} index={0} showThoughts={false} density="comfortable" copyText={() => ''}
       isErrorTail errorKind={errorKind} errorMessage={'API Error: 529\n{"error":"raw detail"}'}
       runtimeId="claude" onRetry={onRetry} retryModels={[{ id: 'sonnet', label: 'Sonnet' }]} onRetryOnModel={onRetryOnModel}
     />);
@@ -62,7 +62,7 @@ describe('failed turn explanation', () => {
   });
 
   it('offers no ▾ without another model or without a retry action', () => {
-    const props = { m: message, index: 0, isDark: false, showThoughts: false, density: 'comfortable' as const,
+    const props = { m: message, index: 0, showThoughts: false, density: 'comfortable' as const,
       copyText: () => '', isErrorTail: true, errorKind: 'provider_overloaded', onRetryOnModel: vi.fn() };
     const { rerender } = render(<MessageBlock {...props} onRetry={vi.fn()} retryModels={[]} />);
     expect(screen.queryByRole('button', { name: 'More recovery actions' })).toBeNull();
@@ -72,7 +72,7 @@ describe('failed turn explanation', () => {
   });
 
   it('keeps what an interrupted turn kept under Details, and Test connection behind the ▾ beside Resume', () => {
-    const { container } = render(<MessageBlock m={{ ...message, text: 'Partial output.' }} index={0} isDark={false} showThoughts={false}
+    const { container } = render(<MessageBlock m={{ ...message, text: 'Partial output.' }} index={0} showThoughts={false}
       density="comfortable" copyText={() => ''} isErrorTail errorKind="auth" runtimeId="claude" onRetry={() => {}}
       errorMessage="Claude authentication failed." onTestConnection={async () => ({ ok: true })} />);
     expect(screen.getByTestId('error-tail-words').textContent).toBe('Claude credentials expired · sign in again, then resume');
@@ -89,7 +89,7 @@ describe('failed turn explanation', () => {
   });
 
   it('explains an unsupported connection test and the next action inline', async () => {
-    render(<MessageBlock m={message} index={0} isDark={false} showThoughts={false} density="comfortable" copyText={() => ''}
+    render(<MessageBlock m={message} index={0} showThoughts={false} density="comfortable" copyText={() => ''}
       isErrorTail errorKind="connection" runtimeId="claude" onRetry={() => {}}
       onTestConnection={async () => ({ ok: false, code: 'unsupported' })} />);
     choose('Test connection');
@@ -98,7 +98,7 @@ describe('failed turn explanation', () => {
 
   it('says a connection test is running, and holds the ▾ until it answers', async () => {
     let finish!: (result: { ok: boolean }) => void;
-    render(<MessageBlock m={message} index={0} isDark={false} showThoughts={false} density="comfortable" copyText={() => ''}
+    render(<MessageBlock m={message} index={0} showThoughts={false} density="comfortable" copyText={() => ''}
       isErrorTail errorKind="connection" runtimeId="claude" onRetry={() => {}}
       onTestConnection={() => new Promise((resolve) => { finish = resolve; })} />);
     choose('Test connection');
@@ -110,7 +110,7 @@ describe('failed turn explanation', () => {
   });
 
   describe('while Michi waits to continue the turn by itself', () => {
-    const base = { m: message, index: 0, isDark: false, showThoughts: false, density: 'comfortable' as const, copyText: () => '', isErrorTail: true, runtimeId: 'claude' };
+    const base = { m: message, index: 0, showThoughts: false, density: 'comfortable' as const, copyText: () => '', isErrorTail: true, runtimeId: 'claude' };
     const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     afterEach(() => { vi.useRealTimers(); });
 
@@ -208,7 +208,7 @@ describe('failed turn explanation', () => {
   it.each(['connection', 'auth'])('uses the registered runtime label for %s, including the connection probe', async (errorKind) => {
     rememberRuntimeLabels('local', [{ id: 'acme', label: 'Acme Agent' }]);
     const { container } = render(<MessageBlock
-      m={message} index={0} isDark={false} showThoughts={false} density="comfortable" copyText={() => ''}
+      m={message} index={0} showThoughts={false} density="comfortable" copyText={() => ''}
       isErrorTail errorKind={errorKind} runtimeId="acme" onRetry={() => {}}
       onTestConnection={async () => ({ ok: false, detail: 'private diagnostic' })}
     />);

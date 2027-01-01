@@ -5,7 +5,7 @@ import { openSseFeed } from '../services/api/sseFeed';
 
 /**
  * useArtifactWatch — subscribe to a workspace's artifact-change notifications so
- * an open FilePane can show a "Changed on disk · refresh" badge when its file changes
+ * an open FilePane reads its file again when it changes
  * on disk (from any source: agent Edit/Write, an external editor, git checkout).
  *
  * This independent, persistent feed shares the gateway's WebSocket with chat

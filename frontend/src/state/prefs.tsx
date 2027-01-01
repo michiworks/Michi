@@ -1,4 +1,4 @@
-import React, { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, use, useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_DICTATION_SHORTCUT, parseDictationShortcut, type DictationShortcut } from '../lib/dictationShortcut';
 import { PALETTES, type TerminalPalette } from '../components/terminal/tokens';
 import { fetchPrefs, savePrefs, type PrefsSave } from '../services/api';
@@ -897,7 +897,8 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('beforeunload', flush);
   }, []);
 
-  useEffect(() => {
+  // With the shell's palette vars (TerminalShell), so a switch restyles the page once.
+  useInsertionEffect(() => {
     if (typeof window === 'undefined') return;
     document.documentElement.setAttribute('data-terminal-palette', prefs.terminalPalette);
   }, [prefs.terminalPalette]);

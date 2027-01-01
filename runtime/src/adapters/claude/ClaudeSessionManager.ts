@@ -228,7 +228,7 @@ export class ClaudeSessionManager {
       workspaceId: opts.workspaceId ?? null,
       parentChatId: opts.parentChatId,
       model: opts.model ?? undefined,
-      systemPromptAppend: this.systemPromptFor(opts.toolProfile),
+      systemPromptAppend: this.systemPromptFor(opts.toolProfile, owner),
       mcpRegistry: this.deps.mcpRegistry,
       bridge: this.deps.bridge,
       options: this.deps.options,
@@ -383,12 +383,12 @@ export class ClaudeSessionManager {
    * The same text for a fresh, restored or warm session of one profile: a
    * warm session must equal a cold ordinary spawn byte for byte. A restricted
    * profile has no AskUserQuestion; the assistant does, through its native tools.
-   * Every profile (an Agent Run's, a primary Agent's) goes along, so the
-   * prompt names only the tools that profile has.
+   * Every profile (a primary Agent's) goes along, so the prompt names only
+   * the tools that profile has. A warm session has no owner yet.
    */
-  private systemPromptFor(toolProfile: RuntimeToolProfile | undefined): string {
+  private systemPromptFor(toolProfile: RuntimeToolProfile | undefined, owner: RuntimeSessionOwner | null): string {
     const restricted = this.host.profile.isRestricted(toolProfile);
-    return this.host.prompt.stableSystemPrompt(this.metadataOutputMode,
+    return this.host.prompt.stableSystemPrompt(owner, this.metadataOutputMode,
       !restricted && toolProfile?.assistant !== true, !restricted, restricted, toolProfile, this.deps.sidecarTitles !== true);
   }
 
@@ -405,7 +405,7 @@ export class ClaudeSessionManager {
       cwd,
       workspaceId: null,
       model,
-      systemPromptAppend: this.systemPromptFor(undefined),
+      systemPromptAppend: this.systemPromptFor(undefined, null),
       mcpRegistry: this.deps.mcpRegistry,
       bridge: this.deps.bridge,
       options: this.deps.options,

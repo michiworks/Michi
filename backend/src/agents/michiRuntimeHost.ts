@@ -36,7 +36,6 @@ import * as kiroHostText from './hostText/kiro';
 import * as preamble from './preamble';
 import * as sessionRegistry from './sessionRegistry';
 import * as turnMetadataState from './turnMetadataState';
-import { RUN_WORKER_SYSTEM_PROMPT } from './runs/runWorkerTools';
 import { userInstructionsFor } from './userInstructions';
 import type { RuntimeToolProfile } from './types';
 import { runtimeObservability } from './runtimeObservability';
@@ -108,7 +107,7 @@ export function createMichiRuntimeHost(): RuntimeHost {
       // The assistant gets its own short tool note instead of the ordinary chat tools.
       // Adapters pass back what followUpsMetadataOutputMode returned, never the
       // runtime's deprecated 'structured-tool'.
-      stableSystemPrompt: (metadataOutputMode: preamble.MetadataOutputMode | undefined, enableFollowUps, nativeAskUser, restricted, profile, titleLine) => preamble.botSystemPrompt(profile) ?? preamble.buildStableSystemPrompt(
+      stableSystemPrompt: (owner, metadataOutputMode: preamble.MetadataOutputMode | undefined, enableFollowUps, nativeAskUser, restricted, profile, titleLine) => isRunOwner(owner) ? preamble.RUN_WORKER_SYSTEM_PROMPT : preamble.botSystemPrompt(profile) ?? preamble.buildStableSystemPrompt(
         metadataOutputMode, enableFollowUps, nativeAskUser, (restricted || maintenancePolicy.isMaintenanceProfile(profile) || assistantPolicy.isAssistantProfile(profile)) ? restrictedHead(profile) : undefined,
         artifactToolsForProfile(profile), titleLine, stepsOffered(profile),
       ),
@@ -119,7 +118,6 @@ export function createMichiRuntimeHost(): RuntimeHost {
         if (metadataChannel === 'inline') return kiroHostText.crewTurnFormat(enableFollowUps);
         return enableFollowUps ? preamble.followUpReminder(userTurnCount, true) : kiroHostText.BRANCH_OVERVIEW_REMINDER;
       },
-      headlessSystemPrompt: () => RUN_WORKER_SYSTEM_PROMPT,
       skillTurnNote: () => preamble.SKILL_TURN_NOTE,
       followUpsExperimentMode: () => 'sentinel',
       followUpsMetadataOutputMode: (overviewTool) => followUpsExperiment.followUpsMetadataOutputMode(overviewTool),

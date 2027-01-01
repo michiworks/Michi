@@ -1,19 +1,13 @@
-import { useFirstAppearance } from './paneStatusMotion';
-import React, { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FilePaneItem, SourceLocation } from '../../state/paneItems';
 import { useChatActions, useChatProjects, useChatStore, ChatNodeStoreContext } from '../../state/chatStore';
 import { usePaneShellStyle } from '../../hooks/usePaneShellStyle';
-import { readWorkspaceFile } from '../../services/workspaceFileReader';
-import { getElectron } from '../../lib/electronBridge';
+import { fileReadFailure, readWorkspaceFile } from '../../services/workspaceFileReader';
 import { hostPathFor } from '../../lib/workspaceFilePath';
-import { formatBytes } from '../../lib/formatBytes';
-import FileMarkdownView from './FileMarkdownView';
 import SelectionActions from '../SelectionActions';
 import { formatQuotedMessage, QuoteSource } from '../../lib/quoteFormat';
 import { computeTextSelector, rangeToOffsets, type TextSelector } from '../../lib/textSelector';
-import { ChevronDownIcon, RetryIcon, ExternalLinkIcon, WarningIcon } from './icons';
-import PanePath from './PanePath';
-import { Button } from '../ui/controls';
+import { ChevronDownIcon } from './icons';
 import { usePaneViewState } from './PaneViewState';
 import { isLocalProject, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
 import { createFileReadSnapshot, isFileFeedbackTargetValid, type FileFeedbackTarget, type FileReadSnapshot } from '../../state/fileFeedback';
@@ -21,113 +15,73 @@ import type { ChatNodeState } from '../../state/chatTypes';
 import type { BranchModelSelection } from 'michi-shared';
 import { resolveNodeBinding } from '../../state/nodeBindingResolution';
 import { findTreeIdForNode } from '../../state/tree';
-import './FilePane.css';
-
-import { FileHtmlPreview, FilePdfPreview } from './FileDocumentPreview';
-import { filePreviewKind } from '../../lib/filePreviewKind';
 import { PaneLoadNote, usePaneLoadArrival } from './PaneLoadArrival';
+import { useFirstAppearance } from './paneStatusMotion';
 import { useFresh } from '../../motion/useFresh';
 import { previewImageSize } from './previewImageSize';
+import FileFrame, { fileViewOf, hasTwoViews, type ShownFile } from './FileFrame';
+import FileUnreadable from './FileUnreadable';
+import { usePublishFilePaneBar, type FilePaneBar } from './filePaneBar';
+import { centreLine, readBefore, readingPart, returnToPart, settleNewVersion, type FileBefore, type ReadingPart } from './filePlace';
+import { countLines, fileFacts, fileFolderOf, fileNameOf, useFileActions } from './useFileActions';
 
-/** Larger files stay plain: one element per token would weigh on the pane. */
-const HIGHLIGHT_MAX_CHARS = 256 * 1024;
-
-/** On the pre itself as well as the view, where measuredLineHeight reads it.
- *  19.5px lines are whole layout units, so line N sits at exactly N - 1 line
- *  heights and the target band lands on it (1.6's 19.2px rounds each line). */
-// eslint-disable-next-line no-restricted-syntax -- = --fs-md
-const SOURCE_METRICS: React.CSSProperties = { fontSize: 12, lineHeight: 1.625 };
-
-// Shiki loads only with the first file shown as source.
-const FileSourceTokens = React.lazy(() => import('./FileSourceTokens'));
+const FILE_BODY = { 'data-file-body': '' };
+/** How long the bar says "Updated". */
+const UPDATED_MS = 2800;
 
 type FileReadRequest = Pick<FilePaneItem, 'filePath' | 'projectId' | 'treeId' | 'sourceReferencePath'> & {
   backendConnectionId: string;
   reloadKey: number;
 };
 
+type LoadedFile = ShownFile & {
+  phase: 'loaded';
+  request: FileReadRequest;
+  size: number;
+  modifiedAt: number;
+  resolvedFilePath: string;
+  snapshot: FileReadSnapshot;
+  sourceReferenceFallback?: boolean;
+};
+
 type LoadState =
   | { phase: 'loading' }
-  | {
-      phase: 'loaded';
-      request: FileReadRequest;
-      content: string;
-      /** Binary previews keep their typed data URL in content. */
-      format: 'text' | 'image' | 'pdf';
-      imageSize?: { width: number; height: number };
-      size: number;
-      modifiedAt: number;
-      extension: string;
-      resolvedFilePath: string;
-      snapshot: FileReadSnapshot;
-      sourceReferenceFallback?: boolean;
-    }
-  | { phase: 'error'; message: string };
+  | LoadedFile
+  | { phase: 'error'; missing: boolean; message: string };
 
 interface CapturedFileSelection {
   source: QuoteSource;
   target: FileFeedbackTarget | null;
 }
 
-function basename(filePath: string): string {
-  return filePath.split(/[\\/]/).filter(Boolean).pop() ?? filePath;
-}
-
-function countLines(text: string): number {
-  let lineCount = 1;
-  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) {
-    lineCount += 1;
-  }
-  return lineCount;
-}
-
-function measuredLineHeight(element: HTMLElement): number | null {
-  const style = window.getComputedStyle(element);
-  const lineHeight = Number.parseFloat(style.lineHeight);
-  const fontSize = Number.parseFloat(style.fontSize);
-  if (Number.isFinite(lineHeight) && lineHeight > 0) {
-    return style.lineHeight.trim().endsWith('px') ? lineHeight : lineHeight * fontSize;
-  }
-  return Number.isFinite(fontSize) && fontSize > 0 ? fontSize * 1.2 : null;
-}
-
 function getSelectionSourceLabel(context: unknown): string | undefined {
   return (context as CapturedFileSelection | null)?.source.name;
 }
 
-/**
- * "● Changed on disk · refresh" or a warning mark and "Deleted on disk" beside the path. When it arrives while the pane is
- * on screen it fades in over --t-brief with one arrival wash over --t-slow (TR-17's exception: the pane is
- * already being read, and a notice that lands in one frame is easy to miss); a notice present when the
- * pane mounts (diskState lives on the pane item and survives a tree or page switch) renders settled
- * (MO-01, TR-02). Decided once, when the notice mounts, so no later render replays it. Under reduced
- * motion the catch-all cuts both animations (MO-14).
- */
-function DiskNotice({ state, arrived, onRefresh }: { state: 'changed' | 'removed'; arrived: boolean; onRefresh: () => void }) {
-  const [fresh] = useState(arrived);
-  if (state === 'changed') {
-    return (
-      <Button size="sm" className="file-disk-notice" data-fresh={fresh || undefined} onClick={onRefresh} style={{ whiteSpace: 'nowrap' }}>
-        <span aria-hidden style={{ color: 'var(--term-accent)' }}>●</span> Changed on disk · refresh
-      </Button>
-    );
-  }
-  return <span className="file-disk-notice file-disk-notice--removed" data-fresh={fresh || undefined} role="status"><WarningIcon size="sm" className="t-notice-icon" aria-hidden />Deleted on disk</span>;
-}
-
-export default function FilePane({ item }: { item: FilePaneItem }) {
+export default function FilePane({ item, contentMaxWidth = null }: {
+  item: FilePaneItem;
+  /** The reading width of a pane alone in the strip or zoomed (Dashboard), as a chat's. */
+  contentMaxWidth?: number | null;
+}) {
   const { projects } = useChatProjects();
   const { focusPane, updatePaneItem, createChildChat, addPendingComment } = useChatActions();
   // Keep destination choices current when threads are deleted or archived.
-  const { agentStatus, agentStatusConnectionId } = useChatStore();
+  const { agentStatus, agentStatusConnectionId, focusedPane } = useChatStore();
   const nodeStore = useContext(ChatNodeStoreContext)!;
   const project = projects.find((candidate) => candidate.id === item.projectId);
   const { style: shellStyle, recede, surface } = usePaneShellStyle(item.id);
   const [state, setState] = useState<LoadState>({ phase: 'loading' });
-  // A read in flight while loaded content stays on screen: a Reload, a refresh after a change on disk (ST-14).
+  // A read in flight while loaded content stays on screen (ST-14).
   const [pending, setPending] = useState(false);
   const errorFade = useFirstAppearance(state.phase === 'error');
-  const [reloadKey, setReloadKey] = useState(0);
+  // `auto`: asked for by a change on disk, not by the reader.
+  const [{ reloadKey, auto }, setReload] = useState({ reloadKey: 0, auto: false });
+  const reload = useCallback(() => setReload((last) => ({ reloadKey: last.reloadKey + 1, auto: false })), []);
+  // A passage of the file is being answered: a new version waits for that to end, or for a press.
+  const [held, setHeld] = useState(false);
+  // A change on disk that could not be read yet: what is on screen stays, and the bar offers Reload.
+  const [missed, setMissed] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const backendConnectionId = project?.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID;
   const { projectId, treeId, filePath, sourceReferencePath } = item;
@@ -136,16 +90,17 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
   const loadRef = useRef<{ request: FileReadRequest; promise: Promise<LoadState> } | null>(null);
   const diskStateRef = useRef(item.diskState);
   diskStateRef.current = item.diskState;
-  // False during the first render only: a disk notice present then is not an arrival.
-  const mounted = useRef(false);
-  useEffect(() => { mounted.current = true; }, []);
+  const loaded = state.phase === 'loaded';
+  const shownRef = useRef<LoadedFile | null>(null);
+  shownRef.current = loaded ? state : null;
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const fresh = useFresh(item.createdAt);
   const seenLoader = usePaneLoadArrival(contentScrollRef, state.phase === 'loaded', fresh);
   const viewState = usePaneViewState();
   const feedbackDraftKey = JSON.stringify([project?.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID, item.projectId, item.treeId, item.filePath, item.sourceReferencePath ?? null]);
   const viewIdentity = JSON.stringify([item.createdAt, item.projectId, item.treeId, project?.backendConnectionId ?? null, item.filePath, item.sourceReferencePath ?? null, item.viewMode]);
-  const sourcePreRef = useRef<HTMLPreElement>(null);
+  /** What was on screen when a new version landed, until it is settled in its place. */
+  const beforeRef = useRef<FileBefore | null>(null);
   /** Track the exact source-location request already handled. A reopened link
    *  receives a new object even when it targets the same line. */
   const scrolledToRef = useRef<SourceLocation | undefined>(undefined);
@@ -155,7 +110,6 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
   const currentRead = state.phase === 'loaded' && state.request === request;
   const sourceLocation = currentRead && (!sourceReferencePath || state.sourceReferenceFallback) ? item.sourceLocation : undefined;
   const lineCount = useMemo(() => (state.phase === 'loaded' && state.format === 'text' ? countLines(state.content) : 0), [state]);
-  const lineNumbers = useMemo(() => Array.from({ length: lineCount }, (_, index) => index + 1).join('\n'), [lineCount]);
 
   const getTargetNodes = useCallback(() => {
     const nodes: Record<string, ChatNodeState> = {};
@@ -185,7 +139,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     } : null;
     setFeedbackError(null);
     return {
-      source: { type: 'artifact', name: basename(state.resolvedFilePath), filePath: state.resolvedFilePath, selector, snapshot: state.snapshot },
+      source: { type: 'artifact', name: state.name, filePath: state.resolvedFilePath, selector, snapshot: state.snapshot },
       target: target && isFileFeedbackTargetValid(target, projects, getTargetNodes()) ? target : null,
     };
   }, [state, item.originChatNodeId, item.projectId, item.treeId, projects, getTargetNodes]);
@@ -281,12 +235,16 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     // Content already shown holds, aria-busy, until the new read lands; a first read shows the delayed note.
     setState((previous) => (previous.phase === 'loaded' ? previous : { phase: 'loading' }));
     setPending(true);
-    const loadPath = async (targetPath: string): Promise<Extract<LoadState, { phase: 'loaded' }>> => {
+    // This read answers the change. Another one while it runs marks the pane again and is read after it.
+    const wasRemoved = diskStateRef.current === 'removed';
+    if (diskStateRef.current === 'changed') updatePaneItem(item.id, { diskState: undefined });
+    const loadPath = async (targetPath: string): Promise<LoadedFile> => {
       const result = await readWorkspaceFile({ workspaceId: request.projectId, local: isLocalProject({ id: request.projectId, backendConnectionId: request.backendConnectionId }), path: targetPath });
       const content = result.kind === 'text' ? result.content : result.dataUrl;
       return {
         phase: 'loaded',
         request,
+        name: fileNameOf(targetPath),
         content,
         format: result.kind,
         imageSize: result.kind === 'image' ? await previewImageSize(result.dataUrl) : undefined,
@@ -313,19 +271,48 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
         }
         return await loadPath(request.filePath);
       } catch (error) {
-        return { phase: 'error', message: error instanceof Error ? error.message : 'Failed to read file' };
+        return { phase: 'error', ...fileReadFailure(error) };
       }
     };
     if (loadRef.current?.request !== request) loadRef.current = { request, promise: load() };
     void loadRef.current.promise.then((next) => {
       if (!active) return;
       // One commit: the new content replaces the held one as the busy mark goes.
-      setState(next);
       setPending(false);
-      if (next.phase === 'loaded' && diskStateRef.current) updatePaneItem(item.id, { diskState: undefined });
+      const shown = shownRef.current;
+      if (next.phase === 'error' && shown && auto) {
+        setMissed(true);
+        return;
+      }
+      setMissed(false);
+      if (next.phase === 'loaded' && wasRemoved && diskStateRef.current === 'removed') updatePaneItem(item.id, { diskState: undefined });
+      if (next.phase === 'loaded' && shown?.resolvedFilePath === next.resolvedFilePath && shown.snapshot.contentHash !== next.snapshot.contentHash) {
+        beforeRef.current = contentScrollRef.current && readBefore(contentScrollRef.current);
+        setUpdatedAt(Date.now());
+      }
+      setState(next);
     });
     return () => { active = false; };
-  }, [request, item.id, updatePaneItem]);
+  }, [request, auto, item.id, updatePaneItem]);
+
+  useLayoutEffect(() => {
+    const before = beforeRef.current;
+    beforeRef.current = null;
+    return before && contentScrollRef.current ? settleNewVersion(contentScrollRef.current, before) : undefined;
+  }, [state]);
+
+  // The file changed on disk: read it again, unless a comment on it is being written.
+  const stale = item.diskState === 'changed';
+  const settled = state.phase !== 'loading';
+  useEffect(() => {
+    if (stale && settled && !pending && !held) setReload((last) => ({ reloadKey: last.reloadKey + 1, auto: true }));
+  }, [stale, settled, pending, held]);
+
+  useEffect(() => {
+    if (updatedAt === null) return undefined;
+    const timer = setTimeout(() => setUpdatedAt(null), UPDATED_MS);
+    return () => clearTimeout(timer);
+  }, [updatedAt]);
 
   // Dashboard navigation may unmount this view. Retain only the reading
   // position; reopen the file normally and restore after the same revision loads.
@@ -333,75 +320,81 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     if (!currentRead || !viewState) return;
     const container = contentScrollRef.current;
     if (!container) return;
+    let settle = () => {};
     const saved = viewState.read(item, viewIdentity);
     if (saved && saved.resolvedFilePath === state.resolvedFilePath
       && saved.modifiedAt === state.modifiedAt && saved.size === state.size
       && saved.sourceLocation === sourceLocation) {
+      // Not when it is there already: the effect also runs again under a reader who is scrolling.
+      const away = container.scrollTop !== saved.scrollTop;
       container.scrollTop = saved.scrollTop;
       container.scrollLeft = saved.scrollLeft;
+      if (away && saved.reading) settle = returnToPart(container, saved.reading);
       scrolledToRef.current = sourceLocation;
     }
-    const save = () => viewState.write(item, viewIdentity, {
+    const save = (reading?: ReadingPart) => viewState.write(item, viewIdentity, {
       scrollTop: container.scrollTop,
       scrollLeft: container.scrollLeft,
+      reading,
       resolvedFilePath: state.resolvedFilePath,
       modifiedAt: state.modifiedAt,
       size: state.size,
       sourceLocation,
     });
-    container.addEventListener('scroll', save, { passive: true });
+    const onScroll = () => save();
+    container.addEventListener('scroll', onScroll, { passive: true });
     return () => {
-      save();
-      container.removeEventListener('scroll', save);
+      settle();
+      // Measured once, as the view goes.
+      save(readingPart(container));
+      container.removeEventListener('scroll', onScroll);
     };
   }, [currentRead, item, sourceLocation, state, viewIdentity, viewState]);
 
-  // Scroll to the requested source line once per navigation request without
-  // creating one DOM element per line.
+  // Scroll to the requested source line once per navigation request.
   useEffect(() => {
-    if (!currentRead) return;
-    if (item.viewMode !== 'source') {
+    if (!currentRead) return undefined;
+    if (item.viewMode !== 'source' || !sourceLocation) {
       scrolledToRef.current = undefined;
-      return;
+      return undefined;
     }
-    const loc = sourceLocation;
-    if (!loc) {
-      scrolledToRef.current = undefined;
-      return;
-    }
-    if (scrolledToRef.current === loc) return;
-
-    const container = contentScrollRef.current;
-    const pre = sourcePreRef.current;
-    if (!container || !pre) return;
-
-    const targetLine = Math.min(loc.line, lineCount);
-    const lineHeight = measuredLineHeight(pre);
-    if (!lineHeight) return;
-    const preTop = pre.getBoundingClientRect().top
-      - container.getBoundingClientRect().top
-      + container.scrollTop;
-    const targetTop = preTop + (targetLine - 1) * lineHeight;
-    container.scrollTop = Math.max(0, targetTop - Math.max(0, (container.clientHeight - lineHeight) / 2));
-    scrolledToRef.current = loc;
+    if (scrolledToRef.current === sourceLocation || !contentScrollRef.current) return undefined;
+    const settle = centreLine(contentScrollRef.current, Math.min(sourceLocation.line, lineCount));
+    if (!settle) return undefined;
+    scrolledToRef.current = sourceLocation;
+    return settle;
   }, [currentRead, item.viewMode, lineCount, sourceLocation, state]);
 
-  const extension = state.phase === 'loaded'
-    ? state.extension
-    : (basename(item.filePath).split('.').pop()?.toLowerCase() ?? '');
-  const previewKind = filePreviewKind(`file.${extension}`);
-  const isMarkdown = previewKind === 'markdown';
-  const isHtml = previewKind === 'html';
-  const renderedHtml = isHtml && item.viewMode === 'rendered';
-  const showSource = state.phase === 'loaded' && state.format === 'text' && !renderedHtml && (!isMarkdown || item.viewMode === 'source');
-  const targetLine = showSource && item.viewMode === 'source' && sourceLocation
+  const view = loaded ? fileViewOf(state, item.viewMode) : null;
+  const targetLine = view === 'source' && item.viewMode === 'source' && sourceLocation
     ? Math.max(1, Math.min(sourceLocation.line, lineCount))
     : null;
-  const absolutePath = useMemo(() => project && isLocalProject(project) ? hostPathFor(resolvedFilePath, { cwd: project.cwd }) : null, [resolvedFilePath, project]);
+  const hostPath = useMemo(() => project && isLocalProject(project) ? hostPathFor(resolvedFilePath, { cwd: project.cwd }) : null, [resolvedFilePath, project]);
+  const name = fileNameOf(resolvedFilePath);
+  const folder = fileFolderOf(resolvedFilePath, project?.cwd);
 
-  const openExternal = useCallback(() => {
-    if (absolutePath) void getElectron()?.openPath?.(absolutePath);
-  }, [absolutePath]);
+  const actions = useFileActions({ paneId: item.id, path: resolvedFilePath, hostPath, view, reload });
+  const twoViews = loaded && hasTwoViews(state);
+  const notice = !loaded ? undefined
+    : item.diskState === 'removed' ? 'removed'
+    : missed || (stale && held) ? 'waiting'
+    : updatedAt !== null ? 'updated'
+    : undefined;
+  const facts = useMemo(() => (loaded ? fileFacts(state) : ''), [loaded, state]);
+  const line = sourceLocation ? `:${sourceLocation.line}${sourceLocation.column != null ? `:${sourceLocation.column}` : ''}` : '';
+  usePublishFilePaneBar(item.id, useMemo<FilePaneBar>(() => ({
+    name,
+    folder,
+    path: resolvedFilePath + line,
+    source: twoViews ? {
+      on: item.viewMode === 'source',
+      toggle: () => updatePaneItem(item.id, { viewMode: item.viewMode === 'rendered' ? 'source' : 'rendered' }),
+    } : undefined,
+    notice,
+    reload,
+    actions,
+    facts,
+  }), [name, folder, resolvedFilePath, line, twoViews, item.id, item.viewMode, updatePaneItem, notice, reload, actions, facts]));
 
   return (
     <div
@@ -411,34 +404,8 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
       onMouseDown={() => focusPane(item.id)}
       style={shellStyle}
     >
-      {/* The caption above already names the file and its kind; this row only
-          says where it lives. Its left edge matches the body text. */}
-      <div style={{ height: 36, padding: '0 8px 0 22px', display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--term-line)', flexShrink: 0, color: 'var(--term-muted)' }}>
-        <PanePath
-          path={resolvedFilePath}
-          suffix={sourceLocation ? `:${sourceLocation.line}${sourceLocation.column != null ? `:${sourceLocation.column}` : ''}` : undefined}
-        />
-        {state.phase === 'loaded' && state.sourceReferenceFallback ? (
-          <span title="The literal link path was unreadable; opened as a source reference" style={{ color: 'var(--term-muted)', fontSize: 'var(--fs-xs)', whiteSpace: 'nowrap' }}>
-            source reference
-          </span>
-        ) : null}
-        {item.diskState ? <DiskNotice key={item.diskState} state={item.diskState} arrived={mounted.current} onRefresh={() => setReloadKey((value) => value + 1)} /> : null}
-        {isMarkdown || isHtml ? (
-          <button
-            type="button"
-            className={`t-text-btn${item.viewMode === 'source' ? ' is-active' : ''}`}
-            aria-pressed={item.viewMode === 'source'}
-            onClick={() => updatePaneItem(item.id, { viewMode: item.viewMode === 'rendered' ? 'source' : 'rendered' })}
-          >
-            Source
-          </button>
-        ) : null}
-        <button type="button" className="t-icon-btn" onClick={() => setReloadKey((value) => value + 1)} aria-label="Reload file" title="Reload file"><RetryIcon /></button>
-        {absolutePath && getElectron()?.openPath ? <button type="button" className="t-icon-btn" onClick={openExternal} aria-label="Open externally" title="Open externally"><ExternalLinkIcon /></button> : null}
-      </div>
-      {/* Source runs to the pane's sides, so the sticky gutter covers the code scrolled under it. */}
-      <div ref={contentScrollRef} data-file-body aria-busy={pending && state.phase === 'loaded' ? true : undefined} className="term-scrollbar" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: renderedHtml || (state.phase === 'loaded' && state.format === 'pdf') ? 0 : showSource ? '18px 0 28px' : '18px 22px 28px', color: 'var(--term-fg)' }}>
+      <FileFrame paneId={item.id} focused={focusedPane === item.id} file={loaded ? state : null} view={view} scrollRef={contentScrollRef}
+        busy={pending && loaded} surface={surface} targetLine={targetLine} contentMaxWidth={contentMaxWidth} scrollProps={FILE_BODY}>
         <SelectionActions
           key={feedbackDraftKey}
           selectionDraftKey={feedbackDraftKey}
@@ -454,42 +421,12 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
           onComment={handleComment}
           captureSelectionContext={captureSelectionContext}
           renderSelectionContext={renderSelectionContext}
+          onHoldChange={setHeld}
           getSelectionSourceLabel={getSelectionSourceLabel}
         />
-        {state.phase === 'loading' ? <PaneLoadNote seen={seenLoader} style={{ fontSize: 'var(--fs-sm)' }} label={`Loading ${basename(item.filePath)}…`} resetKey={request} /> : null}
-        {state.phase === 'error' ? <div role="alert" data-pane-notice-arrived={errorFade || undefined} style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}><WarningIcon size="sm" className="t-notice-icon" aria-hidden />{state.message}</div> : null}
-        {state.phase === 'loaded' && isMarkdown && item.viewMode === 'rendered' ? (
-          <FileMarkdownView text={state.content} />
-        ) : null}
-        {state.phase === 'loaded' && renderedHtml && <FileHtmlPreview title={basename(resolvedFilePath)} content={state.content} />}
-        {state.phase === 'loaded' && state.format === 'pdf' && <FilePdfPreview title={basename(resolvedFilePath)} dataUrl={state.content} />}
-        {state.phase === 'loaded' && state.format === 'image' ? (
-          <img {...state.imageSize} src={state.content} alt={basename(resolvedFilePath)} style={{ maxWidth: '100%', height: 'auto', objectFit: 'contain' }} />
-        ) : null}
-        {showSource ? (
-          <div
-            className="file-source"
-            style={{ ...SOURCE_METRICS, '--file-source-surface': surface, '--file-source-digits': String(lineCount).length, '--file-source-target': targetLine ? targetLine - 1 : undefined } as React.CSSProperties}
-          >
-            {targetLine ? <div className="file-source-target" aria-hidden /> : null}
-            <pre ref={sourcePreRef} className="file-source-code" style={SOURCE_METRICS}>
-              {state.content.length <= HIGHLIGHT_MAX_CHARS ? (
-                <Suspense fallback={state.content}>
-                  <FileSourceTokens content={state.content} language={extension} />
-                </Suspense>
-              ) : state.content}
-            </pre>
-            {/* After the text in the DOM, so selection offsets count only the file. */}
-            <div className="file-source-gutter" data-lines={lineNumbers} data-target={targetLine ?? undefined} aria-hidden />
-          </div>
-        ) : null}
-      </div>
-      {state.phase === 'loaded' ? (
-        <div data-file-footer style={{ height: 24, padding: '0 22px', borderTop: '1px solid var(--term-line)', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
-          <span>{formatBytes(state.size, { empty: '0 B' })}</span>
-          <span>{new Date(state.modifiedAt).toLocaleTimeString()}</span>
-        </div>
-      ) : null}
+        {state.phase === 'loading' ? <PaneLoadNote seen={seenLoader} style={{ padding: '12px 24px', fontSize: 'var(--fs-sm)' }} label={`Loading ${name}…`} resetKey={request} /> : null}
+        {state.phase === 'error' ? <FileUnreadable name={name} folder={folder} path={hostPath ?? resolvedFilePath} failure={state} arrived={errorFade} onRetry={reload} /> : null}
+      </FileFrame>
       {recede}
     </div>
   );

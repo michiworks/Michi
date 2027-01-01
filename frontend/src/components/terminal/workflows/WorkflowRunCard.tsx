@@ -130,7 +130,7 @@ export function WorkflowRunCard({ run, identity, error, onOpen }: {
           {!live && run.statusDetail && run.status !== 'completed' && <p className="wf-line" data-tone={run.status === 'failed' ? 'failed' : undefined}>{run.statusDetail}</p>}
         </LineDrawerBody>
       </div>
-      {!drawer.open && !!run.approvals?.length && <WorkflowAsksRow asks={run.approvals} />}
+      {!drawer.open && !!run.approvals?.length && <WorkflowAsksRow asks={run.approvals} alone />}
       {error && <p role="alert" className="wf-line" data-tone="failed">{error}</p>}
     </article>
   );

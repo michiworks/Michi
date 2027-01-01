@@ -14,7 +14,6 @@
   gap: 4px;
   min-height: 36px;
   padding: 0 8px;
-  border-bottom: 1px solid var(--term-line);
   flex-shrink: 0;
   min-width: 0;
   overflow: hidden;
@@ -65,8 +64,8 @@
 .review-cap__partial {
   flex-shrink: 0;
   padding: 1px 6px;
-  border: 1px solid color-mix(in srgb, var(--term-waiting) 35%, var(--term-line));
   border-radius: var(--ui-radius-sm);
+  background: color-mix(in srgb, var(--term-waiting) 14%, transparent);
   color: var(--term-waiting-text);
   font-size: var(--fs-2xs);
 }
@@ -81,9 +80,9 @@
   overflow: hidden;
   min-height: 24px;
   padding: 0 8px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--ui-fill);
   color: var(--term-fg);
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
@@ -91,14 +90,14 @@
   transition: background var(--t-quick) var(--t-ease);
 }
 .review-cap__chip--static {
-  border-color: transparent;
+  background: transparent;
   cursor: default;
 }
 @media (hover: hover) {
-  button.review-cap__chip:not(:disabled):hover { background: var(--term-hover-bg, var(--term-alt)); }
+  button.review-cap__chip:not(:disabled):hover { background: var(--ui-fill-hover); }
 }
 button.review-cap__chip:not(:disabled):active,
-.review-cap__chip[aria-expanded='true'] { background: var(--term-hover-bg, var(--term-alt)); }
+.review-cap__chip[aria-expanded='true'] { background: var(--ui-fill-hover); }
 button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
 .review-cap__chip-name {
   min-width: 0;
@@ -150,7 +149,7 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  border-right: 1px solid var(--term-line);
+  border-right: 1px solid var(--term-pane-line);
 }
 .review-body__tree--over {
   position: absolute;
@@ -203,12 +202,8 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
 .review-tree__row--overview {
   padding-top: 4px;
   padding-bottom: 4px;
-  border-bottom: 1px solid var(--term-line);
 }
-.review-tree__row[data-current] {
-  background: var(--term-alt);
-  box-shadow: inset 2px 0 0 var(--term-accent);
-}
+.review-tree__row[data-current] { background: var(--ui-fill); }
 @media (hover: hover) {
   .review-tree__row:not([data-current]):hover { background: var(--term-hover-bg, var(--term-alt)); }
   .review-tree__row:hover .review-tree__open { color: var(--term-fg); }
@@ -343,7 +338,6 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
   gap: 8px;
   min-height: 36px;
   padding: 4px 8px 4px 12px;
-  border-bottom: 1px solid var(--term-line);
   background: var(--term-surface);
   font-size: var(--fs-sm);
 }
@@ -381,10 +375,9 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--term-line);
+  padding: 10px 12px;
   border-radius: var(--ui-radius);
-  background: var(--term-surface);
+  background: var(--ui-ground);
   font-family: var(--ui-font);
   font-size: var(--fs-sm);
 }
@@ -407,7 +400,7 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 .review-thread__resolved:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .review-thread__body { color: var(--term-fg); min-width: 0; overflow-wrap: anywhere; }
-.review-thread__actions { padding-top: 8px; border-top: 1px solid var(--term-line); }
+.review-thread__actions { padding-top: 4px; }
 
 /* ── States and the stand-in Overview ── */
 .review-state {
@@ -471,7 +464,6 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
   gap: 8px;
   min-height: 32px;
   padding: 4px 10px;
-  border-bottom: 1px solid var(--term-line);
   font-size: var(--fs-md);
   color: var(--term-mid);
   min-width: 0;
@@ -521,9 +513,9 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
 .review-crhead__rv[data-state='changes'] .review-crhead__rv-mark { background: var(--term-waiting); }
 .review-crhead__check {
   flex-shrink: 0;
-  padding: 1px 6px;
-  border: 1px solid var(--term-line);
+  padding: 2px 6px;
   border-radius: var(--ui-radius-sm);
+  background: var(--ui-fill);
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
@@ -534,9 +526,9 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
 .review-crhead__check[data-status='skipped'] { color: var(--term-muted); }
 .review-pane[data-review-presentation='sheet'] .review-crhead__check:not([data-status='ok']) { display: none; }
 
-/* The CR's write-back (ReviewCrActions.tsx): at the end of its line after a hairline, or on a phone
+/* The CR's write-back (ReviewCrActions.tsx): at the end of its line, or on a phone
    where the composer would be; its confirm hangs from the button (a sheet on a phone). */
-.review-acts { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; padding-left: 8px; border-left: 1px solid var(--term-line); }
+.review-acts { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; padding-left: 8px; }
 .review-acts__anchor { display: inline-flex; }
 .review-actbar {
   display: flex;
@@ -544,7 +536,6 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
   gap: 10px;
   flex-shrink: 0;
   padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--term-line);
   background: var(--term-surface);
 }
 .review-actbar .ui-btn { min-height: 40px; }
@@ -586,12 +577,10 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--term-line);
   font-size: var(--fs-sm);
   color: var(--term-mid);
 }
 .cr-strip__item { display: flex; align-items: center; min-width: 0; }
-.cr-strip__item + .cr-strip__item { border-top: 1px solid color-mix(in srgb, var(--term-line) 60%, transparent); }
 .cr-strip__row {
   display: flex;
   flex: 1;
@@ -618,10 +607,10 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
 .cr-strip__more {
   flex-shrink: 0;
   margin-right: 8px;
-  padding: 1px 6px;
-  border: 1px solid var(--term-line);
+  padding: 2px 6px;
+  border: 0;
   border-radius: var(--ui-radius-sm);
-  background: none;
+  background: var(--ui-fill);
   color: var(--term-mid);
   font: inherit;
   font-size: var(--fs-xs);

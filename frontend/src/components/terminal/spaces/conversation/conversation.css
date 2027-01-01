@@ -17,9 +17,9 @@
   gap: 4px;
   max-width: 240px;
   padding: 2px 6px 2px 8px;
-  border: 1px solid var(--term-line);
+  border: 0;
   border-radius: var(--ui-radius-sm);
-  background: transparent;
+  background: var(--ui-fill);
   color: var(--term-fg);
   font: inherit;
   cursor: pointer;

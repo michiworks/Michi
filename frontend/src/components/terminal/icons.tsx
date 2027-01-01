@@ -5,7 +5,7 @@ import type { LucideIcon, LucideProps } from 'lucide-react';
 import {
   AlarmClock, AppWindow, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight,
   AtSign, Bell, BellOff, BellRing, Brain, Calendar, CalendarRange, ChartColumn, ChartGantt, ChevronsDownUp, ChevronsUpDown, Circle, CircleChevronDown, CircleHelp,
-  CircleAlert, Code, Columns2, CornerDownRight, CornerLeftUp, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FileCode, FilePlus, Flag, FolderInput, Folders, Gauge, Ghost,
+  CircleAlert, Code, Columns2, CornerDownRight, CornerLeftUp, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FileCode, FilePlus, FileX, Flag, FolderInput, Folders, Gauge, Ghost,
   GitMerge, GitPullRequest, GripVertical, Hand, HardDriveDownload, Hash, History, ImageOff, Info, Kanban, KeyRound, Laptop,
   Keyboard, LayoutGrid, Lightbulb, List, ListFilter, LockKeyhole, Mail, Maximize2, Ellipsis, Minimize2,
   Mic, Minus, Monitor, MoveRight, Network, Palette, Pause, Pilcrow, Pin, PinOff, Play, Quote, RefreshCw, Repeat, Rows3, Ruler, Scissors, Server, ServerOff,
@@ -343,7 +343,7 @@ export function CheckIcon({ size, ...rest }: IconProps) {
   );
 }
 
-/** A step of a reply's list: still to do (a ring), or under way or blocked (a dot; its row gives the colour). */
+/** A step of a reply's list: still to do (a ring), or under way, blocked or stopped (a dot; its row gives the colour). */
 export function StepMarkIcon({ filled, size, ...rest }: FilledIconProps) {
   return (
     <svg {...base(size, rest, 16)}>
@@ -1006,6 +1006,8 @@ export const ChartIcon = fromLucide(ChartColumn, 'ChartIcon');
 export const CollapseAllIcon = fromLucide(ChevronsDownUp, 'CollapseAllIcon');
 export const ExpandAllIcon = fromLucide(ChevronsUpDown, 'ExpandAllIcon');
 export const CircleIcon = fromLucide(Circle, 'CircleIcon');
+/** A file that could not be read. */
+export const FileMissingIcon = fromLucide(FileX, 'FileMissingIcon');
 export const CircleChevronDownIcon = fromLucide(CircleChevronDown, 'CircleChevronDownIcon');
 export const CodeIcon = fromLucide(Code, 'CodeIcon');
 /** Side by side. */

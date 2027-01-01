@@ -102,7 +102,7 @@ describe('Codex under a read-only turn guard', () => {
   });
 
   it('an Agent Run starts without plugins or browser tools; a read-only one runs read-only, a read-write one in its cwd offline; a denied shell is off', async () => {
-    const host = createDefaultHost({ logLevel: 'silent', ports: { prompt: { headlessSystemPrompt: () => 'Run worker prompt' } } });
+    const host = createDefaultHost({ logLevel: 'silent', ports: { prompt: { stableSystemPrompt: (owner) => (owner?.mode === 'headless' ? 'Run worker prompt' : 'Chat prompt') } } });
     const server = fakeAppServer({ 'user-mcp': 'disabled' });
     const runtime = new CodexRuntime({ host, bridge: {}, mcpSlots }, { client: server.client });
     try {

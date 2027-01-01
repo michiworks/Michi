@@ -141,7 +141,7 @@ test('file pane restores its reading position after leaving the dashboard and re
   ]);
   await taskPane.getByRole('link', { name: 'the document' }).click();
   const filePane = page.locator('[data-pane-kind="file"]');
-  const scroller = filePane.locator('.term-scrollbar');
+  const scroller = filePane.locator('[data-file-body]');
   await expect(filePane.getByRole('heading', { name: 'Reading section 0', exact: true })).toBeVisible();
   const paneId = await filePane.getAttribute('data-pane-id');
   await scroller.hover();

@@ -11,10 +11,8 @@ const approval = {
   approve: 'Create', decline: 'Cancel', verb: 'Create', subject: 'MyTime check-in',
   week: { days: [1, 2, 3, 4, 5], time: '18:30', zone: 'GMT+9' },
   facts: [
-    { icon: 'next', text: 'First run today · in 3h52m' },
+    { icon: 'next', text: 'First run today, in 3h52m' },
     { icon: 'permissions', strong: 'Trust', text: 'runs tools without asking', tone: 'warn' },
-    { icon: 'thread', text: 'One thread' },
-    { icon: 'notify', text: 'Notify' },
     { icon: 'time-limit', text: '10 minutes' },
     { icon: 'workspace', text: 'Michi-Remote' },
   ],

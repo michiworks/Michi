@@ -89,6 +89,8 @@ export interface BotScope {
 
 /** Five identity hues; the frontend maps each to a theme token. */
 export const BOT_HUES = 5;
+/** What the hues look like, in every palette, in their order. */
+export const BOT_HUE_NAMES = ['Violet', 'Blue', 'Green', 'Sand', 'Pink'] as const;
 
 export interface BotProfile {
   id: string;
@@ -522,6 +524,8 @@ export const WORK_TOOL = {
   finish: 'task_finish',
   askBot: 'ask_bot',
   routine: 'create_routine',
+  changeRoutine: 'change_routine',
+  stop: 'stop_task',
   suggest: 'suggest_task',
 } as const;
 export type WorkToolName = (typeof WORK_TOOL)[keyof typeof WORK_TOOL];

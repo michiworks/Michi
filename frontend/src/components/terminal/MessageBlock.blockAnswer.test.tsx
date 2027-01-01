@@ -10,7 +10,6 @@ function renderMessage(m: Partial<ChatMessage>) {
     <MessageBlock
       m={{ id: 'u-2', role: 'user', text: 'Plan the trip\n\n{"city":"Kyoto"}', toolCalls: [], streaming: false, ...m } as ChatMessage}
       index={0}
-      isDark={false}
       copyText={() => ''}
       showThoughts={false}
       density="comfortable"

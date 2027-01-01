@@ -10,7 +10,7 @@ export type BotCard =
   | { kind: 'task'; id: string; task: WorkCardOutput }
   | { kind: 'routine'; id: string; jobId: string; name: string };
 
-const CARD_TOOLS = [WORK_TOOL.open, WORK_TOOL.say, WORK_TOOL.steps, WORK_TOOL.routine] as const;
+const CARD_TOOLS = [WORK_TOOL.open, WORK_TOOL.say, WORK_TOOL.steps, WORK_TOOL.stop, WORK_TOOL.routine, WORK_TOOL.changeRoutine] as const;
 
 function parseRoutine(value: unknown): { jobId: string; name: string } | null {
   if (!value || typeof value !== 'object') return null;
@@ -22,7 +22,7 @@ function cardOf(tool: ToolCallState): BotCard | null {
   const name = tool.status === 'completed' ? michiToolNamed(tool, CARD_TOOLS) : null;
   if (!name) return null;
   for (const value of normalizeToolResultEnvelope(tool.output)) {
-    if (name === WORK_TOOL.routine) {
+    if (name === WORK_TOOL.routine || name === WORK_TOOL.changeRoutine) {
       const routine = parseRoutine(value);
       if (routine) return { kind: 'routine', id: tool.id, ...routine };
     } else {

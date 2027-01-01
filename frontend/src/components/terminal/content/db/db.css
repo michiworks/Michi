@@ -389,8 +389,8 @@
 .michi-db-seg {
   display: inline-flex;
   padding: 2px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius);
+  background: var(--ui-ground);
 }
 .michi-db-seg button {
   height: 22px;
@@ -430,9 +430,9 @@
   height: 28px;
   min-width: 0;
   padding: 0 8px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-sm);
-  background: var(--term-bg);
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--ui-fill);
   color: var(--term-fg);
   font: inherit;
   font-size: var(--fs-md);
@@ -1120,8 +1120,6 @@ textarea.michi-db-input {
   display: flex;
   flex-direction: column;
   min-width: calc(var(--name) + var(--days) * 22px); /* AXIS_MIN_DAY_PX */
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius);
 }
 .michi-db-tl__head,
 .michi-db-tl__lane,
@@ -1509,7 +1507,7 @@ textarea.michi-db-input {
   min-height: 36px;
   padding: 0 8px;
   box-sizing: border-box;
-  border-bottom: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
   cursor: pointer;
 }
 .michi-db-list__row:hover {
@@ -1519,7 +1517,7 @@ textarea.michi-db-input {
   background: var(--term-accent-f);
 }
 .michi-db-list__row[aria-current='true'] {
-  box-shadow: inset 2px 0 0 var(--term-accent);
+  background: var(--ui-fill);
 }
 .michi-db-list__row:focus-visible {
   outline: var(--focus-ring);
@@ -1665,10 +1663,10 @@ textarea.michi-db-input {
   gap: 5px;
   min-width: 0;
   max-width: 100%;
-  padding: 1px 7px 1px 5px;
-  border: 1px solid var(--term-line);
+  padding: 2px 8px 2px 6px;
+  border: 0;
   border-radius: var(--ui-radius);
-  background: var(--term-surface);
+  background: var(--ui-fill);
   color: var(--term-mid);
   font: inherit;
   font-size: var(--fs-sm);
@@ -1695,13 +1693,7 @@ button.michi-db-thread:hover {
   color: var(--term-muted);
 }
 
-/* Task board: cards, attention mark and status glyphs */
-.michi-card[data-attention='true'] {
-  box-shadow: inset 3px 0 0 var(--term-waiting);
-}
-.michi-card[data-attention='true'][aria-current='true'] {
-  box-shadow: inset 3px 0 0 var(--term-waiting), 0 0 0 1px var(--term-accent);
-}
+/* Task board: attention words and status glyphs */
 .michi-card__attention {
   color: var(--term-waiting-text);
   font-weight: 500;

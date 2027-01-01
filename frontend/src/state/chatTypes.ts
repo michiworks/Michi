@@ -11,8 +11,6 @@ import type { PaneItem, PaneLauncherChoice } from './paneItems';
 export type { TrimSnapshot } from 'michi-shared';
 export type { AgentStatus, PermissionRequest } from '../services/api';
 
-export type Theme = 'light' | 'dark';
-
 /** 'digest' is a summary node of the removed Digest feature: old databases and backups still hold them. */
 export type NodeKind = 'chat' | 'digest';
 
@@ -1134,7 +1132,6 @@ export interface ChatContextValue {
   activeProject: Project | null;
   order: string[];
   edges: ProjectEdge[];
-  theme: Theme;
   createProject: (name?: string, cwd?: string, folders?: FolderEntry[], backendConnectionId?: string) => Promise<string>;
   /**
    * Activate the singleton "Chats" workspace, lazily creating it (and a root
@@ -1487,7 +1484,6 @@ export type ChatProjectsValue = Pick<
   | 'activeProject'
   | 'order'
   | 'edges'
-  | 'theme'
   | 'availableModes'
   | 'defaultModeId'
   | 'agentModesLoading'
@@ -1511,7 +1507,7 @@ export type ChatProjectsValue = Pick<
 /** Pane-layout slice of the chat store. Separated from ChatProjectsValue
  *  because pane focus/open/close changes are high-frequency and only a
  *  handful of components (Dashboard, Topbar, WorkspaceRow, ActivityView)
- *  need them. Sidebar rows that only read project/selection/theme state
+ *  need them. Sidebar rows that only read project/selection state
  *  no longer re-render on every pane click. */
 export type ChatPaneValue = Pick<
   ChatContextValue,

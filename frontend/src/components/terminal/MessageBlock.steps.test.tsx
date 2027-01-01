@@ -37,7 +37,7 @@ function turn(m: ChatMessage, { showSteps = true, reading = null, awaiting = nul
   return (
     <PaneReadingContext.Provider value={reading}>
       <AwaitingApprovalContext.Provider value={awaiting}>
-        <MessageBlock m={m} index={1} isDark={false} copyText={() => ''} showThoughts showSteps={showSteps} density="comfortable"
+        <MessageBlock m={m} index={1} copyText={() => ''} showThoughts showSteps={showSteps} density="comfortable"
           usageInfo={m.streaming ? undefined : { durationMs: 64_900 }} hideActions={active} />
       </AwaitingApprovalContext.Provider>
     </PaneReadingContext.Provider>
@@ -167,7 +167,12 @@ describe('MessageBlock — steps', () => {
     const { container, rerender } = render(turn(message(STUCK, true)));
     rerender(turn(message(STUCK)));
     expect(isOpen(header(container))).toBe('true');
-    expect(words(steps(container)[2])).toContain('A signing key');
+    // It mostly waits on something outside: a muted dot and a muted note, never the yellow of what waits for the person.
+    const blocked = steps(container)[2];
+    expect(blocked.dataset.mark).toBe('stopped');
+    expect(words(blocked.querySelector('.sr-only'))).toBe('Blocked: ');
+    const note = blocked.querySelector<HTMLElement>('.work-row__second')!;
+    expect([words(note), note.dataset.tone]).toEqual(['A signing key', 'muted']);
     const opened = render(turn(message(STUCK)));
     expect(isOpen(header(opened.container)), 'and when it is read later').toBe('true');
   });

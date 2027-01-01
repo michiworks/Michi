@@ -14,9 +14,7 @@ const H = vi.hoisted(() => {
 declare const require: (id: string) => unknown;
 const { webcrypto } = require('node:crypto') as { webcrypto: Crypto };
 
-vi.mock('../../services/api', () => ({
-  fetchArtifactContent: H.mockFetchArtifactContent,
-}));
+vi.mock('../../services/api', () => ({ fetchArtifactContent: H.mockFetchArtifactContent, ArtifactReadError: class extends Error {} }));
 vi.mock('../../lib/electronBridge', () => ({
   getElectron: H.mockGetElectron,
 }));
@@ -42,11 +40,13 @@ vi.mock('../../state/chatStore', () => ({
   }),
 }));
 
-vi.mock('../../state/prefs', () => ({
+vi.mock('../../state/prefs', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../state/prefs')>(),
   usePrefs: () => ({ prefs: { terminalPalette: 'dark' } }),
 }));
 
 import FilePane from './FilePane';
+import { FileBar } from '../../test/fileBar';
 import type { FilePaneItem } from '../../state/paneItems';
 
 function makeItem(overrides: Partial<FilePaneItem> = {}): FilePaneItem {
@@ -66,6 +66,7 @@ function makeItem(overrides: Partial<FilePaneItem> = {}): FilePaneItem {
 function renderPane(item: FilePaneItem) {
   return render(
     <H.ChatNodeStoreContext.Provider value={{ getNode: () => undefined }}>
+      <FileBar id={item.id} />
       <FilePane item={item} />
     </H.ChatNodeStoreContext.Provider>,
   );
@@ -87,12 +88,10 @@ function rect(top: number): DOMRect {
 
 function prepareScrollGeometry(container: HTMLElement) {
   const scrollContainer = container.querySelector('.term-scrollbar') as HTMLDivElement;
-  const pre = container.querySelector('pre') as HTMLPreElement;
   Object.defineProperty(scrollContainer, 'clientHeight', { configurable: true, value: 200 });
   scrollContainer.getBoundingClientRect = vi.fn(() => rect(0));
-  pre.getBoundingClientRect = vi.fn(() => rect(20 - scrollContainer.scrollTop));
   scrollContainer.scrollTop = 0;
-  return { pre, scrollContainer };
+  return { scrollContainer };
 }
 
 const FILE_CONTENT = Array.from({ length: 500 }, (_, i) => `line ${i + 1}`).join('\n');
@@ -103,6 +102,11 @@ function textFile(content: string, extension = '') {
 
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto);
+  // Every line is 20px tall, one under another in the pane's scroller.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const line = Number(this.dataset?.line ?? 0);
+    return rect(line ? line * 20 - (this.closest<HTMLElement>('.term-scrollbar')?.scrollTop ?? 0) : 0);
+  });
   H.mockFetchArtifactContent.mockReset();
   H.mockGetElectron.mockReset();
   H.mockUpdatePaneItem.mockReset();
@@ -130,6 +134,7 @@ describe('FilePane source locations', () => {
 
     view.rerender(
       <H.ChatNodeStoreContext.Provider value={{ getNode: () => undefined }}>
+        <FileBar id="pane:file:1" />
         <FilePane item={makeItem({ filePath: '/repo/doc.md', sourceLocation: location })} />
       </H.ChatNodeStoreContext.Provider>,
     );
@@ -137,12 +142,14 @@ describe('FilePane source locations', () => {
 
     view.rerender(
       <H.ChatNodeStoreContext.Provider value={{ getNode: () => undefined }}>
+        <FileBar id="pane:file:1" />
         <FilePane item={makeItem({ filePath: '/repo/doc.md', sourceLocation: location, viewMode: 'rendered' })} />
       </H.ChatNodeStoreContext.Provider>,
     );
     scrollContainer.scrollTop = 0;
     view.rerender(
       <H.ChatNodeStoreContext.Provider value={{ getNode: () => undefined }}>
+        <FileBar id="pane:file:1" />
         <FilePane item={makeItem({ filePath: '/repo/doc.md', sourceLocation: location })} />
       </H.ChatNodeStoreContext.Provider>,
     );
@@ -166,7 +173,7 @@ describe('FilePane source locations', () => {
     expect(scrollContainer.scrollTop).toBe(0);
     await act(async () => finish(textFile(FILE_CONTENT)));
     expect(scrollContainer.scrollTop).toBeGreaterThan(9600);
-    expect(view.container.querySelector('.file-source-gutter')?.getAttribute('data-target')).toBe('500');
+    expect(view.container.querySelector('.file-line[data-target]')?.getAttribute('data-line')).toBe('500');
   });
 
   it('does not reinterpret a failed numeric-colon path as another file', async () => {
@@ -176,7 +183,7 @@ describe('FilePane source locations', () => {
     H.mockGetElectron.mockReturnValue({ statFile, readFilePreview });
 
     const { container } = renderPane(makeItem({ filePath: rawPath, title: 'report:2024' }));
-    await waitFor(() => expect(container.textContent).toContain('File is not readable'));
+    await waitFor(() => expect(container.textContent).toContain('Couldn’t find report:2024'));
     expect(statFile).toHaveBeenCalledTimes(1);
     expect(statFile).toHaveBeenCalledWith(rawPath);
     expect(readFilePreview).not.toHaveBeenCalled();
@@ -204,6 +211,7 @@ describe('FilePane source locations', () => {
 
     view.rerender(
       <H.ChatNodeStoreContext.Provider value={{ getNode: () => undefined }}>
+        <FileBar id="pane:file:1" />
         <FilePane item={makeItem({
           filePath: cleanPath,
           sourceLocation: { line: 100 },
@@ -216,6 +224,7 @@ describe('FilePane source locations', () => {
 
     view.rerender(
       <H.ChatNodeStoreContext.Provider value={{ getNode: () => undefined }}>
+        <FileBar id="pane:file:1" />
         <FilePane item={makeItem({
           filePath: cleanPath,
           sourceLocation: { line: 200 },
@@ -228,6 +237,7 @@ describe('FilePane source locations', () => {
     geometry = prepareScrollGeometry(view.container);
     view.rerender(
       <H.ChatNodeStoreContext.Provider value={{ getNode: () => undefined }}>
+        <FileBar id="pane:file:1" />
         <FilePane item={makeItem({
           filePath: cleanPath,
           sourceLocation: { line: 200 },

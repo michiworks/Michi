@@ -22,7 +22,7 @@
 .task-room .task-step__body { padding-left: 10px; }
 .task-room .task-step[data-state='waiting'] .task-step__head .task-step__text { color: var(--term-muted); }
 
-.task-room__talk { display: grid; gap: 12px; margin: 16px 0 0; padding: 16px 0 0; border-top: 1px solid var(--term-line); list-style: none; }
+.task-room__talk { display: grid; gap: 12px; margin: 24px 0 0; padding: 0; list-style: none; }
 .task-room__talk > li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: start; }
 .task-room__who { display: flex; align-items: center; justify-content: flex-end; gap: 2px; color: var(--term-faint); }
 .task-room__said { padding-top: 2px; font-size: var(--fs-xl); line-height: 20px; color: var(--term-fg); overflow-wrap: anywhere; }

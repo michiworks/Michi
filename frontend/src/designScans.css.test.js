@@ -505,7 +505,7 @@ const SCANS = [
     key: 'TR-38 palette change animates',
     id: 'TR-38',
     rule: 'A palette or accent change is a one-frame cut: no rule keyed on `data-terminal-palette` carries a transition or an animation.',
-    fix: 'set the colours only; the 60–100ms colour fades that states already carry run along with the switch.',
+    fix: 'set the colours only; TerminalShell cuts the colour fades that states already carry (motion/colorFades.ts).',
     find: (file) => file.rules.filter(({ head, declarations }) => /data-terminal-palette/.test(head) && declarations.some(({ prop }) => /^(?:transition|animation)/.test(prop)))
       .map(({ at, head }) => file.hit(at, head)),
     bad: [":root[data-terminal-palette='slate'] .terminal-shell { transition: background var(--t-decay); }"],

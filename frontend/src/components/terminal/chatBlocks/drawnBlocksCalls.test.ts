@@ -37,6 +37,14 @@ describe('withoutDrawnBlocksCalls', () => {
     expect(ids(withoutDrawnBlocksCalls(other, [tool('o1', 'mcp__other__show_blocks', 'completed')]))).toEqual(['b-o1', 's1']);
   });
 
+  it('drops a Code Mode script’s row with the last of its calls, and keeps the row of one that did more', () => {
+    const tools = [tool('r1', 'REPL', 'completed'), tool('c1', 'show_blocks', 'completed'), tool('r2', 'REPL', 'completed'), tool('x', 'Bash', 'completed'), tool('c2', 'show_blocks', 'completed')];
+    const blocks = [text('t'), call('r1'), call('c1'), shown('s1'), call('r2'), call('x'), call('c2'), shown('s2'), text('u')];
+    expect(ids(withoutDrawnBlocksCalls(blocks, tools))).toEqual(['t', 's1', 'b-r2', 'b-x', 's2', 'u']);
+    // The next script's calls are not this one's.
+    expect(ids(withoutDrawnBlocksCalls([call('r1'), call('c1'), shown('s1'), text('u'), call('x')], tools))).toEqual(['s1', 'u', 'b-x']);
+  });
+
   it('returns the same list when nothing is hidden, so the reply’s runs stay as they were', () => {
     const blocks = [text('t'), call('x')];
     expect(withoutDrawnBlocksCalls(blocks, [tool('x', 'Bash', 'completed')])).toBe(blocks);

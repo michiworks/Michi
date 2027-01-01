@@ -126,7 +126,7 @@ function NativeTerminalPane({ item }: { item: TerminalPaneItem }) {
         dot={status === 'ready' ? 'var(--term-digest)' : status === 'exited' ? 'var(--term-danger)' : 'var(--term-muted)'} />
       <div ref={hostRef} style={{ flex: 1, minHeight: 0, padding: '8px 8px 4px', background: 'var(--term-pane-bg)' }} />
       {status === 'unavailable' ? (
-        <div style={{ padding: '8px 12px', borderTop: '1px solid var(--term-line)', color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>
+        <div style={{ padding: '8px 12px', color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>
           Couldn’t start the terminal.
         </div>
       ) : null}

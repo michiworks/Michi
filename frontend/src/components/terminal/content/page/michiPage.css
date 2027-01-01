@@ -52,7 +52,7 @@
   color: var(--term-fg);
   font-family: var(--message-latin-font), var(--message-cjk-font);
   font-size: var(--fs-5xl);
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: var(--ls-tight);
   text-wrap: balance;
@@ -123,9 +123,7 @@
   gap: 6px;
   height: 26px;
   padding: 0 10px;
-  border: 1px solid var(--term-line-s);
   border-radius: var(--ui-radius);
-  background: transparent;
   color: var(--term-mid);
   font-family: var(--ui-font);
   font-size: var(--fs-md);
@@ -356,16 +354,16 @@
   flex-direction: column;
   gap: 3px;
   padding: 10px 12px;
-  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  background: var(--ui-ground);
   color: var(--term-fg);
   text-decoration: none;
 }
-/* A card that opens something hovers with its border and a faint shadow, never a fill (ST-03). */
-a.michi-doc-link-card { transition: border-color var(--t-quick) var(--t-ease), box-shadow var(--t-quick) var(--t-ease), background var(--t-quick) var(--t-ease); }
+a.michi-doc-link-card { transition: background var(--t-quick) var(--t-ease); }
 @media (hover: hover) {
-  a.michi-doc-link-card:hover { border-color: var(--term-line-s); box-shadow: var(--term-composer-shadow-muted); }
+  a.michi-doc-link-card:hover { background: var(--ui-fill); }
 }
-a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70%, var(--term-surface)); }
+a.michi-doc-link-card:active { background: var(--ui-fill-hover); }
 .michi-doc-link-card__title { font-size: var(--fs-lg); font-weight: 600; }
 .michi-doc-link-card__desc { color: var(--term-mid); font-size: var(--fs-md); }
 .michi-doc-link-card__site { color: var(--term-muted); font-family: var(--font-mono); font-size: var(--fs-md); overflow-wrap: anywhere; }
@@ -383,7 +381,8 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   gap: 6px;
   min-width: 0;
   padding: 12px 14px;
-  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  background: var(--ui-ground);
 }
 .michi-doc-metric dt { margin: 0; }
 .michi-doc-metric dd { margin: 0; }
@@ -459,19 +458,20 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   gap: 3px 10px;
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid var(--term-line);
-  background: transparent;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--ui-ground);
   color: var(--term-fg);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--t-quick) var(--t-ease), box-shadow var(--t-quick) var(--t-ease), background var(--t-quick) var(--t-ease);
+  transition: background var(--t-quick) var(--t-ease);
 }
 /* The card of a conversation that is gone opens nothing, so it neither hovers nor presses. */
 @media (hover: hover) {
-  .michi-doc-thread:hover:not([data-missing='true']) { border-color: var(--term-line-s); box-shadow: var(--term-composer-shadow-muted); }
+  .michi-doc-thread:hover:not([data-missing='true']) { background: var(--ui-fill); }
 }
-.michi-doc-thread:active:not([data-missing='true']) { background: color-mix(in srgb, var(--term-alt) 70%, var(--term-surface)); }
+.michi-doc-thread:active:not([data-missing='true']) { background: var(--ui-fill-hover); }
 .michi-doc-thread:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .michi-doc-thread__title,
 .michi-doc-thread__stopped { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -543,10 +543,11 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--term-line);
+  padding: 12px 14px;
+  border-radius: var(--ui-radius);
+  background: var(--ui-ground);
 }
-.michi-doc-option[data-lean='true'] { border-color: var(--term-accent); }
+.michi-doc-option[data-lean='true'] { background: var(--ui-fill); }
 .michi-doc-option__name { font-size: var(--fs-lg); font-weight: 600; }
 .michi-doc-option__value { font-family: var(--font-mono); font-size: 18px; overflow-wrap: anywhere; }
 .michi-doc-option__note { color: var(--term-mid); font-size: var(--fs-md); line-height: 1.6; white-space: pre-line; }
@@ -560,8 +561,9 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   grid-template-columns: 14px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
-  padding: 9px 10px;
-  border: 1px solid var(--term-line);
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--ui-radius);
   font-size: var(--fs-lg);
 }
 .michi-doc-radio {
@@ -721,10 +723,8 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   align-items: baseline;
   gap: 2px 12px;
   padding: 7px 0;
-  border-bottom: 1px solid var(--term-line);
   font-size: var(--fs-lg);
 }
-.michi-doc-dated li:last-child { border-bottom: 0; }
 .michi-doc-dated__when { color: var(--term-muted); font-family: var(--font-mono); font-size: var(--fs-md); white-space: nowrap; }
 .michi-doc-dated__glyph { display: inline-flex; align-self: center; }
 .michi-doc-dated__dot { width: 7px; height: 7px; border-radius: var(--ui-radius-pill); background: var(--tone, var(--term-line-s)); }
@@ -761,7 +761,6 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   align-items: baseline;
   padding: 10px 0;
 }
-.michi-doc-steps__item + .michi-doc-steps__item { border-top: 1px solid var(--term-line); }
 .michi-doc-steps__who { color: var(--term-muted); font-size: var(--fs-md); line-height: var(--steps-line); white-space: nowrap; }
 .michi-doc-steps__who[data-who='user'] { color: var(--term-accent-text); }
 .michi-doc-steps__what { min-width: 0; color: var(--term-fg); font-size: var(--message-body-size-base); line-height: var(--steps-line); overflow-wrap: anywhere; }
@@ -896,9 +895,7 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-ask__suggestion {
   height: 24px;
   padding: 0 8px;
-  border: 1px solid var(--term-line);
   border-radius: var(--ui-radius);
-  background: transparent;
   color: var(--term-mid);
   font-family: var(--ui-font);
   font-size: var(--fs-sm);
@@ -916,8 +913,8 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   gap: 8px;
   margin: 0;
   padding: 6px 6px 6px 10px;
-  border: 1px solid var(--term-line-s);
-  background: var(--term-bg);
+  border-radius: var(--ui-radius);
+  background: var(--ui-fill);
 }
 .michi-ask__prompt { color: var(--term-accent); font-family: var(--font-mono); font-size: var(--fs-md); }
 .michi-ask__field:has(.michi-ask__input:focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
@@ -1085,10 +1082,9 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   position: absolute;
   top: -8px;
   right: 12px;
-  padding: 0 5px;
-  border: 1px solid var(--term-mauve);
+  padding: 1px 6px;
   border-radius: var(--ui-radius-sm);
-  background: var(--term-surface);
+  background: color-mix(in srgb, var(--term-mauve) 14%, var(--term-surface));
   color: var(--term-mauve);
   font-size: var(--fs-2xs);
   /* Its text and 2px: 15px. */
@@ -1137,7 +1133,6 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   align-items: center;
   gap: 6px;
   padding-top: 8px;
-  border-top: 1px solid var(--term-line);
   color: var(--term-muted);
   font-size: var(--fs-sm);
 }
@@ -1277,14 +1272,12 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-skeleton--short { min-height: 0; }
 
 /* ── Sandboxed widget, turned off ────────────────────────────── */
-.michi-doc-widget { border: 1px solid var(--term-line); border-radius: var(--ui-radius); overflow: hidden; }
+.michi-doc-widget { border-radius: var(--ui-radius); background: var(--ui-ground); overflow: hidden; }
 .michi-doc-widget__head {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 7px 12px;
-  border-bottom: 1px solid var(--term-line);
-  background: var(--term-alt);
   color: var(--term-mid);
   font-size: var(--fs-sm);
 }
@@ -1292,8 +1285,8 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-widget__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .michi-doc-widget__state {
   padding: 0 5px;
-  border: 1px solid var(--term-line-s);
-  border-radius: var(--ui-radius);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-fill);
   color: var(--term-muted);
   font-size: var(--fs-2xs);
   line-height: 15px;
@@ -1333,7 +1326,7 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 /* compare: the options' pros and cons, and the one the person picked */
 .michi-doc-option__head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .michi-doc-option__head .michi-doc-option__name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.michi-doc-option[data-picked='true'] { border-color: var(--term-accent); box-shadow: 0 0 0 1px var(--term-accent); }
+.michi-doc-option[data-picked='true'] { background: var(--term-accent-f); }
 .michi-doc-option__value small { color: var(--term-muted); font-size: var(--fs-md); }
 .michi-doc-option__lines { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; color: var(--term-mid); font-size: var(--fs-md); }
 .michi-doc-option__lines li::before { font-family: var(--font-mono); }
@@ -1350,8 +1343,9 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   grid-template-columns: 14px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  padding: 9px 10px;
-  border: 1px solid var(--term-line);
+  padding: 10px 12px;
+  border-radius: var(--ui-radius);
+  background: var(--ui-ground);
   color: var(--term-fg);
   font-size: var(--fs-lg);
   cursor: pointer;
@@ -1359,11 +1353,11 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 }
 /* A version that can still be chosen lights under the pointer; the chosen one keeps its accent fill. */
 @media (hover: hover) {
-  .michi-doc-conflict__option:hover:not([data-on='true']):not(:has(input:disabled)) { background: var(--term-hover-bg, var(--term-alt)); }
+  .michi-doc-conflict__option:hover:not([data-on='true']):not(:has(input:disabled)) { background: var(--ui-fill); }
 }
-.michi-doc-conflict__option:active:not([data-on='true']):not(:has(input:disabled)) { background: var(--term-hover-bg, var(--term-alt)); }
+.michi-doc-conflict__option:active:not([data-on='true']):not(:has(input:disabled)) { background: var(--ui-fill); }
 .michi-doc-conflict__option:has(input:disabled) { cursor: not-allowed; }
-.michi-doc-conflict__option[data-on='true'] { border-color: var(--term-accent); background: var(--term-accent-f); }
+.michi-doc-conflict__option[data-on='true'] { background: var(--term-accent-f); }
 .michi-doc-conflict__option[data-muted='true'] { color: var(--term-muted); }
 /* On its tint the muted grey would fall under 4.5:1; the version's source steps back one grey less. */
 .michi-doc-conflict__option[data-muted='true'] .michi-doc-conflict__from { color: var(--term-mid); }
@@ -1433,7 +1427,7 @@ button.michi-doc-conflict__from:focus-visible { outline: var(--focus-ring); outl
 
 /* gallery: pictures load from https only; one that cannot show says why and keeps its address */
 .michi-doc-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.michi-doc-picture { display: flex; flex-direction: column; min-width: 0; margin: 0; border: 1px solid var(--term-line); }
+.michi-doc-picture { display: flex; flex-direction: column; min-width: 0; margin: 0; overflow: hidden; border-radius: var(--ui-radius); background: var(--ui-ground); }
 .michi-doc-picture__frame {
   aspect-ratio: 4 / 3;
   overflow: hidden;
@@ -1441,12 +1435,12 @@ button.michi-doc-conflict__from:focus-visible { outline: var(--focus-ring); outl
 }
 .michi-doc-picture:not([data-state='shown']) .michi-doc-picture__frame { background: var(--term-bg); }
 .michi-doc-picture__link { display: block; width: 100%; height: 100%; }
-/* A picture that opens is a card: its frame's border answers the pointer (ST-03). */
-.michi-doc-picture { transition: border-color var(--t-quick) var(--t-ease), box-shadow var(--t-quick) var(--t-ease), background var(--t-quick) var(--t-ease); }
+/* A picture that opens is a card: its ground answers the pointer. */
+.michi-doc-picture { transition: background var(--t-quick) var(--t-ease); }
 @media (hover: hover) {
-  .michi-doc-picture:has(.michi-doc-picture__link:hover) { border-color: var(--term-line-s); box-shadow: var(--term-composer-shadow-muted); }
+  .michi-doc-picture:has(.michi-doc-picture__link:hover) { background: var(--ui-fill); }
 }
-.michi-doc-picture:has(.michi-doc-picture__link:active) { border-color: var(--term-line-s); background: color-mix(in srgb, var(--term-alt) 70%, var(--term-surface)); }
+.michi-doc-picture:has(.michi-doc-picture__link:active) { background: var(--ui-fill-hover); }
 .michi-doc-picture__link:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .michi-doc-picture__frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .michi-doc-picture__fallback {
@@ -1474,7 +1468,6 @@ button.michi-doc-conflict__from:focus-visible { outline: var(--focus-ring); outl
   gap: 2px 10px;
   padding: 10px 0;
 }
-.michi-doc-forgot__item + .michi-doc-forgot__item { border-top: 1px solid var(--term-line); }
 /* The mark and the day sit on the title's first line. */
 .michi-doc-forgot__glyph { display: inline-flex; align-items: center; height: var(--forgot-line); }
 .michi-doc-forgot__title { min-width: 0; color: var(--term-fg); font-size: var(--fs-lg); line-height: var(--forgot-line); overflow-wrap: anywhere; }
@@ -1491,13 +1484,13 @@ button.michi-doc-conflict__from:focus-visible { outline: var(--focus-ring); outl
 .michi-doc-metrics[data-layout='row'] .michi-doc-metric { flex: 1 1 120px; border: 0; background: none; padding: 0; }
 .michi-doc-metrics[data-layout='cards'] { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
 .michi-doc-choice { border: 0; padding: 0; margin: 0; min-width: 0; }
-.michi-doc-choice__option { text-align: left; background: transparent; color: var(--term-fg); font: inherit; cursor: pointer; transition: background var(--t-quick) var(--t-ease); }
+.michi-doc-choice__option { text-align: left; background: var(--ui-ground); color: var(--term-fg); font: inherit; cursor: pointer; transition: background var(--t-quick) var(--t-ease); }
 /* An answer that can still be given lights under the pointer; the given one keeps its accent fill. */
 @media (hover: hover) {
-  .michi-doc-choice__option:hover:not(:disabled):not([aria-pressed='true']) { background: var(--term-hover-bg, var(--term-alt)); }
+  .michi-doc-choice__option:hover:not(:disabled):not([aria-pressed='true']) { background: var(--ui-fill); }
 }
-.michi-doc-choice__option:active:not(:disabled):not([aria-pressed='true']) { background: var(--term-hover-bg, var(--term-alt)); }
-.michi-doc-choice__option[aria-pressed='true'] { border-color: var(--term-accent); background: var(--term-accent-f); }
+.michi-doc-choice__option:active:not(:disabled):not([aria-pressed='true']) { background: var(--ui-fill); }
+.michi-doc-choice__option[aria-pressed='true'] { background: var(--term-accent-f); }
 .michi-doc-choice:disabled .michi-doc-choice__option { cursor: not-allowed; }
 .michi-doc-toggle > summary { display: flex; align-items: center; gap: 8px; }
 .michi-doc-toggle > summary::before { content: '›'; display: inline-block; color: var(--term-muted); transform: rotate(0deg); transition: transform var(--t-soft) var(--t-ease); }
@@ -1562,9 +1555,8 @@ button.michi-doc-conflict__from:focus-visible { outline: var(--focus-ring); outl
   gap: 8px;
   min-width: 0;
   padding: 10px;
-  border: 1px solid var(--term-line);
   border-radius: var(--ui-radius);
-  background: color-mix(in srgb, var(--term-alt) 45%, transparent);
+  background: var(--ui-ground);
 }
 .michi-doc-lane__head { display: flex; align-items: center; gap: 8px; margin: 2px 4px 2px; font-size: var(--fs-lg); font-weight: 600; color: var(--term-fg); }
 .michi-doc-lane__title { min-width: 0; overflow-wrap: anywhere; }
@@ -1577,16 +1569,16 @@ button.michi-doc-conflict__from:focus-visible { outline: var(--focus-ring); outl
   gap: 4px;
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid var(--term-line);
+  border: 0;
   border-radius: var(--ui-radius-sm);
-  background: var(--term-surface);
+  background: var(--ui-ground);
   color: var(--term-fg);
   font: inherit;
   text-align: left;
   transition: background-color var(--t-quick) var(--t-ease);
 }
 button.michi-doc-lane__card { cursor: pointer; }
-@media (hover: hover) { button.michi-doc-lane__card:hover { background: var(--term-hover-bg, var(--term-alt)); } }
+@media (hover: hover) { button.michi-doc-lane__card:hover { background: var(--ui-fill); } }
 button.michi-doc-lane__card:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .michi-doc-lane__text { font-size: var(--fs-lg); overflow-wrap: anywhere; }
 .michi-doc-lane__note { color: var(--term-mid); font-size: var(--fs-md); overflow-wrap: anywhere; }
@@ -1612,16 +1604,16 @@ button.michi-doc-lane__card:focus-visible { outline: var(--focus-ring); outline-
   width: 100%;
   min-height: 104px;
   padding: 0;
-  border: 1px solid var(--term-line);
+  border: 0;
   border-radius: var(--ui-radius);
-  background: var(--term-surface);
+  background: var(--ui-ground);
   color: var(--term-fg);
   font: inherit;
   text-align: left;
   transition: background-color var(--t-quick) var(--t-ease);
 }
 button.michi-doc-topic { cursor: pointer; }
-@media (hover: hover) { button.michi-doc-topic:hover { background: var(--term-hover-bg, var(--term-alt)); } }
+@media (hover: hover) { button.michi-doc-topic:hover { background: var(--ui-fill); } }
 button.michi-doc-topic:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .michi-doc-topic__body { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; padding: 10px 12px; }
 .michi-doc-topic__body[data-stale] { opacity: 0.6; }

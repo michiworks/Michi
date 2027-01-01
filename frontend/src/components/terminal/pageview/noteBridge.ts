@@ -10,8 +10,9 @@
  * also says how far the page is scrolled and scrolls a new document there, so
  * a file read again takes the old one's place (SteadyFrame.tsx).
  *
- * Only the viewer's full frame carries the bridge; thumbnails and cards do
- * not. The page's own scripts share the frame's window and could post the
+ * Only the viewer's full frame carries the bridge, and a file's preview
+ * (FileDocumentPreview.tsx), for its scroll place alone; thumbnails and cards
+ * do not. The page's own scripts share the frame's window and could post the
  * same messages: the viewer checks the shape of every message, and the worst
  * a page can do is misplace the pins on itself.
  */

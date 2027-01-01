@@ -1,4 +1,4 @@
-import { fetchArtifactContent } from './api';
+import { ArtifactReadError, fetchArtifactContent } from './api';
 import { getElectron, type FilePreviewResult } from '../lib/electronBridge';
 import { isAbsoluteFilePath } from '../lib/workspaceFilePath';
 import { formatBytes } from '../lib/formatBytes';
@@ -8,6 +8,16 @@ export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
 
 export function fileTooLargeMessage(size: number): string {
   return `File is too large (${formatBytes(size)})`;
+}
+
+class MissingFileError extends Error {}
+
+/** Why a read failed: the file is not there, or what stopped it in a sentence. */
+export function fileReadFailure(error: unknown): { missing: boolean; message: string } {
+  return {
+    missing: error instanceof MissingFileError || (error instanceof ArtifactReadError && error.status === 404),
+    message: error instanceof Error ? error.message : 'Couldn’t read the file.',
+  };
 }
 
 /**
@@ -29,7 +39,7 @@ export async function readWorkspaceFile({ workspaceId, local, path }: {
   if (local && isAbsoluteFilePath(path) && electron?.readFilePreview) {
     // readFilePreview answers null for every refusal; the stat tells them apart.
     const stat = await electron.statFile?.(path);
-    if (stat === null) throw new Error('File is not readable');
+    if (stat === null) throw new MissingFileError('File is not readable');
     if (stat && stat.size > MAX_PREVIEW_BYTES) throw new Error(fileTooLargeMessage(stat.size));
     const result = await electron.readFilePreview(path);
     if (!result) throw new Error('This binary file cannot be previewed.');

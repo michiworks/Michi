@@ -14,21 +14,14 @@ import './FirstRunSetup.css';
 /** First-run setup reflects an explicit runtime choice. Existing workspaces skip it. */
 type ChipKind = 'ready' | 'setup' | 'na';
 function StateChip({ kind, children }: { kind: ChipKind; children: React.ReactNode }) {
-  const palette: Record<ChipKind, { color: string; bg: string }> = {
-    ready: { color: 'var(--term-digest)', bg: 'var(--term-digest-f)' },
-    setup: { color: 'var(--term-waiting-text)', bg: 'var(--term-select-f)' },
-    na: { color: 'var(--term-muted)', bg: 'var(--term-alt)' },
-  };
-  const { color, bg } = palette[kind];
+  const color = { ready: 'var(--term-digest)', setup: 'var(--term-waiting-text)', na: 'var(--term-muted)' }[kind];
   return (
     <span
       className="t-small-heading setup-state-chip"
       style={{
-        fontFamily: 'var(--font-mono)',
-        fontSize: 'var(--fs-xs)',
-        padding: '2px 7px',
+        fontFamily: 'var(--ui-font)',
+        fontSize: 'var(--fs-md)',
         color,
-        background: bg,
         display: 'inline-flex',
         alignItems: 'center',
         gap: 5,
@@ -267,7 +260,6 @@ export default function FirstRunSetup() {
           justifyContent: 'space-between',
           gap: 12,
           padding: '12px 20px',
-          borderTop: '1px solid var(--term-line)',
           flexShrink: 0,
         }}
       >
@@ -282,8 +274,8 @@ export default function FirstRunSetup() {
   );
 }
 
-/** A field's label is a small heading (index.css .t-small-heading) in the mono face. */
+/** A field's label is a small heading (index.css .t-small-heading). */
 const FIELD_LABEL: React.CSSProperties = {
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--fs-xs)',
+  fontFamily: 'var(--ui-font)',
+  fontSize: 'var(--fs-md)',
 };

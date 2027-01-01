@@ -138,6 +138,17 @@ describe('BotPage', () => {
     expect(mode()).toBe('yolo');
   });
 
+  it('opens the places from the row that names them, and closes them from there', () => {
+    render(page());
+    const where = screen.getByRole('button', { name: /^Where / });
+    expect(where.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('group', { name: 'Where' })).toBeNull();
+    fireEvent.click(where);
+    expect(screen.getByRole('group', { name: 'Where' })).toBeTruthy();
+    fireEvent.click(where);
+    expect(screen.queryByRole('group', { name: 'Where' })).toBeNull();
+  });
+
   it('says why it was not archived', async () => {
     render(page({ onArchive: () => Promise.reject(new Error('Not now.')) }));
     fireEvent.click(screen.getByRole('button', { name: 'Archive Travel' }));

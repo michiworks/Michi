@@ -5,6 +5,8 @@ import type { TerminalListResponse } from 'michi-shared';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
 import type { PaneItem } from '../../state/paneItems';
 import { MobilePaneSwitcher } from './MobilePaneSwitcher';
+import { usePublishFilePaneBar } from './filePaneBar';
+import { fileBar } from '../../test/fileBar';
 import { usePhonePaneLifecycle } from '../../state/usePhonePaneLifecycle';
 
 const state = vi.hoisted(() => ({
@@ -182,6 +184,23 @@ it('keeps non-chat panes reachable and closes the list when the active tree chan
   rerender(<MobilePaneSwitcher {...menuProps} />);
   expect(screen.queryByRole('navigation')).toBeNull();
   expect(screen.getByRole('button', { name: 'Switch pane or view, root' }).getAttribute('aria-expanded')).toBe('false');
+});
+
+it("carries the File pane on screen: Source in the bar, its actions and facts first in the menu", () => {
+  state.panes.push('file'); state.focused = 'file';
+  state.items.file = { id: 'file', kind: 'file', title: 'plan.md' } as PaneItem;
+  const bar = fileBar();
+  const Publish = () => { usePublishFilePaneBar('file', bar); return null; };
+  render(<><Publish /><MobilePaneSwitcher {...menuProps} title="plan.md" titlePaneId="file" /></>);
+  fireEvent.click(screen.getByRole('button', { name: 'Source' }));
+  expect(bar.source!.toggle).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Switch pane or view, plan.md' }));
+  const file = screen.getByRole('group', { name: 'File' });
+  expect(file.textContent).toBe('Copy pathdocs/design12 lines');
+  expect(file.parentElement!.firstElementChild).toBe(file);
+  fireEvent.click(within(file).getByRole('button', { name: 'Copy path' }));
+  expect(bar.actions[0].run).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('group', { name: 'File' })).toBeNull();
 });
 
 describe('new branch motion', () => {

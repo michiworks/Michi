@@ -14,7 +14,12 @@ import { botFixtures } from './helpers/botFixtures';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { getDb } from '../src/services/db';
 import { botModeFeature } from '../src/services/bots/featureGate';
+import { botRoutines } from '../src/services/bots/work/routines';
 import { workTasks } from '../src/services/bots/work/tasks';
+import { ScheduledJobEventBus } from '../src/services/scheduledJobs/events';
+import { ScheduledJobsRepository } from '../src/services/scheduledJobs/repository';
+import { ScheduledJobScheduler } from '../src/services/scheduledJobs/scheduler';
+import { activeTurnRow } from './helpers/checkinNodes';
 import { scriptWorkflowsFeature } from '../src/services/workflows/featureGate';
 
 const T = WORK_TOOL;
@@ -27,6 +32,15 @@ const slot = (nodeId: string): McpSlot => ({ slotId: 'test', parentChatId: nodeI
   owner: chatOwner(nodeId), onAskUser: async () => null, agentRuns: { invoke: async () => ({}) } }) as McpSlot;
 const mcpTools = (one: McpSlot) => (buildMcpServerForSlot(one) as any)._registeredTools as Record<string, { handler: (args: unknown, extra?: unknown) => Promise<any> }>;
 const both = (nodeId: string) => ({ mcp: Object.keys(mcpTools(slot(nodeId))), pi: buildPiTools(piOpts(nodeId)).map(tool => tool.name) });
+
+/** A routine of builder's, on a scheduler that runs nothing. */
+function configuredRoutine() {
+  botRoutines.attachScheduler(new ScheduledJobScheduler({
+    repository: new ScheduledJobsRepository(), executor: { processExitStopsExecution: true, start: async () => { throw new Error('not run here'); } }, events: new ScheduledJobEventBus(),
+    workspaceExists: () => true, runtimeExists: () => true, runPolicy: botRoutines, instanceId: 'catalog-test', maxConcurrentRuns: 1,
+  }));
+  return botRoutines.createRoutine('alice', 'builder', { name: 'Follow up', prompt: 'x', schedule: { kind: 'every', everySeconds: 3600 } });
+}
 
 botFixtures();
 let task: WorkTaskDto;
@@ -43,8 +57,8 @@ beforeEach(async () => {
 afterEach(__resetRuntimeDeps);
 
 const WORK: Record<string, readonly string[]> = {
-  main: [T.open, T.say, T.askBot, T.routine],
-  task: Object.values(T).filter(name => name !== T.routine),
+  main: [T.open, T.say, T.askBot, T.routine, T.changeRoutine, T.stop],
+  task: Object.values(T).filter(name => ![T.routine, T.changeRoutine, T.stop].includes(name as never)),
   branch: [], plain: [],
 };
 const nodeOf = (role: string) => role === 'main' ? 'builder-main' : role === 'task' ? task.nodeId! : role;
@@ -78,6 +92,32 @@ test('MCP and Pi offer the same Bot tools in each role, and an ordinary conversa
       if (role === 'branch' || role === 'plain') assert.ok(names.includes('ask_user'));
     }
   }
+});
+
+test('a change to a routine or a Bot asks through the conversation’s own card, on MCP and Pi alike', async () => {
+  botModeFeature.apply({ enableBotMode: true });
+  const { jobId } = configuredRoutine(), asked: string[] = [];
+  const onAskUser = async (questions: ReadonlyArray<{ header?: string; question: string }>) => { asked.push(`${questions[0]!.header}: ${questions[0]!.question.split('\n')[0]}`); return null; };
+  activeTurnRow('builder-main', 'typed', 'a-typed');
+  try {
+    const mcp = mcpTools({ ...slot('builder-main'), onAskUser } as never), pi = buildPiTools({ ...piOpts('builder-main'), requestUserInput: onAskUser as never });
+    const calls: Array<[string, Record<string, unknown>]> = [[T.changeRoutine, { routine: jobId, name: 'Later' }], ['edit_bot', { action: 'update', fields: { charter: 'Else' } }]];
+    for (const [name, args] of calls) {
+      for (const result of [await mcp[name]!.handler(args, { toolCallId: 'call' }), await pi.find(tool => tool.name === name)!.execute('call', args)]) assert.match(result.content[0].text, /nothing was changed/);
+    }
+    assert.deepEqual(asked, ['Routine: Change routine “Follow up”?', 'Routine: Change routine “Follow up”?', 'Bot: Change Bot “builder”?', 'Bot: Change Bot “builder”?']);
+  } finally { botModeFeature.apply(null); }
+});
+
+test('edit_bot is there while Bots is on, for the user’s conversations and not for a task', () => {
+  assert.ok(!both('plain').mcp.includes('edit_bot') && !both('plain').pi.includes('edit_bot'));
+  botModeFeature.apply({ enableBotMode: true });
+  try {
+    for (const role of ['main', 'task', 'plain']) for (const [where, names] of Object.entries(both(nodeOf(role)))) assert.equal(names.includes('edit_bot'), role !== 'task', `${where} ${role}`);
+    for (const [where, names] of Object.entries(both('builder-main'))) {
+      for (const name of ['memory_update', 'memory_delete', 'read_settings', 'update_settings']) assert.ok(names.includes(name), `${where} ${name}`);
+    }
+  } finally { botModeFeature.apply(null); }
 });
 
 test('script workflows are for ordinary conversations only', () => {

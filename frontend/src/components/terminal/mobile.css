@@ -34,6 +34,13 @@
 .mobile-pane-tiles button, .mobile-pane-action { display: flex; align-items: center; gap: 4px; min-height: 44px; border: 0; border-radius: var(--ui-radius-sm); background: transparent; color: var(--term-fg); font: inherit; cursor: pointer; }
 .mobile-pane-tiles button { flex-direction: column; justify-content: center; font-size: var(--fs-sm); }
 .mobile-pane-action { flex: none; gap: 8px; padding-inline: 12px; font-size: var(--fs-lg); }
+/* A File pane's Source and its actions, which a phone has no caption for. */
+.mobile-pane-trigger ~ .file-source-toggle { width: 40px; height: 40px; align-self: center; }
+.mobile-pane-trigger ~ .file-source-toggle svg { width: var(--pt-icon); height: var(--pt-icon); }
+.mobile-pane-trigger ~ .file-notice { align-self: center; padding-inline: 4px; }
+.mobile-pane-file { flex: none; display: flex; flex-direction: column; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--term-line); }
+.mobile-pane-file .mobile-pane-action > span { flex: 1; text-align: left; }
+.mobile-pane-file__foot { display: grid; padding: 4px 12px 8px; color: var(--term-muted); font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere; }
 .mobile-pane-work { border-top: 1px solid var(--term-line); }
 .mobile-pane-work span { margin-right: auto; }
 .mobile-pane-tiles button[aria-current] { background: var(--term-accent-f); }
@@ -389,10 +396,11 @@ html[data-reduce-motion='on'] [data-glyph-slot][data-leaving]:has(> .composer-co
 }
 
 /* The root shows above and below the app (iOS status-bar band, overscroll):
-   paint it the top bar's colour (useThemeColorSync), not the darker --term-bg. */
+   useThemeColorSync writes the top bar's colour on both; this is their ground
+   until it has. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   /* :root outranks index.css's own html/body rules whatever the load order. */
-  :root, :root body { background: var(--term-topbar-paint, var(--term-bg, var(--michi-boot-bg, #f3f4f6))); }
+  :root, :root body { background: var(--term-bg, var(--michi-boot-bg, #f3f4f6)); }
 }
 
 /* The notice corner (ShellNotices, index.css) in the phone layout: inset from

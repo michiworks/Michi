@@ -1407,8 +1407,7 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
 
 [data-terminal-palette="monokai"] .michi-code-token,
 [data-terminal-palette="gruvbox"] .michi-code-token,
-[data-terminal-palette="black"] .michi-code-token,
-.prose-invert .michi-code-token {
+[data-terminal-palette="black"] .michi-code-token {
   color: var(--shiki-dark, var(--michi-code-token, inherit));
   background-color: var(--shiki-dark-bg, var(--michi-code-token-bg, transparent));
 }
@@ -2559,10 +2558,12 @@ html[data-vibrancy="on"],
 .pane-caption[data-focus-instant] { transition-property: background; }
 .pane-caption[data-focused] { color: var(--term-fg); }
 /* A conversation's title is the caption's one emphasized step: 14px semibold
-   (owner 2026-12-23), in a phone-width window too. The dot, the kind glyph,
+   (owner 2026-12-23), in a phone-width window too. The dot, the kind icon,
    the badges and the controls beside it keep the caption's own size and
    weight. */
 .pane-caption__title { font-size: var(--fs-xl); font-weight: 600; }
+/* What a pane that is no conversation is (paneKindIcon.tsx): grey, one mark. */
+.pane-kind-icon { flex: none; color: var(--term-faint); }
 @media (hover: hover) {
   .pane-caption:hover {
     border-color: var(--term-line);
@@ -2655,6 +2656,29 @@ html[data-vibrancy="on"],
 .pane-zoom-exit {
   border-color: var(--term-line);
   color: var(--term-mid);
+}
+.pane-caption-more {
+  width: 22px;
+  height: 22px;
+  margin-right: -4px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+/* A file that is gone from the disk: its name is struck out while the pane still shows it. */
+.pane-caption[data-removed] .pane-caption__title,
+.pane-tab[data-removed] .pane-tab__title,
+.mobile-pane-title[data-removed] {
+  color: var(--term-muted);
+  text-decoration: line-through;
+}
+/* The folder is the first to go in a narrow pane. */
+@container pane-caption (max-width: 360px) {
+  .pane-caption .file-folder { display: none; }
 }
 @media (hover: hover) {
   .pane-caption-icon:hover,
@@ -2763,7 +2787,7 @@ html[data-vibrancy="on"],
 .t-followups,
 .t-branch-anchors {
   --branch-ui-text-size: max(14px, calc(var(--message-body-size-base, 16.5px) - 1px));
-  --branch-ui-meta-size: max(12px, calc(var(--message-body-size-base, 16.5px) - 4px));
+  --branch-ui-meta-size: max(13px, calc(var(--message-body-size-base, 16.5px) - 4px));
   font-family: var(--ui-font);
   letter-spacing: 0;
 }
@@ -2927,9 +2951,6 @@ html[data-vibrancy="on"],
 .t-followup-row[data-arriving] {
   animation: t-followup-pop var(--t-enter) cubic-bezier(0.23, 1, 0.32, 1) both;
   animation-delay: var(--followup-delay, 0ms);
-}
-.t-followup-row + .t-followup-row {
-  border-top: 1px solid color-mix(in srgb, var(--term-line) 55%, transparent);
 }
 /* ↳ before the text, over the text button's left padding: a click on it is
    the button's. It lines up with the first line of text, its centre with the
@@ -4108,24 +4129,12 @@ ol.t-ctx-list,
 }
 .t-branch-anchors-heading span { color: var(--term-muted); }
 .t-branch-anchors-list {
-  --workflow-card-bg: var(--term-lift-bg);
-  border: 1px solid var(--term-line);
-  border-radius: var(--term-composer-radius);
-  background: var(--workflow-card-bg);
+  border-radius: var(--ui-radius);
+  background: var(--ui-ground);
   overflow: hidden;
 }
-/* Rows, or the wrappers new rows grow in with, divide from the title column
-   on, so the glyph column runs unbroken. */
+/* The wrappers new rows grow in with. */
 .t-branch-anchors-list > * { position: relative; }
-.t-branch-anchors-list > * + *::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 50px; /* row padding 14 + glyph 20 + gap 16 */
-  border-top: 1px solid var(--term-line);
-  pointer-events: none;
-}
 .t-branch-anchor-row {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
@@ -4141,7 +4150,7 @@ ol.t-ctx-list,
   text-align: left;
   cursor: pointer;
 }
-.t-branch-anchor-row:hover { background: color-mix(in srgb, var(--term-alt) 70%, var(--workflow-card-bg)); }
+.t-branch-anchor-row:hover { background: var(--ui-fill); }
 .t-branch-anchor-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .t-branch-anchor-glyph { display: inline-flex; color: var(--term-muted); }
 .t-branch-anchor-name {
@@ -4172,7 +4181,6 @@ ol.t-ctx-list,
 .t-branch-anchor-status.is-error { color: var(--term-danger-text); }
 @container branch-anchors (max-width: 520px) {
   .t-branch-anchor-row { grid-template-columns: 18px minmax(0, 1fr); gap: 8px 10px; padding: 12px; }
-  .t-branch-anchors-list > * + *::before { left: 40px; } /* 12 + 18 + 10 */
   .t-branch-anchor-meta { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 10px; }
 }
 
@@ -4902,22 +4910,23 @@ ol.t-ctx-list,
 
 /* Bordered button — map, retry, reset. */
 .t-border-btn {
+  border: 0;
+  background: var(--ui-fill);
   cursor: pointer;
   transition: background var(--t-quick) var(--t-ease),
-              border-color var(--t-quick) var(--t-ease),
               color var(--t-quick) var(--t-ease);
 }
 @media (hover: hover) {
   .t-border-btn:hover:not(:disabled) {
-    background: var(--term-hover-bg, var(--term-alt)) !important;
+    background: var(--ui-fill-hover) !important;
   }
 }
 .t-border-btn:not(:disabled):active {
-  background: var(--term-hover-bg, var(--term-alt)) !important;
+  background: var(--ui-fill-hover) !important;
 }
 
-/* Bordered on hover: a frame and a fill appear (pane chooser, a row's ⋯).
-   A disabled button, such as a choice that is busy, shows neither. */
+/* Filled on hover (pane chooser, a row's ⋯). A disabled button, such as a
+   choice that is busy, shows no fill. */
 .t-hover-frame {
   border: 1px solid transparent;
   background: transparent;
@@ -4925,19 +4934,16 @@ ol.t-ctx-list,
 }
 @media (hover: hover) {
   .t-hover-frame:hover:not(:disabled):not([aria-disabled='true']) {
-    border-color: var(--term-line);
     background: var(--term-hover-bg, var(--term-alt));
     color: var(--term-fg);
   }
 }
 /* Borderless and unfilled at rest, it presses a step darker than its hover. */
 .t-hover-frame:not(:disabled):not([aria-disabled='true']):active {
-  border-color: var(--term-line);
   background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
   color: var(--term-fg);
 }
 .t-hover-frame[aria-expanded='true'] {
-  border-color: var(--term-line);
   background: var(--term-hover-bg, var(--term-alt));
   color: var(--term-fg);
 }
@@ -4959,14 +4965,13 @@ ol.t-ctx-list,
   --chooser-icon: var(--term-faint);
 }
 .pane-chooser-row[aria-disabled='true']:not([data-chosen]) { --chooser-note: var(--term-faint); }
-/* The pane chooser's keyboard row: the hover frame, a shade firmer, and the
+/* The pane chooser's keyboard row: the hover fill and the
    ring. It shows from the moment the chooser opens (data-keys), until the
    pointer is used in it. */
 .pane-chooser-row:focus-visible,
 .pane-chooser[data-keys] .pane-chooser-row:focus {
   outline: var(--focus-ring);
   outline-offset: -2px;
-  border-color: var(--term-line-s);
   background: var(--term-hover-bg, var(--term-alt));
   color: var(--term-fg);
 }
@@ -5901,9 +5906,21 @@ ol.t-ctx-list,
   --term-accent-text: var(--term-accent);
 }
 
+/* ── Ground and fill ─────────────────────────────────────────────────────────
+   What belongs together stands on one ground; what can be set or pressed on it
+   is filled one step deeper. Neither has a border, and nothing divides rows
+   (owner 2026-12-24 for Settings and chat, 2026-12-31 for every surface).
+   Both are ink over whatever is behind, so they work on a page, a panel and
+   on each other. */
+:root {
+  --ui-ground: color-mix(in srgb, var(--term-fg) 6%, transparent);
+  --ui-fill: color-mix(in srgb, var(--term-fg) 10%, transparent);
+  --ui-fill-hover: color-mix(in srgb, var(--term-fg) 15%, transparent);
+}
+
 /* ── Button primitive · .ui-btn ──────────────────────────────────────────────
-   variant = secondary (bordered, transparent) | primary (the text colour's fill) |
-   ghost (no border) | action (small bordered). `data-danger` recolors to the
+   variant = secondary (a fill) | primary (the text colour's fill) |
+   ghost (no fill). `data-danger` recolors to the
    danger token; `disabled` dims uniformly. Consumed by components/ui/controls
    Button. Hover is CSS-driven (call sites used to have no hover at all). */
 .ui-btn {
@@ -5915,11 +5932,11 @@ ol.t-ctx-list,
   font-size: var(--fs-md);
   line-height: 1.2;
   padding: 6px 12px;
-  border: 1px solid var(--term-line);
+  border: 1px solid transparent;
   /* The composer controls' corners (.t-toolbar-chip / .t-action-btn), so a
      text Button and Send are the same shape as well as the same fill. */
   border-radius: var(--ui-radius);
-  background: transparent;
+  background: var(--ui-fill);
   color: var(--term-fg);
   cursor: pointer;
   white-space: nowrap;
@@ -5930,12 +5947,12 @@ ol.t-ctx-list,
 }
 @media (hover: hover) {
   .ui-btn:hover:not(:disabled, [aria-disabled='true']) {
-    background: var(--term-hover-bg, var(--term-alt));
+    background: var(--ui-fill-hover);
   }
 }
 /* A press shows the hover fill, and never moves (ST-06). */
 .ui-btn:not(:disabled, [aria-disabled='true']):active {
-  background: var(--term-hover-bg, var(--term-alt));
+  background: var(--ui-fill-hover);
 }
 .ui-btn:focus-visible {
   outline: var(--focus-ring);
@@ -5998,9 +6015,9 @@ ol.t-ctx-list,
 .t-action-btn.is-primary.is-stop:not(:disabled, [aria-disabled='true']):active {
   background-color: var(--term-stop-btn-hover);
 }
-/* ghost — no border, quiet */
+/* ghost — no fill, quiet */
 .ui-btn--ghost {
-  border-color: transparent;
+  background: transparent;
   color: var(--term-mid);
 }
 @media (hover: hover) {
@@ -6009,7 +6026,7 @@ ol.t-ctx-list,
     background: var(--term-hover-bg, var(--term-alt));
   }
 }
-/* With no border or fill to hold it, a ghost press goes one step darker. */
+/* With no fill to hold it, a ghost press goes one step darker. */
 .ui-btn--ghost:not(:disabled, [aria-disabled='true']):active {
   color: var(--term-fg);
   background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
@@ -6189,8 +6206,7 @@ button.ui-switch::after { content: ''; position: absolute; inset: -2px 0; }
    choices from the title's first letter. */
 .t-permission { flex-shrink: 0; padding: 0 var(--pane-gutter) 12px; font-family: var(--ui-font); }
 .t-permission-body { display: flex; flex-direction: column; gap: 10px; }
-.t-permission-body > :not([role='status']) { margin-left: 24px; }
-.work-row.t-permission-title { min-height: 0; padding: 0; user-select: text; }
+.t-permission-title { color: var(--term-fg); font-size: var(--fs-xl); line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; }
 .t-permission-name { font-weight: 600; }
 .t-permission-source { color: var(--term-muted); }
 .t-permission-note { color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
@@ -6243,15 +6259,14 @@ button.ui-switch::after { content: ''; position: absolute; inset: -2px 0; }
 }
 
 /* ── Text input / select primitive · .ui-input / .ui-select ──────────────────
-   The --term-alt + --term-line recipe that recurred across ~13 files, with one
-   consistent focus ring (call sites disagreed on outline handling). */
+   A fill, no border: the edge is drawn for focus and for a value that failed. */
 .ui-input,
 .ui-select {
   width: 100%;
   box-sizing: border-box;
-  background: var(--term-alt);
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-sm);
+  background-color: var(--ui-fill);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius);
   color: var(--term-fg);
   font-family: var(--ui-font);
   font-size: var(--fs-md);
@@ -6280,14 +6295,12 @@ button.ui-switch::after { content: ''; position: absolute; inset: -2px 0; }
 .ui-input::placeholder {
   color: var(--term-faint);
 }
-/* A select: one square look (28px, a 1px rule, medium weight) on no fill of its
-   own, with a faint chevron drawn from two gradients so it takes the palette's
+/* A select: one look (28px, medium weight) on the same fill, with a faint chevron drawn from two gradients so it takes the palette's
    colour. Its options open in a native list, drawn in the palette's colours. */
 select.ui-select {
   --select-chevron: var(--term-faint);
   height: 28px;
   padding: 0 28px 0 10px;
-  background-color: transparent;
   background-image:
     linear-gradient(45deg, transparent 40%, var(--select-chevron) 40%, var(--select-chevron) 60%, transparent 60%),
     linear-gradient(-45deg, transparent 40%, var(--select-chevron) 40%, var(--select-chevron) 60%, transparent 60%);
@@ -6301,7 +6314,7 @@ select.ui-select {
   cursor: pointer;
 }
 @media (hover: hover) and (pointer: fine) {
-  select.ui-select:not(:disabled):hover { background-color: color-mix(in srgb, var(--term-fg) 6%, transparent); }
+  select.ui-select:not(:disabled):hover { background-color: var(--ui-fill-hover); }
 }
 select.ui-select option { background: var(--term-surface); color: var(--term-fg); font-weight: 400; }
 
@@ -6317,8 +6330,7 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
   height: 36px;
   padding: 0 10px;
   color: var(--term-muted);
-  background: var(--term-surface);
-  border: 1px solid var(--term-line);
+  background: var(--ui-fill);
   border-radius: var(--ui-radius);
 }
 .ui-search:focus-within {
@@ -6371,7 +6383,6 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
   height: 29px;
   gap: 7px;
   padding: 0 9px;
-  background: var(--term-bg);
 }
 .ui-search--compact input {
   font-size: var(--fs-sm);

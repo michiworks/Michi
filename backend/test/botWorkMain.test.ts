@@ -35,7 +35,7 @@ test('the Bot’s conversation hands work out and does none; a task has the work
   await world.start({}, async turn => { inTask = await tries(turn); await turn.tool(T.finish, { result: 'x' }).catch(() => {}); });
   await world.quiet();
   assert.deepEqual(main.sort(), [T.ask, T.change, T.edit, T.finish, T.step, T.steps, T.suggest, T.wait].sort());
-  assert.deepEqual(inTask, [T.routine]);
+  assert.deepEqual(inTask, [T.routine, T.changeRoutine, T.stop]);
 });
 
 test('a second word about the same work goes to the task that is going on, with the id the header gives', async () => {

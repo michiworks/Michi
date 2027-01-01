@@ -134,7 +134,7 @@ export function MaintenanceStatus({ backendConnectionId, workspaceId, pendingPro
           : 'It is set in Pages upkeep’s settings on that machine.'}
       </p>
 
-      {spaceId && <div style={{ borderTop: '1px solid var(--term-line)', marginTop: 12, paddingTop: 10 }}>
+      {spaceId && <div style={{ marginTop: 20 }}>
         <label style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, fontSize: 'var(--fs-sm)' }}>
           <Switch on={!excluded} disabled={loading} busy={busy} onChange={(on) => void maintenance.setSpaceExcluded(spaceId, !on).catch(() => undefined)} />
           <span>Keep {spaceTitle ? `“${spaceTitle}”` : 'this page'} up to date from workspace threads</span>
@@ -148,12 +148,12 @@ export function MaintenanceStatus({ backendConnectionId, workspaceId, pendingPro
             if (plan && sourceTurnIds.length) void maintenance.reconsider(plan.id, sourceTurnIds).catch(() => undefined);
           }}>Reconsider attention sources</button>}
         </div>}
-        {!excluded && config && (value?.catchUpSuggestions ?? []).some((suggestion) => suggestion.spaceId === spaceId && suggestion.availablePositions > 0) && <div style={{ marginTop: 9, padding: 9, border: '1px solid var(--term-line)', borderRadius: 'var(--ui-radius)' }}>
+        {!excluded && config && (value?.catchUpSuggestions ?? []).some((suggestion) => suggestion.spaceId === spaceId && suggestion.availablePositions > 0) && <div style={{ marginTop: 9, padding: '10px 12px', borderRadius: 'var(--ui-radius)', background: 'var(--ui-ground)' }}>
           <strong style={{ fontSize: 'var(--fs-sm)' }}>Catch up conversations missed while this page was excluded</strong>
           <p style={{ margin: '4px 0 7px', color: 'var(--term-muted)', fontSize: 'var(--fs-xs)' }}>
             Re-enabling this page does not revisit earlier turns. Queue a bounded catch-up for a recorded exclusion period; each request is limited to this page and its current child pages.
           </p>
-          {(value?.catchUpSuggestions ?? []).filter((suggestion) => suggestion.spaceId === spaceId && suggestion.availablePositions > 0).map((suggestion) => <div key={suggestion.periodId} style={{ paddingTop: 8, marginTop: 8, borderTop: '1px solid var(--term-line)' }}>
+          {(value?.catchUpSuggestions ?? []).filter((suggestion) => suggestion.spaceId === spaceId && suggestion.availablePositions > 0).map((suggestion) => <div key={suggestion.periodId} style={{ marginTop: 14 }}>
             <p style={{ margin: '0 0 6px', color: 'var(--term-muted)', fontSize: 'var(--fs-xs)' }}>
               Excluded {formatMichiClock(suggestion.excludedAt)} · re-enabled {formatMichiClock(suggestion.reenabledAt)}. Queue completion positions {suggestion.after + 1}–{suggestion.through} ({suggestion.availablePositions} available, up to {suggestion.maxPositions} per request).
             </p>
@@ -175,7 +175,7 @@ export function MaintenanceStatus({ backendConnectionId, workspaceId, pendingPro
       {maintenance.error && <p role="alert" style={{ marginBottom: 0, color: 'var(--term-danger-text)' }}>{maintenance.error}<button type="button" onClick={maintenance.refresh}>Retry</button></p>}
       {value?.backlog.plans.filter((plan) => plan.state === 'attention').map((plan) => {
         const sources = plan.sources.filter((source) => source.state === 'attention');
-        return <div key={plan.id} style={{ marginTop: 10, paddingTop: 9, borderTop: '1px solid var(--term-line)' }}>
+        return <div key={plan.id} style={{ marginTop: 20 }}>
           <strong>Needs attention · {sources.length} source {sources.length === 1 ? 'turn' : 'turns'}</strong>
           {sources.map((source) => <div key={source.sourceTurnId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 5, fontSize: 'var(--fs-xs)' }}>
             <span>{source.terminalReason || `Source turn at sequence ${source.completionSeq}`}</span>

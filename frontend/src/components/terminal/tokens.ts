@@ -231,11 +231,6 @@ function chartSeriesFor(palette: TerminalPalette, accent: string): string[] {
   });
 }
 
-/**
- * Palettes with dark backgrounds. Used by callers that need to flip a UI
- * element between light-mode and dark-mode variants (e.g. Tailwind's
- * `prose-invert` for markdown rendering).
- */
 /** Accent hues offered for every palette, as [color, name]. */
 export const ACCENT_HUES: ReadonlyArray<readonly [string, string]> = [
   ['#b8451f', 'rust'],

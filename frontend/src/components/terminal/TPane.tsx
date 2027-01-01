@@ -68,6 +68,7 @@ import { permissionCopy, permissionTool } from './permissionCopy';
 import { markAskAnsweredInChat } from './askAnsweredInChat';
 import MergeBanner from './MergeBanner';
 import PaneFind from './PaneFind';
+import { usePaneFindCommand } from './usePaneFindCommand';
 import { FindQueryContext, usePaneFindFolds } from './findFolds';
 import { ComposerShell, type ComposerShellHandle } from './ComposerShell';
 import type { PaneComposerParts } from './paneComposer';
@@ -737,36 +738,16 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // 0 = full labels, 1 = compact model settings and agent glyph,
   // 2 = hide the agent chip; model settings remain reachable.
   const [toolbarTier, setToolbarTier] = useState<0 | 1 | 2>(0);
-  const [findOpen, setFindOpen] = useState(false);
+  const isFocused = focusedPane === nodeId;
+  const { open: findOpen, focusNonce: findFocusNonce, close: closeFind } = usePaneFindCommand(nodeId, isFocused);
   // Find walks the DOM: every message is mounted while it is open, and shut
   // blocks mount what they hide when it may hold the query (findFolds).
   const mountAllMessages = mount.mountAll;
   useEffect(() => { if (findOpen) mountAllMessages(); }, [findOpen, mountAllMessages]);
   const findFolds = usePaneFindFolds(findOpen);
-  const [findFocusNonce, setFindFocusNonce] = useState(0);
-  const isFocused = focusedPane === nodeId;
   // When another pane is being dragged over us, show a drop indicator on the
   // appropriate side. `null` means no pane drag is currently hovering.
   const [paneDropSide, setPaneDropSide] = useState<'left' | 'right' | null>(null);
-  // Listen for the global ⌘F dispatch — only act when the event targets this pane.
-  // Each press: open if closed, and bump the focus nonce so PaneFind refocuses
-  // its input even when already open.
-  useEffect(() => {
-    const onOpenFind = (e: Event) => {
-      const detail = (e as CustomEvent).detail as { nodeId?: string };
-      if (detail?.nodeId !== nodeId) return;
-      setFindOpen(true);
-      setFindFocusNonce((n) => n + 1);
-    };
-    window.addEventListener('michi:open-pane-find', onOpenFind as EventListener);
-    return () => window.removeEventListener('michi:open-pane-find', onOpenFind as EventListener);
-  }, [nodeId]);
-
-  // Auto-close find when this pane loses focus (user switched panes / pages).
-  useEffect(() => {
-    if (!isFocused && findOpen) setFindOpen(false);
-  }, [isFocused, findOpen]);
-
   // Files the Dashboard receives outside any chat pane reach this composer
   // when it is the pane under the cursor or the focused one.
   useEffect(() => {
@@ -2205,7 +2186,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         rootRef={scrollRef}
         focusNonce={findFocusNonce}
         onClose={() => {
-          setFindOpen(false);
+          closeFind();
           if (!phone) focusPaneComposer(scrollRef.current);
         }}
         olderHistory={findOlder}

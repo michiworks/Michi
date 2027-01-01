@@ -57,7 +57,7 @@
 .sched-blocked h2 { margin: 0; color: var(--term-fg); font-size: var(--fs-md); font-weight: 600; }
 .sched-blocked p { margin: 4px 0 0; }
 .sched-blocked-list { list-style: none; margin: 12px 0 0; padding: 0; }
-.sched-blocked-list > li { padding: 10px 0; border-top: 1px solid var(--term-line); }
+.sched-blocked-list > li { padding: 10px 0; }
 .sched-blocked-list > li:last-child { padding-bottom: 0; }
 .sched-blocked-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .sched-blocked-run strong { display: block; color: var(--term-fg); font-size: var(--fs-md); font-weight: 500; overflow-wrap: anywhere; }
@@ -82,9 +82,6 @@
 .terminal-scheduled .sched-row {
   display: grid; grid-template-columns: minmax(0, 1fr) 150px 128px; align-items: center; gap: 12px;
   position: relative; padding: 0 8px; min-height: 68px; border-radius: var(--ui-radius);
-}
-.terminal-scheduled .sched-row + .sched-row::before {
-  content: ''; position: absolute; top: 0; left: 51px; right: 12px; height: 1px; background: var(--trash-line); pointer-events: none;
 }
 /* Pausing or resuming dims the row over a moment rather than at once. */
 .sched-row .trash-row-title { transition: color var(--t-soft) ease; }
@@ -151,14 +148,14 @@
 .sched-inline { display: flex; align-items: center; gap: 8px; color: var(--term-mid); font-size: var(--fs-md); }
 .sched-days { display: flex; flex-wrap: wrap; gap: 4px; }
 .sched-day {
-  min-width: 42px; padding: 5px 8px; border: 1px solid var(--term-line); border-radius: var(--ui-radius-sm);
-  background: var(--term-surface); color: var(--term-mid); font: var(--fs-sm) var(--ui-font); cursor: pointer;
+  min-width: 42px; padding: 6px 8px; border: 0; border-radius: var(--ui-radius);
+  background: var(--ui-fill); color: var(--term-mid); font: var(--fs-sm) var(--ui-font); cursor: pointer;
 }
-.sched-day[aria-pressed='true'] { border-color: color-mix(in srgb, var(--term-accent) 60%, var(--term-line)); background: var(--term-accent-f); color: var(--term-fg); }
+.sched-day[aria-pressed='true'] { background: var(--term-accent-f); color: var(--term-fg); }
 
 .sched-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .sched-toggle { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: var(--fs-md); color: var(--term-mid); cursor: pointer; }
-.sched-editor-footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--term-line); }
+.sched-editor-footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; }
 .sched-editor-actions { display: flex; gap: 8px; flex-shrink: 0; }
 
 /* ── Detail ─────────────────────────────────────────────────────────────── */
@@ -173,7 +170,7 @@
 .sched-detail h3 > span { color: var(--term-muted); font-size: var(--fs-sm); font-weight: 400; }
 .sched-detail-prompt {
   margin: 0; padding: 11px 13px; max-height: 180px; overflow: auto;
-  border: 1px solid var(--term-line); border-radius: var(--ui-radius); background: var(--term-alt);
+  border-radius: var(--ui-radius); background: var(--ui-ground);
   color: var(--term-mid); font-size: var(--fs-md); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .sched-detail-error { margin: 0 0 6px; font-size: var(--fs-sm); line-height: 1.5; }
@@ -181,7 +178,7 @@
 .sched-runs { list-style: none; margin: 0; padding: 0; }
 .sched-run {
   display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 11px 6px;
-  border: 0; border-top: 1px solid var(--term-line); background: transparent;
+  border: 0; border-radius: var(--ui-radius); background: transparent;
   color: inherit; text-align: left; font-family: inherit; cursor: pointer;
 }
 .sched-run:disabled { cursor: not-allowed; }
@@ -194,7 +191,7 @@
   color: var(--term-mid); font-size: var(--fs-sm); line-height: 1.6; overflow-wrap: anywhere;
 }
 .sched-run-open { display: inline-flex; gap: 2px; margin-top: 3px; color: var(--term-muted); }
-.sched-detail footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; padding: 14px 20px; border-top: 1px solid var(--term-line); }
+.sched-detail footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; padding: 14px 20px; }
 .sched-detail-actions { display: flex; gap: 8px; }
 .sched-detail-note { margin: 10px 0 0; color: var(--term-muted); font-size: var(--fs-sm); line-height: 1.55; }
 /* Under the runs, one fold line (FoldLine.tsx) holds the job's settings and prompt. */
@@ -255,9 +252,7 @@
 .sched-run-page-bar {
   display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 14px;
   width: calc(100% - 24px); margin: 0 auto 12px; padding: 10px 10px 10px 16px;
-  border: 1px solid color-mix(in srgb, var(--term-line) 65%, transparent);
-  border-radius: calc(var(--ui-radius) * 2.5); background: var(--term-surface);
-  box-shadow: 0 2px 3px color-mix(in srgb, var(--term-bg) 3%, transparent), 0 10px 30px -12px color-mix(in srgb, black 10%, transparent);
+  border-radius: var(--ui-radius); background: var(--ui-ground);
 }
 .sched-run-page-bar .ui-btn { display: inline-flex; align-items: center; gap: 7px; }
 .sched-run-page-bar-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -292,7 +287,6 @@
   .trash-row-meta[data-off] .sched-when, .trash-row-meta[data-off] .sched-next-sep { display: none; }
   .trash-row-meta[data-off] .sched-note-short { display: inline; }
   .trash-row-meta[data-off] .sched-note-wide:has(+ .sched-note-short) { display: none; }
-  .terminal-scheduled .sched-row + .sched-row::before { left: 31px; right: 4px; }
   .sched-banner { flex-direction: column; align-items: flex-start; }
   /* The row's line of when may take a second line instead of running under the run button: the schedule
      and the note wrap as flex items, and each breaks inside itself when it alone is too long. */

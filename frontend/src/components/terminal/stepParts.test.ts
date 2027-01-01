@@ -142,6 +142,12 @@ describe('splitSteps', () => {
       expect(cut([...work, 'Short.', 'steps:+ a|+ b'])!.rest).toEqual(['Short.']);
       expect(cut([...work, 'Stopped here.'])!.rest).toEqual(['Stopped here.']);
     });
+    it('over or live, a script that only wrote the list or asked leaves the answer before it out, and has no row under it', () => {
+      for (const live of [false, true]) {
+        expect(cut([...work, LONG, 'script 2', 'steps:+ a|+ b', 'ask', 'Pick one.'], { live })).toMatchObject({ rows: [['a+b', '1']], rest: [LONG, 'ask', 'Pick one.'] });
+      }
+      expect(cut([...work, LONG, 'script 2', 'steps:+ a|+ b', 'run 2', 'Done.'])!.rest, 'one that worked too').toEqual(['Done.']);
+    });
     it('a reply cut off at its work has none', () => {
       expect(cut([...work, 'Next.', 'run 2'])).toMatchObject({ rows: [['a', '1', 'Next.', '2'], ['b']], rest: [] });
     });

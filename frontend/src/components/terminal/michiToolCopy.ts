@@ -107,6 +107,13 @@ const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   edit_place: { verb: 'edit', object: 'a commented place', many: 'commented places' },
   suggest_task: { verb: 'suggest', object: 'a task', many: 'tasks', from: (i) => quoted(i, 'title', 'task') },
   create_routine: { verb: 'create', object: 'a routine', many: 'routines', from: (i) => quoted(i, 'name', 'routine') },
+  change_routine: { verb: 'update', object: 'a routine', many: 'routines' },
+  stop_task: { verb: 'update', object: 'a task', many: 'tasks' },
+  edit_bot: {
+    verb: 'update', object: 'a Bot', many: 'Bots',
+    verbOf: (i) => (i.action === 'list' ? 'list' : i.action === 'create' ? 'create' : undefined),
+    from: (i) => (i.action === 'list' ? 'Bots' : quoted(i, 'bot', 'Bot')),
+  },
   // Threads and panes
   list_threads: { verb: 'list', object: 'threads', many: 'threads # times' },
   search_messages: { verb: 'search', object: 'messages', many: 'messages # times', from: (i) => quoted(i, 'query', 'messages for') },

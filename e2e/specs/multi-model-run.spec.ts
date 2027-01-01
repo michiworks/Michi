@@ -235,7 +235,8 @@ test('the plan card starts the run and turns into progress; a branch approval is
   const card = message.getByTestId('multi-model-card');
   await expect(card).toHaveAttribute('data-phase', 'proposed');
   await expect(card).toHaveAttribute('aria-label', 'Multi-model plan Memory extraction timing, needs you');
-  await expect(card.locator('.seat-ground__head [data-mark="waiting"]')).toBeVisible();
+  // The whole card waits: no dot before its title.
+  await expect(card.locator('.seat-ground__head svg')).toHaveCount(0);
   await expect(card.getByTestId('mm-plan-row')).toHaveCount(2);
   await expect(card.getByRole('button', { name: 'Fresh' })).toHaveAttribute('title', 'Fresh: only the prompt the agent wrote');
   // A plan waiting for Start is not background work: no badge, no top bar count.

@@ -48,7 +48,7 @@ import {
   threadLatest,
 } from './multiModelPresentation';
 import { Seat, SeatFold, SeatGrid, SeatLink, SeatLinks, type SeatProps } from '../Seat';
-import { MarkIcon, type WorkMark } from '../WorkRow';
+import type { WorkMark } from '../WorkRow';
 import type { FindProbe } from '../findFolds';
 import { roleNode } from './compareRun';
 import { CompareDrawerCard } from './CompareDrawerCard';
@@ -141,10 +141,9 @@ function SeatFoot({ seatKey, mark, spot, opens, children }: { seatKey: string; m
 
 const footOf = (seat: HTMLElement) => seat.parentElement?.querySelector<HTMLElement>(`.mm-seat-foot[data-key="${seat.dataset.key}"]`);
 
-function CardHead({ mark, title, children }: { mark?: WorkMark; title: string; children?: React.ReactNode }) {
+function CardHead({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
     <div className="seat-ground__head">
-      {mark && <span className="mm-head-mark" data-mark={mark}><MarkIcon mark={mark} /></span>}
       <h3 className="mm-title">{title}</h3>
       {children}
     </div>
@@ -273,7 +272,7 @@ function PlanCard({ run, view, identity, pending, error, controls, cardRef, focu
     : picker.key === synthesisRow?.key ? synthesisRow : view.threads.find((thread) => thread.key === picker.key);
   return (
     <section ref={cardRef} tabIndex={-1} className={CARD_CLASS} data-testid="multi-model-card" data-phase="proposed" aria-label={`Multi-model plan ${view.title}${startRequested ? '' : ', needs you'}`}>
-      <CardHead mark={startRequested ? undefined : 'waiting'} title={view.title} />
+      <CardHead title={view.title} />
       {startRequested && <p className="mm-line" role="status">{WORKFLOW_START_REQUESTED_LABEL}</p>}
       <SeatGrid label="Models" columns={columns}>
         {view.threads.map((thread, index) => (
@@ -642,7 +641,7 @@ function ProgressCard({ run, view, identity, pending, error, controls, onAnswer,
       data-phase={view.phase}
       aria-label={`Multi-model ${view.title}, ${chip.label.toLowerCase()}`}
     >
-      <CardHead mark={chip.tone === 'wait' ? 'waiting' : undefined} title={view.title}>
+      <CardHead title={view.title}>
         <span className="mm-chip" data-testid="mm-chip" data-tone={chip.tone}>
           <span className={QUIET_CHIP.has(chip.label) ? 'sr-only' : undefined}>{chip.label}</span>
           {chip.time && <span>{chip.time}</span>}

@@ -106,7 +106,7 @@ describe('CompareRunCard: the plan', () => {
     const plan = await card();
     expect(plan.getAttribute('data-phase')).toBe('proposed');
     expect(plan.getAttribute('aria-label')).toBe('Multi-model plan Memory extraction timing, needs you');
-    expect(plan.querySelector('.mm-head-mark')?.getAttribute('data-mark')).toBe('waiting');
+    expect(plan.querySelector('.seat-ground__head')!.firstElementChild!.className).toBe('mm-title');
     const rows = within(plan).getAllByTestId('mm-plan-row');
     expect(rows.map((row) => row.getAttribute('data-key'))).toEqual(['t1', 't2', 't3', 'synth']);
     expect(who(rows)).toEqual(['Codex GPT-6.1 Sol', 'Kiro Fable 5.1', 'Pi Gemini 4 Argon', 'Synthesis Claude Code · Opus 5.5']);

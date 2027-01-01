@@ -78,7 +78,7 @@ export const ANTIGRAVITY_KIRO_FLAVOR: AcpAgentFlavor = {
         // agy's own ask_question reaches Michi's question card through elicitation, so
         // the native-ask note applies rather than the note that forbids built-in questions.
         const append = host.prompt.stableSystemPrompt(
-            'sentinel', opts.enableFollowUps !== false, true, host.profile.isRestricted(opts.toolProfile), opts.toolProfile,
+            opts.owner ?? null, 'sentinel', opts.enableFollowUps !== false, true, host.profile.isRestricted(opts.toolProfile), opts.toolProfile,
         );
         return append ? { antigravity: { systemPrompt: { append } } } : undefined;
     },

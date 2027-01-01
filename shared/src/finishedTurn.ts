@@ -34,12 +34,19 @@ export interface FinishedTurnSplit {
 export const isLiftedBlock = (block: AssistantBlock) => block.kind === 'image' || block.kind === 'blocks' || block.kind === 'user-input';
 
 /**
+ * The row of a Claude Code Mode script (runtime claudeCodeMode.ts). It stands
+ * right before the first call the script made, and a script that made none has no row.
+ */
+export const isCodeModeScript = (tool: Pick<ToolCallState, 'title'>): boolean => tool.title === 'REPL';
+
+/**
  * A call that did work: not one of Michi's that only shows the user something
  * or records something (shared MICHI_NOT_WORK_TOOL_ROLES, kept by the tool
- * register's ratchet), nor a runtime's plumbing (loading tool schemas, its plan).
+ * register's ratchet), nor a runtime's plumbing (loading tool schemas, its plan),
+ * nor a script's own row: the calls it made, which follow it, say whether it worked.
  */
 export function didReplyWork(tool: ToolCallState): boolean {
-  return !isMichiNotWorkToolTitle(tool.title) && !isAgentPlumbingTool(tool);
+  return !isMichiNotWorkToolTitle(tool.title) && !isAgentPlumbingTool(tool) && !isCodeModeScript(tool);
 }
 
 /**

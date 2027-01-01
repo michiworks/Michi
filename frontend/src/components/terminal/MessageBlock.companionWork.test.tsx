@@ -30,7 +30,7 @@ const welcome: ChatMessage = {
 function renderTurn(decorations: MetaChatDecorations | null, m: ChatMessage = welcome) {
   return render(
     <MetaChatDecorationsContext.Provider value={decorations}>
-      <MessageBlock m={m} index={0} isDark={false} copyText={() => ''} showThoughts density="comfortable" />
+      <MessageBlock m={m} index={0} copyText={() => ''} showThoughts density="comfortable" />
     </MetaChatDecorationsContext.Provider>,
   );
 }

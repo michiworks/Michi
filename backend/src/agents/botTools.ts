@@ -9,23 +9,27 @@ import { replyOf } from '../services/bots/work/asked';
 import { liveBots, liveWorkspaces, mainNodeOf, workCaller, type WorkCaller } from '../services/bots/work/caller';
 import { workDecisions } from '../services/bots/work/decisions';
 import { workEdits } from '../services/bots/work/edits';
-import { createRoutine } from '../services/bots/work/routines';
+import { changeRoutine, createRoutine, routineChanges, routineFields, scheduleWords, type RoutineFields } from '../services/bots/work/routines';
 import { sayToWork } from '../services/bots/work/speech';
 import { workSuggestions } from '../services/bots/work/suggestions';
 import { workTasks } from '../services/bots/work/tasks';
 import { mayStart, oweWork } from '../services/bots/work/wakes';
+import { systemTimeZone } from '../services/scheduledJobs/schedule';
 import { activeTurnTrust } from '../services/turnTrust';
+import { chatEditConflict, chatEditNote, declinedChatEdit, quotedChangeText, requireChatEdit, requireSameChatEditTurn } from './chatEditApproval';
+import type { HostApprover } from './hostApproval';
 import { JOB_SCHEDULE_FIELD, type BuiltinTool, type ParamField, type ParamSpec } from './builtinTools';
 import { isScheduledJobToolName } from './scheduledJobToolNames';
+import { describeJobSchedule } from './scheduledJobTools';
 import { sendToThreadTool, threadMessagingDeps, type ThreadMessagingDeps } from './threadMessageTool';
-import type { McpTextResult } from './tools/types';
+import { CodedToolError, codedErrorResult, type McpTextResult } from './tools/types';
 
 type BotTool = BuiltinTool & { name: WorkToolName };
 const f = (type: ParamSpec, description: string, opts: Omit<ParamField, 'type' | 'description'> = {}): ParamField => ({ type, description, ...opts });
-const opt = (type: ParamSpec, description: string): ParamField => f(type, description, { optional: true });
+const opt = (type: ParamSpec, description: string, opts: Omit<ParamField, 'type' | 'description'> = {}): ParamField => f(type, description, { ...opts, optional: true });
 const definition = (name: WorkToolName, description: string, object: Record<string, ParamField>): BotTool => ({ name, description, parameters: { object } });
 
-/** The descriptions, all but suggest_task's, were measured with real tasks (docs/features/bots.md, Tools): change one only with a new measurement. */
+/** The descriptions, all but those of suggest_task, change_routine and stop_task, were measured with real tasks (docs/features/bots.md, Tools): change one only with a new measurement. */
 export const BOT_TOOLS: readonly BotTool[] = [
   definition(WORK_TOOL.open, 'Start one piece of work with a conversation of its own. In a task, it becomes a part of that task; name another Bot to hand it over.', {
     title: f('string', 'A few words, in the user’s language.'),
@@ -79,6 +83,14 @@ export const BOT_TOOLS: readonly BotTool[] = [
   definition(WORK_TOOL.routine, 'Create a scheduled routine you run.', {
     name: f('string', 'A few words.'), schedule: JOB_SCHEDULE_FIELD, prompt: f('string', 'What to do on every run. The run cannot see this conversation.'),
   }),
+  definition(WORK_TOOL.changeRoutine, 'Pause a routine of yours, turn it on again, or change its name, times or instructions, when the user asks. Pausing takes effect at once; every other change waits for the user’s yes on a card. Pass only what changes; with the id alone it gives the routine as it is, instructions included.', {
+    routine: f('string', 'Its id.'), state: opt('string', 'paused stops it from running; on lets it run again.', { enum: ['paused', 'on'] }),
+    name: opt('string', 'Its new name.'), schedule: { ...JOB_SCHEDULE_FIELD, optional: true },
+    prompt: opt('string', 'The new instructions for every run, whole. The run cannot see this conversation.'),
+  }),
+  definition(WORK_TOOL.stop, 'Stop a task of yours, or let a stopped one go on, when the user asks. It takes effect at once, for the parts of the task too.', {
+    task: f('string', 'Its id.'), state: f('string', 'What the task does from now on.', { enum: ['stopped', 'going'] }),
+  }),
   definition(WORK_TOOL.suggest, 'Leave the user one suggestion: a task you could do next, that nobody asked for and that this work showed is worth doing. It starts only if they say so. Only something concrete that you can do and that lies within your duty; never a question, a reminder or a part of this task. Most work leaves none.', {
     title: f('string', 'The task in a few words, in the user’s language.'),
     why: f('string', 'What you found that makes it worth doing, in one short line.'),
@@ -89,9 +101,13 @@ export const BOT_TOOLS: readonly BotTool[] = [
 export const BOT_TOOLS_READY: ReadonlySet<string> = new Set(BOT_TOOLS.map(tool => tool.name));
 export const isBotTool = (name: string): boolean => BOT_TOOLS_READY.has(name);
 
-const MAIN_TOOLS: ReadonlySet<string> = new Set([WORK_TOOL.open, WORK_TOOL.say, WORK_TOOL.askBot, WORK_TOOL.routine]);
-/** What a Bot's own conversation keeps of an ordinary one's tools: it hands work out and does none. */
-export const MAIN_ORDINARY_TOOLS: readonly string[] = ['list_tasks', 'memory_search', 'memory_save', 'michi_docs'];
+/** The user's to ask for, in the Bot's own conversation. */
+const MAIN_ONLY: ReadonlySet<string> = new Set([WORK_TOOL.routine, WORK_TOOL.changeRoutine, WORK_TOOL.stop]);
+const MAIN_TOOLS: ReadonlySet<string> = new Set([WORK_TOOL.open, WORK_TOOL.say, WORK_TOOL.askBot, ...MAIN_ONLY]);
+/** What a Bot's own conversation keeps of an ordinary one's tools: it hands work out and does none, and it changes what the user asks it to about Michi, itself and what it remembers. */
+export const MAIN_ORDINARY_TOOLS: readonly string[] = [
+  'list_tasks', 'memory_search', 'memory_save', 'memory_update', 'memory_delete', 'michi_docs', 'read_settings', 'update_settings', 'edit_bot',
+];
 export const BOT_MAIN_TOOL_NAMES: readonly string[] = [...MAIN_TOOLS, ...MAIN_ORDINARY_TOOLS];
 const ROUTINE_TOOLS: ReadonlySet<string> = new Set([WORK_TOOL.open, WORK_TOOL.askBot, WORK_TOOL.suggest]);
 /** Other ways to start work, to show steps or to ask: a task has one of each, and its page shows only that one. */
@@ -99,13 +115,15 @@ const NOT_IN_WORK: ReadonlySet<string> = new Set([
   'send_to_thread', 'spawn_branches', 'manage_threads', 'propose_multi_model_plan',
   'list_workflows', 'propose_workflow', 'run_workflow', 'save_workflow', 'propose_delegation_policy',
   'steps', 'ask_user', 'show_blocks',
+  // Asked for in a conversation with the user.
+  'edit_bot',
 ]);
 
 /** One policy for listing and executing, whatever the runtime or the permission tier. */
 export function botToolAllowed(name: string, caller: WorkCaller | null): boolean {
   if (isBotTool(name)) {
     if (!caller || caller.role === 'branch') return false;
-    return caller.role === 'main' ? MAIN_TOOLS.has(name) : caller.role === 'routine' ? ROUTINE_TOOLS.has(name) : name !== WORK_TOOL.routine;
+    return caller.role === 'main' ? MAIN_TOOLS.has(name) : caller.role === 'routine' ? ROUTINE_TOOLS.has(name) : !MAIN_ONLY.has(name);
   }
   if (!caller || caller.role === 'branch') return true;
   if (caller.role === 'main') return MAIN_ORDINARY_TOOLS.includes(name);
@@ -125,11 +143,14 @@ export function botCallerForSession(binding: { nodeId?: string | null; ownerUser
 }
 
 export function botToolFailure(error: unknown): McpTextResult {
+  if (error instanceof CodedToolError) return codedErrorResult(error.code, error.message);
   if (!(error instanceof BotError)) throw error;
   return { content: [{ type: 'text', text: error.message }], isError: true };
 }
 export interface BotToolContext {
   toolCallId?: string | null;
+  /** The card a change to a routine waits for. */
+  approve?: HostApprover;
   /** Tests pass the port server.ts configures at boot. */
   messaging?: ThreadMessagingDeps | null;
 }
@@ -194,14 +215,61 @@ async function openTask(caller: WorkCaller, args: Args, ctx: BotToolContext): Pr
   return card(task);
 }
 
-async function sayToTask(caller: WorkCaller, args: Args): Promise<McpTextResult> {
+function taskOfMine(caller: WorkCaller, args: Args): WorkTaskDto {
   const { ownerUserId: owner } = caller, task = workTasks.get(owner, required(args, 'task'));
   const mine = task && (caller.role === 'main' ? task.botId === caller.botId || topTask(taskMap(workTasks.tree(owner, task.id)), task.id)?.botId === caller.botId
     : task.parentId === caller.taskId);
   if (!task || !mine) throw new BotError('not_found', `There is no task ${String(args.task)} of yours.`);
+  return task;
+}
+
+async function sayToTask(caller: WorkCaller, args: Args): Promise<McpTextResult> {
+  const { ownerUserId: owner } = caller, task = taskOfMine(caller, args);
   const from = caller.role === 'main' ? replyOf(caller.nodeId, caller.turnId!) : null;
   const { how } = await sayToWork(owner, task.id, { text: required(args, 'text'), by: 'bot', ...(from ? { from } : {}) }, { nodeId: caller.nodeId, turnId: caller.turnId! });
   return card(task, how === 'kept_stopped' ? { note: 'The user stopped this task. It takes this in and stays stopped until they say go on.' } : {});
+}
+
+/** Stopping is the user's: only in a turn they sent. */
+function stopTask(caller: WorkCaller, args: Args): McpTextResult {
+  requireChatEdit({ ...caller, isAgentRun: false });
+  const { ownerUserId: owner } = caller, task = taskOfMine(caller, args), state = required(args, 'state');
+  if (state !== 'stopped' && state !== 'going') throw new BotError('invalid', 'state must be stopped or going');
+  if (task.outcome) throw new BotError('conflict', 'This task is closed.');
+  if (state === 'going' && task.haltedAt === null) throw new BotError('conflict', `This task is not stopped. Tell it what the user said with ${WORK_TOOL.say}.`);
+  return card(state === 'stopped' ? workTasks.halt(owner, task.id) : workTasks.resume(owner, task.id));
+}
+
+const ROUTINE_LABEL: Record<keyof RoutineFields, string> = { name: 'Name', schedule: 'Runs', enabled: 'State', prompt: 'Instructions' };
+function routineFieldText(key: keyof RoutineFields, fields: RoutineFields): string {
+  if (key === 'schedule') return fields.schedule.kind === 'at' ? describeJobSchedule(fields.schedule, systemTimeZone()) : scheduleWords(fields.schedule);
+  return key === 'enabled' ? (fields.enabled ? 'on' : 'paused') : quotedChangeText(fields[key]);
+}
+
+async function changeMyRoutine(caller: WorkCaller, args: Args, ctx: BotToolContext): Promise<McpTextResult> {
+  const { ownerUserId: owner, botId } = caller, id = required(args, 'routine'), state = optional(args, 'state');
+  if (state !== undefined && state !== 'paused' && state !== 'on') throw new BotError('invalid', 'state must be paused or on');
+  const name = optional(args, 'name'), prompt = optional(args, 'prompt'), schedule = args.schedule as RoutineFields['schedule'] | undefined;
+  const asked: Partial<RoutineFields> = { ...(name ? { name } : {}), ...(schedule ? { schedule } : {}), ...(state ? { enabled: state === 'on' } : {}), ...(prompt ? { prompt } : {}) };
+  const before = routineFields(owner, botId, id), told = (now: RoutineFields) => ({ jobId: id, name: now.name, schedule: now.schedule, state: now.enabled ? 'on' : 'paused' });
+  if (!Object.keys(asked).length) return answer({ ...told(before), prompt: before.prompt });
+  const turn = { ...caller, isAgentRun: false }, from = requireChatEdit(turn);
+  const changes = routineChanges(owner, botId, id, asked), changed = (Object.keys(ROUTINE_LABEL) as Array<keyof RoutineFields>).filter(key => key in changes);
+  if (!changed.length) return answer({ ...told(before), note: 'It is that way already.' });
+  if (changed.length > 1 || changes.enabled !== false) {
+    if (!ctx.approve) return declinedChatEdit({ approved: false, reason: 'unavailable' });
+    const after = { ...before, ...changes }, resumed = changed.length === 1 && changes.enabled;
+    const approval = await ctx.approve({
+      toolName: WORK_TOOL.changeRoutine, title: `${resumed ? 'Turn on' : 'Change'} routine “${before.name}”?`,
+      lines: [...chatEditNote(caller.nodeId), ...changed.map(key => `${ROUTINE_LABEL[key]}: ${routineFieldText(key, before)} → ${routineFieldText(key, after)}`)],
+      approveLabel: resumed ? 'Turn on' : 'Save', presentation: { verb: resumed ? 'Turn on' : 'Change', subject: before.name },
+    });
+    if (!approval.approved) return declinedChatEdit(approval);
+    requireSameChatEditTurn(turn, from);
+    if (JSON.stringify(routineFields(owner, botId, id)) !== JSON.stringify(before)) return chatEditConflict();
+  }
+  changeRoutine(owner, botId, id, changes);
+  return answer(told(routineFields(owner, botId, id)));
 }
 
 function changeTask(caller: WorkCaller, args: Args): McpTextResult {
@@ -296,6 +364,8 @@ export async function runBotTool(name: string, caller: WorkCaller | null, args: 
           { nodeId: caller.nodeId, turnId: caller.turnId });
         return answer({ jobId: routine.jobId, name: routine.name, schedule: routine.schedule });
       }
+      case WORK_TOOL.changeRoutine: return await changeMyRoutine(caller, args, ctx);
+      case WORK_TOOL.stop: return stopTask(caller, args);
       case WORK_TOOL.suggest: {
         workSuggestions.add(owner, {
           botId: caller.botId, workspaceId: caller.workspaceId, from: caller.role === 'routine' ? { routineId: caller.routineId! } : { taskId: thisTask(caller) },

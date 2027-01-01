@@ -363,6 +363,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
             case 'update_user_instructions':
             case 'edit_skill':
             case 'save_workflow':
+            case 'edit_bot':
             case 'edit_custom_agent': {
                 if (chatNodeOf(opts.owner) === undefined || isMaintenanceProfile(opts.toolProfile)) return null;
                 const { tool, header, label } = CHAT_EDIT_TOOLS[t.name];
@@ -1119,7 +1120,9 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
     const botTools = BOT_TOOLS.filter(tool => BOT_TOOLS_READY.has(tool.name) && botToolAllowed(tool.name, boundBot)).map(tool => ({
         name: tool.name, label: tool.name, description: tool.description,
         parameters: withPurposeField(tool.parameters, Type), executionMode: 'sequential' as const,
-        execute: (id: string, args: Record<string, unknown>) => runBotTool(tool.name, caller(), args, { toolCallId: id }),
+        execute: (id: string, args: Record<string, unknown>, signal?: AbortSignal) => runBotTool(tool.name, caller(), args, {
+            toolCallId: id, approve: askUserApprover(piAskUserChannel(opts.requestUserInput, signal), 'Routine'),
+        }),
     }));
     return withAskUser(offersSubmitResult(opts) ? [...workerTools, buildPiSubmitResultTool(opts.owner!, Type)] : workerTools, opts)
         .concat(botTools)

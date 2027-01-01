@@ -130,23 +130,32 @@ const CLAMP_LINES = 6;
 /** Texts with more lines, or more characters, than this start collapsed. */
 const CLAMP_CHARS = 360;
 
-function isLongText(text: string): boolean {
-  return text.length > CLAMP_CHARS || text.split('\n').length > CLAMP_LINES;
+/** A scheduled job's prompt, on the card that approves it, shows half of that (owner 2027-01-01). */
+const BRIEF_LINES = 3;
+const BLANK_LINES = /\n(?:[^\S\n]*\n)+/g;
+
+function isLongText(text: string, lines: number): boolean {
+  return text.length > CLAMP_CHARS * (lines / CLAMP_LINES) || text.split('\n').length > lines;
 }
 
 /**
  * A fact's value. A long one (a full prompt) starts collapsed to a few lines
  * with a toggle under it; the toggle goes away when the text already fits.
+ * `brief` shuts it to fewer lines and spends none of them on blank ones;
+ * opened, the text is as written.
  * `onResize` tells the card its height changed.
  */
-function DetailText({ text, className, as: Tag = 'span', focusable, onResize }: {
+function DetailText({ text, className, as: Tag = 'span', brief = false, focusable, onResize }: {
   text: string;
   className: string;
   as?: 'span' | 'del' | 'ins';
+  brief?: boolean;
   focusable: boolean;
   onResize?: () => void;
 }) {
-  const long = isLongText(text);
+  const lines = brief ? BRIEF_LINES : CLAMP_LINES;
+  const long = isLongText(text, lines);
+  const shut = brief ? text.replace(BLANK_LINES, '\n') : text;
   const [open, setOpen] = useState(false);
   const [fits, setFits] = useState(false);
   const ref = useRef<HTMLElement | null>(null);
@@ -180,10 +189,11 @@ function DetailText({ text, className, as: Tag = 'span', focusable, onResize }: 
       <Tag
         ref={(el: HTMLElement | null) => { ref.current = el; }}
         className={`${className} ask-clamp-text${open ? '' : ' is-clamped'}`}
+        style={open ? undefined : { WebkitLineClamp: lines, lineClamp: lines }}
       >
-        {text}
+        {open ? text : shut}
       </Tag>
-      {(open || !fits) && (
+      {(open || !fits || shut !== text) && (
         <button
           type="button"
           className="ask-clamp-toggle"
@@ -312,7 +322,7 @@ function questionName(text: string, shape: QuestionShape): string {
 const TITLE_CLASS: Partial<Record<QuestionShape['kind'], string>> = { markdown: 'ask-card-qtext ask-card-qmarkdown', prose: 'ask-card-qprose' };
 
 /**
- * What stands beside the waiting mark: an approval's title line, a long
+ * What a question's card is headed with: an approval's title line, a long
  * question's ask, else the whole question (fenced code as Markdown, a long
  * text with no ask as prose).
  */
@@ -374,7 +384,7 @@ function QuestionBody({ shape, focusable, onResize }: {
   }
 }
 
-/** The question beside the waiting mark, on the chat cards' head (CardHead). */
+/** The question, on the chat cards' head (CardHead). */
 function QuestionHead({ text, shape }: { text: string; shape: QuestionShape }) {
   return <CardHead waiting title={<QuestionTitle text={text} shape={shape} />} titleClass={TITLE_CLASS[shape.kind] ?? 'ask-card-qtitle'} />;
 }
@@ -774,6 +784,8 @@ function ApprovalAsk({ userInput, onSubmit, readOnly = false, approval }: UserIn
   // A card that was already there when it mounted (hydrated) answers at once.
   const mayAnswer = useApprovalArm(userInput.interactionId ?? userInput.requestId, enter);
   const busy = sending !== null ? true : undefined;
+  // Only a scheduled job's approval states facts.
+  const states = !!approval.facts?.length;
   const others = question.options.map((option) => option.label).filter((label) => label !== approval.approve && label !== approval.decline);
   const choices = approvalChoices(approval, others).map(({ label, weight }) => {
     const look = permissionWeightLook(weight);
@@ -790,7 +802,7 @@ function ApprovalAsk({ userInput, onSubmit, readOnly = false, approval }: UserIn
     <div className="ask-frame">
       <motion.div
         ref={cardRef}
-        className="ask-card chat-ground ask-approval"
+        className={`ask-card chat-ground ask-approval${states ? ' ask-approval--facts' : ''}`}
         data-answering={busy ? 'true' : undefined}
         initial={enter ? { opacity: 0, y: 6 } : false}
         animate={{ opacity: 1, y: 0 }}
@@ -801,7 +813,7 @@ function ApprovalAsk({ userInput, onSubmit, readOnly = false, approval }: UserIn
           : <QuestionHead text={question.question} shape={shape} />}
         <CardBody>
           {drawsApproval(approval)
-            ? <ApprovalBody approval={approval} folded={approval.body && <DetailText className="ask-card-detail-value" text={approval.body.text} focusable />} />
+            ? <ApprovalBody approval={approval} folded={approval.body && <DetailText className="ask-card-detail-value" text={approval.body.text} brief={states} focusable />} />
             : <QuestionBody shape={shape} focusable />}
           {!readOnly && (
             <div className="ask-card-footer">

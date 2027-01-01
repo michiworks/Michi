@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import PaneCaption from './PaneCaption';
+import { fileBar } from '../../test/fileBar';
 import { OPEN_BACKGROUND_WORK_EVENT, type OpenBackgroundWorkDetail } from './backgroundWork/backgroundWorkEvents';
 import { AgentRunStatus } from 'michi-shared';
 import type { BackgroundWorkIndicator, RunningWorkCounts } from '../../state/backgroundWork';
@@ -58,6 +59,35 @@ describe('PaneCaption', () => {
     expect(caption.firstElementChild?.getAttribute('data-mood')).toBe('failed');
     rerender(<PaneCaption {...baseProps} />);
     expect(container.querySelector('.bot-face')).toBeNull();
+  });
+
+  it('gives a pane that is not a conversation one grey icon and no dot', () => {
+    const { container, rerender } = render(<PaneCaption {...baseProps} />);
+    const caption = container.querySelector('.pane-caption')!;
+    const before = () => [...caption.children].slice(0, [...caption.children].findIndex((child) => child.matches('.pane-caption__title')));
+    expect(before().map((mark) => mark.tagName)).toEqual(['SPAN']);
+    for (const kind of ['terminal', 'browser', 'review', 'files', 'launcher', 'file'] as const) {
+      rerender(<PaneCaption {...baseProps} kind={kind} />);
+      expect(before().map((mark) => mark.tagName.toLowerCase()), kind).toEqual(['svg']);
+    }
+  });
+
+  it("carries a File pane's folder, Source, actions and facts: the pane has no bar of its own", async () => {
+    const bar = fileBar();
+    const onFocus = vi.fn();
+    render(<PaneCaption {...baseProps} title="plan.md" kind="file" file={bar} onFocus={onFocus} />);
+    const caption = screen.getByLabelText('plan.md pane');
+    expect(caption.textContent).toContain('docs/design');
+    const source = screen.getByRole('button', { name: 'Source' });
+    expect(source.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(source);
+    expect(bar.source!.toggle).toHaveBeenCalledTimes(1);
+    expect(onFocus).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for plan.md' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([expect.stringContaining('Copy path'), expect.stringMatching(/^Close/), expect.stringMatching(/^Close others/)]);
+    expect(document.querySelector('.michi-menu-foot')!.textContent).toBe('docs/design12 lines');
+    fireEvent.click(screen.getByRole('menuitem', { name: /Copy path/ }));
+    await vi.waitFor(() => expect(bar.actions[0].run).toHaveBeenCalledTimes(1));
   });
 
   it('starts a drag with the pane MIME type', () => {

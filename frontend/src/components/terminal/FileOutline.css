@@ -1,0 +1,100 @@
+/* A Markdown file's contents (FileOutline.tsx). With room beside the text the
+   names stand there; in a narrower pane they wait behind a tick each. */
+.file-outline {
+  position: absolute;
+  top: 0;
+  right: 24px;
+  bottom: 0;
+  z-index: var(--z-pane-overlay);
+  display: flex;
+  pointer-events: none;
+}
+.file-outline__ticks { display: none; }
+.file-outline__list {
+  box-sizing: border-box;
+  width: 220px;
+  max-height: calc(100% - 24px);
+  margin-top: 8px;
+  padding: 6px;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+.file-outline__item {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  line-height: 18px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.file-outline__item[data-depth='2'] { padding-left: 24px; }
+.file-outline__item[aria-current] { color: var(--term-fg); }
+.file-outline__item:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+@media (hover: hover) {
+  .file-outline__item:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+}
+.file-frame:has(> .file-outline) .file-markdown {
+  margin-right: max(276px, calc((100% - var(--file-measure, 100%) - 48px) / 2));
+}
+@container file-frame (max-width: 1039px) {
+  .file-frame:has(> .file-outline) .file-markdown { margin-right: auto; }
+  .file-outline { right: 12px; align-items: center; }
+  .file-outline__ticks {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    max-height: 80%;
+    padding: 12px 2px 12px 14px;
+    overflow: hidden;
+    pointer-events: auto;
+  }
+  .file-outline__ticks > span {
+    width: 12px;
+    height: 2px;
+    min-height: 2px;
+    margin-block: 4px;
+    border-radius: var(--ui-radius-pill);
+    background: color-mix(in srgb, var(--term-fg) 24%, transparent);
+  }
+  .file-outline__ticks > span[data-depth='2'] { width: 7px; }
+  .file-outline__ticks > span[data-current] { background: var(--term-fg); }
+  .file-outline__list {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    width: min(280px, 60cqw);
+    max-height: 80%;
+    margin-top: 0;
+    border: 1px solid var(--term-line);
+    border-radius: var(--ui-radius);
+    background: var(--term-surface);
+    box-shadow: 0 8px 28px color-mix(in srgb, black 24%, transparent);
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(6px, -50%);
+    transition: opacity var(--t-quick) var(--t-ease), transform var(--t-quick) var(--t-ease);
+  }
+  .file-outline:has(:focus-visible) .file-outline__list {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(0, -50%);
+  }
+  @media (hover: hover) {
+    .file-outline:hover .file-outline__list {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate(0, -50%);
+    }
+  }
+  /* A phone scrolls with a finger where the ticks would be. */
+  @media (hover: none) and (pointer: coarse) { .file-outline { display: none; } }
+}

@@ -47,6 +47,7 @@ import { HoverTip } from '../ui/Popover';
 import { toast } from 'sonner';
 import './spaces/conversation/conversation.css';
 import { usePaneWorkIndicator } from './backgroundWork/usePaneBackgroundWork';
+import { useFilePaneBar } from './filePaneBar';
 import BackgroundWorkButton from './backgroundWork/BackgroundWorkButton';
 import { WorkspaceAgentRunSubscription } from './agentRuns/useConversationAgentRuns';
 import { CompanionTopbarButton } from './companion/CompanionTopbarButton';
@@ -420,7 +421,7 @@ export default function TerminalTopbar({
   // surface white above Home's gray canvas.
   const topbarBg = pageBackground(dashboardShowsHome ? 'home' : page);
   const barRef = useRef<HTMLDivElement>(null);
-  useThemeColorSync(barRef, [topbarBg, prefs.terminalPalette, prefs.terminalAccentOverrides]);
+  useThemeColorSync(barRef, phone, [topbarBg, prefs.terminalPalette, prefs.terminalAccentOverrides]);
   const pagesOverview = page === 'spaces' && !spacesCrumb;
   // A phone's bar has room for one name beside its buttons: a Pages page shows
   // its own, without "Pages › workspace ›" before it (owner 2026-12-23).
@@ -1135,7 +1136,8 @@ function CrumbTitle({ title }: { title: string }) {
  */
 function PaneCaptionWithWork({ workspaceId, ...props }: Omit<React.ComponentProps<typeof PaneCaption>, 'backgroundWork'> & { workspaceId: string | undefined }) {
   const work = usePaneWorkIndicator(props.nodeId, workspaceId);
-  return <PaneCaption {...props} backgroundWork={work} />;
+  const file = useFilePaneBar(props.kind === 'file' ? props.nodeId : undefined);
+  return <PaneCaption {...props} backgroundWork={work} file={file} />;
 }
 
 function BreadcrumbBackButton({

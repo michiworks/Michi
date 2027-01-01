@@ -14,7 +14,6 @@ function show(message: Partial<ChatMessage>, onMentionClick = vi.fn()) {
     <MessageBlock
       m={{ id: 'u-1', role: 'user', text: 'Please also update the changelog.', toolCalls: [], streaming: false, ...message }}
       index={0}
-      isDark={false}
       onEdit={noop}
       copyText={() => ''}
       showThoughts={false}

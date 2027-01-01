@@ -16,7 +16,7 @@ const blocks = (drawn: boolean): AssistantBlock[] => [
 
 const reply = (tool: ToolCallState, drawn: boolean, streaming = false): ChatMessage =>
   ({ id: 'a1', role: 'assistant', text: LEAD, toolCalls: [tool], blocks: blocks(drawn), streaming });
-const block = (m: ChatMessage) => <MessageBlock m={m} index={1} isDark={false} copyText={() => ''} showThoughts={false} density="comfortable" />;
+const block = (m: ChatMessage) => <MessageBlock m={m} index={1} copyText={() => ''} showThoughts={false} density="comfortable" />;
 
 function renderReply(tool: ToolCallState, drawn = true) {
   return render(block(reply(tool, drawn)));
@@ -30,6 +30,33 @@ describe('MessageBlock: a reply that shows blocks', () => {
     expect(container.querySelector('.agent-line-group')).toBeNull();
   });
 
+  // 2026-12-31: in Claude Code Mode the form's call comes from a script, whose row counted as work and folded the answer.
+  it.each([['steps', true], ['the Work fold', false]])('keeps the answer on screen, over the cards a script showed after it (%s)', (_name, showSteps) => {
+    const ANSWER = `The new page is ready. ${'It has two layouts to pick from. '.repeat(10)}`.trim();
+    const calls: ToolCallState[] = [
+      { id: 'st', title: 'mcp____michi_internal____steps', status: 'completed', inputJson: JSON.stringify({ steps: [{ text: 'Draw the page', status: 'in_progress' }] }) },
+      { id: 'r1', title: 'REPL', status: 'completed' },
+      { id: 'x1', title: 'Bash', kind: 'bash', status: 'completed', inputJson: JSON.stringify({ command: 'ls', description: 'List the files' }) },
+      { id: 'r2', title: 'REPL', status: 'completed' },
+      showBlocks('completed'),
+    ];
+    const call = (id: string, rawOffset: number): AssistantBlock => ({ id: `b-${id}`, kind: 'tool', toolCallId: id, section: 'answer', rawOffset });
+    const m: ChatMessage = {
+      id: 'a1', role: 'assistant', text: '', streaming: false, toolCalls: calls,
+      blocks: [
+        { id: 'n', kind: 'answer', rawText: 'Looking first.' }, call('st', 14), call('r1', 14), call('x1', 14),
+        { id: 'a', kind: 'answer', rawText: ANSWER }, call('r2', 14 + ANSWER.length), call('tc-1', 14 + ANSWER.length), blocks(true)[2],
+        { id: 'z', kind: 'answer', rawText: 'Pick one.' },
+      ],
+    };
+    const { container } = render(<MessageBlock m={m} index={1} copyText={() => ''} showThoughts showSteps={showSteps} density="comfortable" />);
+    const order = [screen.getByText(ANSWER), container.querySelector('.t-chat-blocks [data-block-id="cb-poll"]')!, screen.getByText('Pick one.')];
+    expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText('Looking first.'), 'the work is folded').toBeNull();
+    expect(container.textContent, 'the script that only asked has no row').not.toContain('Ran a script');
+  });
+
   it('keeps a message steered in after the cards under them, the hidden row counted', () => {
     const m: ChatMessage = {
       id: 'a1', role: 'assistant', text: `${LEAD}More.`, toolCalls: [showBlocks('completed')], streaming: false,
@@ -38,7 +65,7 @@ describe('MessageBlock: a reply that shows blocks', () => {
     // It arrived after the call and its cards: three of the reply's blocks show above it.
     const { container } = render(
       <SteerSlotContext.Provider value={(id) => <span data-steer={id} />}>
-        <MessageBlock m={m} index={1} isDark={false} copyText={() => ''} showThoughts={false} density="comfortable" steers={[{ at: 3, id: 's1' }]} />
+        <MessageBlock m={m} index={1} copyText={() => ''} showThoughts={false} density="comfortable" steers={[{ at: 3, id: 's1' }]} />
       </SteerSlotContext.Provider>,
     );
     const steer = container.querySelector('[data-steer="s1"]')!;

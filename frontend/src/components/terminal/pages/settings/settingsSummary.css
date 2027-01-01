@@ -21,17 +21,5 @@
   .terminal-settings[data-cards] .settings-summary__ground.settings-nav-row:hover { background: var(--settings-control); }
 }
 
-/* Workflows: each one's last run, in its outcome's colour and in words. */
-.wf-runs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 8px; margin: 12px 0 0; padding: 0; list-style: none; }
-.wf-runs > li { min-width: 0; font-size: var(--fs-md); line-height: 18px; }
-.wf-runs i { display: block; height: 12px; margin-bottom: 7px; border-radius: var(--ui-radius-sm); background: color-mix(in srgb, var(--term-fg) 10%, transparent); }
-.wf-runs [data-outcome='completed'] i { background: var(--term-digest); }
-.wf-runs [data-outcome='failed'] i { background: var(--term-danger); }
-.wf-runs [data-outcome='cancelled'] i { background: var(--term-mid); }
-.wf-runs__name { display: block; overflow: hidden; color: var(--term-fg); text-overflow: ellipsis; white-space: nowrap; }
-.wf-runs__word { color: var(--term-muted); }
-.wf-runs__more { align-self: center; color: var(--term-muted); }
-.terminal-settings[data-stacked] .wf-runs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-
 /* Skills: the block's place while the first listing is on its way. */
 .settings-summary__waiting { height: 114px; border-radius: var(--ui-radius); background: var(--settings-card); }

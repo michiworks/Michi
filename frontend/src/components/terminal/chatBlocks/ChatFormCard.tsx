@@ -76,7 +76,7 @@ function FormContents({ form, host, answer }: Parameters<typeof ChatFormCard>[0]
     case 'send-failed':
       return (
         <CardRoot answer={answer} labelledBy={titleId}>
-          <CardHead waiting title={title} titleId={titleId} />
+          <CardHead waiting unsent title={title} titleId={titleId} />
           <CardBody>
             <PickedBox><AnswerList rows={answers(answer.answer?.value)} /></PickedBox>
             <SendFailedFoot answer={answer} s={s} title={title} />

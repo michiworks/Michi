@@ -1,0 +1,69 @@
+/* A file as source (FileSourceView.tsx): each line an element, its number
+   generated before it, so numbers are never selected, copied or counted. */
+.file-source {
+  --file-source-gutter: calc(var(--file-source-digits) * 1ch + 40px);
+  margin: 0;
+  padding: 0 0 40px;
+  color: var(--term-fg);
+  font-family: var(--message-code-font);
+  font-size: var(--fs-md);
+  /* 13px * 1.5: whole layout units, so a line far down sits exactly where its number of lines puts it. */
+  line-height: 1.5;
+  font-variant-ligatures: none;
+  tab-size: 2;
+}
+.file-source[data-wrap='off'] {
+  min-width: calc(var(--file-source-gutter) + var(--file-source-columns) * 1ch + 28px);
+  width: max-content;
+}
+.file-source-block { display: block; }
+/* Out of view a long file is not laid out; `auto` then remembers the height a block had. */
+.file-source[data-long] .file-source-block {
+  content-visibility: auto;
+  contain-intrinsic-height: auto calc(var(--file-source-lines) * 1lh);
+}
+.file-line {
+  position: relative;
+  display: block;
+  min-height: 1lh;
+  padding-left: var(--file-source-gutter);
+}
+.file-line::before {
+  content: attr(data-line);
+  display: inline-block;
+  box-sizing: border-box;
+  width: var(--file-source-gutter);
+  margin-left: calc(-1 * var(--file-source-gutter));
+  padding-right: 16px;
+  color: var(--term-faint);
+  text-align: right;
+  text-indent: 0;
+  user-select: none;
+}
+.file-source[data-wrap='off'] .file-line { white-space: pre; }
+.file-source[data-wrap='off'] .file-line::before {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--file-source-surface);
+}
+/* A wrapped line's next rows start two columns past its own start. */
+.file-source[data-wrap='on'] .file-line {
+  --file-line-hang: calc((var(--file-line-indent) + 2) * 1ch);
+  padding-right: 24px;
+  padding-left: calc(var(--file-source-gutter) + var(--file-line-hang));
+  text-indent: calc(-1 * var(--file-line-hang));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.file-source[data-wrap='on'] .file-line::before {
+  position: absolute;
+  left: 0;
+  margin-left: 0;
+}
+/* The line a link opened the file at. Its number covers the code scrolled under it, band and all. */
+.file-line[data-target] { background: var(--term-accent-f); }
+.file-line[data-target]::before { color: var(--term-fg); }
+.file-source[data-wrap='off'] .file-line[data-target]::before {
+  background: linear-gradient(var(--term-accent-f), var(--term-accent-f)), var(--file-source-surface);
+}

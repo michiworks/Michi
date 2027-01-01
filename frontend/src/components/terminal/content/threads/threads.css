@@ -53,24 +53,18 @@
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px;
-  border: 1px solid var(--term-line);
   border-radius: var(--ui-radius);
-  background: var(--term-surface);
-  transition: border-color var(--t-quick) ease, background var(--t-quick) ease;
+  background: var(--ui-ground);
+  transition: background var(--t-quick) ease;
 }
 .michi-card:hover {
-  border-color: var(--term-line-s);
+  background: var(--ui-fill);
 }
 .michi-card[data-selected='true'] {
   background: var(--term-accent-f);
 }
-.michi-card[data-agent-done='true'] {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--term-digest) 60%, var(--term-line));
-}
 .michi-card[aria-current='true'] {
-  border-color: var(--term-accent);
-  box-shadow: 0 0 0 1px var(--term-accent);
+  background: var(--ui-fill-hover);
 }
 .michi-card__title {
   display: flex;

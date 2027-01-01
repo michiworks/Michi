@@ -1,13 +1,16 @@
 import MarkdownContent from '../MarkdownContent';
-import { usePrefs } from '../../state/prefs';
-import { DARK_PALETTES } from './tokens';
+import './FileMarkdownView.css';
 
 /**
- * A Markdown file as it reads, the way a File pane renders it: shared by
- * FilePane and a saved page's ResourceBody, so a file reads the same in both.
+ * A Markdown file as it reads, which is as a reply in the chat reads (size,
+ * leading, headings, tables: the message rules in index.css): shared by
+ * FilePane, the Files pane and a saved page's ResourceBody, so a file reads
+ * the same in all of them.
  */
 export default function FileMarkdownView({ text }: { text: string }) {
-  const { prefs } = usePrefs();
-  const dark = DARK_PALETTES.has(prefs.terminalPalette);
-  return <MarkdownContent text={text} className={`prose prose-sm max-w-none wrap-break-word${dark ? ' prose-invert' : ''}`} />;
+  return (
+    <div className="file-markdown terminal-message terminal-message-assistant">
+      <MarkdownContent text={text} />
+    </div>
+  );
 }

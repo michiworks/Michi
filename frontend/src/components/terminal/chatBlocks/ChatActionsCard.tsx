@@ -61,7 +61,7 @@ function ActionsContents({ actions, answer }: Parameters<typeof ChatActionsCard>
     case 'send-failed':
       return (
         <CardRoot answer={answer} labelledBy={titleId}>
-          <CardHead waiting title={chosenLabel} titleId={titleId} />
+          <CardHead waiting unsent title={chosenLabel} titleId={titleId} />
           <CardBody>
             {sent && <PickedBox><PickedItem description={sent} /></PickedBox>}
             <SendFailedFoot answer={answer} s={s} title={chosenLabel} />

@@ -776,7 +776,7 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
         if (!BOT_TOOLS_READY.has(tool.name) || !exposes(tool.name)) continue;
         registerTool(tool.name, {
             description: tool.description, inputSchema: paramObjectToZodShape(tool.parameters), loadUpFront: true,
-        }, (args, extra) => runBotTool(tool.name, caller(), args ?? {}, { toolCallId: extra?.toolCallId }));
+        }, (args, extra) => runBotTool(tool.name, caller(), args ?? {}, { toolCallId: extra?.toolCallId, approve: askUserApprover(callAskUser(slot, extra), "Routine") }));
     }
 
     const builtinRegistration = (name: string) => {

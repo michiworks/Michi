@@ -3,7 +3,7 @@ import { permissionSourceLabel } from 'michi-shared';
 import type { PermissionRequest } from '../../state/chatTypes';
 import { Button } from '../ui/controls';
 import { CommandDetail } from './CommandDetail';
-import { WorkRow } from './WorkRow';
+import { MARK_SPOKEN } from './WorkRow';
 import { useApprovalArm } from './approvalArm';
 import { useFirstAppearance } from './paneStatusMotion';
 import { permissionSlotChoices, type PermissionCopy } from './permissionCopy';
@@ -33,8 +33,8 @@ interface PermissionBannerProps {
 
 /**
  * What the conversation waits on you to allow or answer, in the composer's
- * place: the raised ground, the waiting mark before what is asked and by
- * whom, the command, then the choices, all from the title's first letter.
+ * place: the raised ground, what is asked and by whom, the command, then the
+ * choices, all from the ground's own edge.
  */
 export default function PermissionBanner({ permission, copy, onRespond, error, readOnly = false, contentStyle }: PermissionBannerProps) {
   const headline = copy?.headline ?? permission.title;
@@ -54,14 +54,15 @@ export default function PermissionBanner({ permission, copy, onRespond, error, r
     <div role="group" aria-label={permission.ownAnswers ? 'Answer needed' : 'Permission request'} className="t-permission">
       <div className="chat-ground t-permission-body" style={contentStyle}>
         <div role="status" aria-live="polite" aria-atomic="true">
-          <WorkRow mark="waiting" className="t-permission-title">
+          <div className="t-permission-title">
+            <span className="sr-only">{MARK_SPOKEN.waiting}: </span>
             <span className="t-permission-name">{headline}</span>
             {' '}
             <span data-testid="permission-source" className="t-permission-source">
               {permission.from ?? (permission.source ? permissionSourceLabel(permission.source) : null)}
             </span>
             {readOnly && <span className="sr-only"> — Viewing only; another window must respond.</span>}
-          </WorkRow>
+          </div>
         </div>
         {detail && <CommandDetail className="t-permission-detail">{detail}</CommandDetail>}
         {/* Always allow says its reach in its own words; Trust keeps its line. */}

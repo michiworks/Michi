@@ -456,7 +456,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 - 检查：眯眼测试（模糊截图）只剩 ① 和 ②。
 
 **UX-VS-02** 先用空白和接近性分组，边框最后才用。[RUI][NDD]
-- Michi：组内间距明显小于组间间距（工具组贴所属回复，label 贴输入框，follow-up 贴回复）；层次按 ST-26 的顺序（空间 → hairline → 填色）；流内卡片只用一种区分手段，不加阴影（TK-24）。
+- Michi：组内间距明显小于组间间距（工具组贴所属回复，label 贴输入框，follow-up 贴回复）；层次先用空间，再用填色，不画线和框（owner 2026-12-31；表格线和 pane 之间的线除外）；流内卡片只用一种区分手段，不加阴影（TK-24）。
 - 不要：卡套卡、框套框；相邻 pane 双线；看板列既有边框又有底色。
 - 检查：每个回执离自己那条消息比离下一条近。
 
@@ -873,7 +873,8 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
-| 要你回答的卡片，外框 | 灰底，没有框。取代 2026-11-25「方框加左边黄条」（TK-05 的条、kicker、右上角的 Needs you 牌子都去掉）：标题前一个等你的黄点，读屏读「Needs you」；标题 14 / 600，内容从标题的字开始（左 24，卡片窄于 560px 时齐左边）。`show_blocks` 的 form、poll、choice 和 `ask_user` 是同一个外框 | UX-AG-03、UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| 要你回答的卡片，外框 | 灰底，没有框。取代 2026-11-25「方框加左边黄条」（TK-05 的条、kicker、右上角的 Needs you 牌子都去掉）：标题前不画记号，标题和内容都从卡片左边的内边距开始，读屏仍读「Needs you」；标题 14 / 600。黄点只用来在几行里指出等你的那一行，整张卡片都在等你时不画；权限条、workflow 和 multi-model 的卡片头、委派策略卡、右上角通知也一样。取代 2026-12-24 的「标题前黄点、内容左 24」。没发出去的回答仍有黄色记号，已回答、已跳过的不变。`show_blocks` 的 form、poll、choice 和 `ask_user` 是同一个外框 | UX-AG-03、UX-VS-07 | 已定（owner 2027-01-01）、已实现 |
+| 定时任务的批准卡片（新建、运行、删除） | 只写和默认不同的设置；权限和 workspace 总是写。顺序：时间一行（每天写「Every day 09:00」，不是每天才画星期条；时区和这台电脑不同才写；首次运行是灰字）、小牌子、prompt（先露三行，空行不算）、按钮。间距 12。取代「每个设置一个牌子」 | UX-AG-03 | 已定（owner 2027-01-01）、已实现（`ApprovalBody.tsx`、`scheduledJobTools.ts`） |
 | 选项 | 每个选项一格填色，没有边框，前面仍是方的或圆的勾选框（选中时强调色）；选中的字 500。「Other…」没有填色和虚线，单独剩一格时占满一行。列数照旧由 `cardTiles` 定（窄于 600px 一列，每格至少约 250px），短选项也排成等宽的格 | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
 | 填写的地方 | 下拉、输入框、日期、数字没有边框，只有填色，高 36（手机 44，字 16）；标签在上面，13、400、`--term-muted`，说明在下面。卡片不窄于 560px 时排两列，多行文字、多选占满一行，剩单独一格时也占满。滑块的轨道和圆点用 `--term-fg`，不用强调色。勾选框仍是强调色 | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
 | 提交的按钮 | 位置不变：Skip 和主按钮在右下角，主按钮在最右 | UX-AG-02 | 已定（owner 2026-12-24），不用改 |
@@ -883,7 +884,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 图表 | 第一组数据用强调色，第二组 `--term-line-s`；三组以上仍用 `--term-chart-*`。标题 13 / 500 灰，图例在标题那一行右边；柱上直接写数字（放得下时），没有虚线网格，只有底下一条线 | UX-VS-05 | 已定（owner 2026-12-24）、已实现 |
 | 别的内容块（keyvalue、progress、milestones、pros-cons、leaderboard 等） | 每块一个灰底，块之间 10。标题 13 / 500 灰，内容 14 / 400，没有等宽字、彩色上边线和行线：进度是 4px 的灰轨道和 `--term-fg` 的条，数字写在标题那一行右边；milestones 是步骤的行（勾或空圈、名字、右边日期）；pros、cons 前面是灰的 +、−；leaderboard 是名字、灰条、数字。只改对话里的样子，Pages 里不变 | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
 | 下一步（actions） | 一排按钮，没有卡片：第一个是主按钮，其余次按钮，放不下时换行；点了就发。没有 Skip，也没有「Next step」和 Needs you：发了别的消息就算不选，对话也不算在等你（Home、Today、侧栏、通知都不算；自动继续和 Michi 自己的跟进仍然不替你选）。按钮带的那句话和字不一样时，悬停或长按能看到全文 | UX-AG-02 | 已定（owner 2026-12-24）、已实现 |
-| 开始前的计划（workflow plan） | 灰底，标题前黄点；每一步一行空圈、写做什么，右边灰字是模型，点了换；底下 Start（主）、Cancel（次），最右小字 View script | UX-AG-05 | 已定（owner 2026-12-24）、已实现 |
+| 开始前的计划（workflow plan） | 灰底，标题前不画黄点（取代 2026-12-24 的黄点，同「要你回答的卡片，外框」），按下 Start 后是空圈；每一步一行空圈、写做什么，右边灰字是模型，点了换；底下 Start（主）、Cancel（次），最右小字 View script | UX-AG-05 | 已定（owner 2026-12-24，标题 2027-01-01）、已实现 |
 | 跑着的 workflow | 灰底：第一行 workflow 图标、名字（600）、右边总时间；每个阶段一行：记号、名字、时间，正在做的那一步第二行写现在在做什么（一行，13 灰）。没有描述、彩色进度条、等宽的「现在」一条、runtime 圆点、tokens 和「Started from」：这些在侧边栏。卡片就代表那次调用，不再有「Used run_workflow」一行（计划也一样） | UX-AG-03、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
 | workflow 中途要你批准 | 按钮在对话底部，和批准一条命令是同一个位置、同一种条，写明是哪个 workflow；卡片里那一步是黄点，第二行黄字「Waiting for you: …」。这个对话自己的批准先出，然后按等的时间排。左侧栏那一行同时写 Needs you | UX-AG-02、UX-AG-04 | 已定（owner 2026-12-24）、已实现 |
 | workflow 跑完 | 一行：灰勾（失败是红叉）、名字、灰字结果（「14 files, not applied yet」）、时间、›。没有方块图标和竖线。两个以上仍合成一行计数 | UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
@@ -908,6 +909,26 @@ Voice chart（写作时逐行自查）[SWUX]：
 | Codex 的思考概要 | 展开的步骤和工具行里，它是一行思考，不是下面几行的小标题：从工具名那一列开始，不和步骤标题同一条线；13px、400、`--term-mid`，行距和工具行一样，前面没有图标。连续几条仍合成一行，用 · 隔开。取代 2026-11-17 的「概要当小标题」（mock `mocks/step-heading-align/` 的 C） | UX-VS-01、UX-VS-02 | 已定（owner 2026-12-28）、已实现 |
 | 改动清单和派活规则 | 「N files changed」照旧默认收起，打开后每个文件有加减行数和五格条，6 个以上收成「N more」；派活规则一条一席，点开看何时用、权限和改了什么 | UX-PD-01 | 已定（owner 2026-12-26）、已实现 |
 
+2026-12-31 owner 把 Settings 的灰底和填色用到所有页面（mock 和逐页对照在 `mocks/bot-settings-v2/`）：公共控件、Bots、聊天、面板、Pages、Scheduled 和首次启动。
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 底色和控件 | 一组内容是一块灰底（`--ui-ground`，正文色 6%），按钮、输入框、下拉、分段选择、搜索框只有填色（`--ui-fill` 10%，指着时 `--ui-fill-hover` 15%），都没有边框；圆角 `--ui-radius` | UX-VS-02、UX-VS-07 | 已定（owner 2026-12-31）、已实现 |
+| 线 | 行和行之间、标题下面、页脚上面都不画线，用空白分开。只留 pane 和左右两栏之间的 1px（`--term-pane-line`）和表格线 | UX-VS-02 | 已定（owner 2026-12-31）、已实现 |
+| 选中和状态 | 选中只加深填色或用强调色的底，不用左边的竖条或外框；等你、出错用字和图标说 | UX-VS-07、UX-AT-04 | 已定（owner 2026-12-31）、已实现 |
+| 照旧的 | Map 的卡片、Home 的推荐卡片、Background work 抽屉里的多模型、代码块、浮层（菜单、提示、toast） | UX-VS-07 | 已定（owner 2026-12-31）、保持现状 |
+
+2027-01-01 owner 看完 File pane 的 mock（`mocks/file-pane/`，A 现状、B 一个标题、C 一行工具条）后选 B，定了下表：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| File pane 的标题 | 只有 pane 标题这一行：图标、文件名、文件夹（从左边截断）、有渲染视图时的 `</>`；内容从标题下面开始，没有路径行和页脚。对文件做的事在 ⋯ 和右键菜单里，行数、大小、时间写在菜单最下面；手机在标题菜单的最上面 | UX-PD-01、UX-CT-01 | 已定（owner 2027-01-01）、已实现（`filePaneBar.ts`、`FileBarParts.tsx`） |
+| 文件在磁盘上改了 | 自动重读，正在看的那一行不动，改了的地方染色一会儿，标题写几秒「Updated」。选中文字或写评论时不换，写「Updated · Reload」，写完自动换。删掉的文件内容留着，名字划掉，写「Deleted」。取代「不自动替换，点 Changed on disk 才刷新」 | UX-ST-01 | 已定（owner 2027-01-01）、已实现（`FilePane.tsx`、`filePlace.ts`） |
+| 源码折不折行 | 跟 Review 的折行设置，在 File 的菜单里也能改，改的是同一个设置 | UX-IA-06 | 已定（owner 2027-01-01）、已实现 |
+| 标出 agent 改过的行 | 不做 | UX-PD-01 | 以后再说（owner 2027-01-01） |
+| Files 面板里的预览 | 和 File pane 是同一个内容区（`FileFrame.tsx`），上面一行是文件名、`</>` 和 ⋯；不自动重读，用 Reload | UX-IA-02 | 已定（owner 2027-01-01）、已实现 |
+| 不是对话的 pane，标题前的记号 | 一个灰色图标，说它是什么；圆点只给对话，说它在做什么。取代「圆点加字符」两个记号 | UX-VS-07 | 已定（owner 2027-01-01）、已实现（`paneKindIcon.tsx`） |
+
 2026-12-24 owner 定了 Background work 抽屉（mock `mocks/michi-agents/`）：少字、多图，能进到一个 agent 里看，能把它变成对话，看得到 workflow 的阶段，等你的在最上面。抽屉里最小 13px，颜色只表示状态，分组没有框。
 
 | 待定项 | 决定 | 涉及 | 状态 |
@@ -931,7 +952,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | Michi 页的图 | 第一块是 Michi 的脸、状态（20 / 600，`--fs-state`）、上次检查的时间和开关。Watching 是两列小格：图标、名字、选项按钮、开关；窄时一列，选项在格子下面展开 | UX-VS-01 | 已定（owner 2026-12-24）、已实现 |
 | Memory、Skills、Delegation 最上面的图 | 一个大数字（32，`--fs-count`）、一条 12px 的分段条（从深到浅的正文色，不用别的颜色）和带数字的图例：Memory 按话题（最大的 5 个加 Other），整块点开就是 Your memories；Skills 按来源，还没答的 runtime 先占位写 …；Delegation 按 route，算 7 天，没有用量时不出 | UX-VS-05 | 已定（owner 2026-12-24）、已实现 |
 | Routes 列表 | 对齐的几列：名字和什么时候用、模型头像加模型和 effort、7 天的小柱子和数字。取代箭头加带框的模型 chip。「Change with agent」是列表的最后一行 | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
-| Workflows 的图 | 最上面是总数，每个 workflow 一条上次结果颜色的条，下面写名字和 Done / Failed / Stopped / Not run；多于 8 个时最后一格写「+N」。列表里步骤是一行：头像加步骤名，中间 ›，轮到你是菱形，运行时才选 runtime 的仍是空圈。取代带框的步骤条 | UX-VS-05、UX-AG-05 | 已定（owner 2026-12-24）、已实现 |
+| Workflows 的列表 | 最上面没有图，也不写上次跑得怎样：列表、点开的详情和它的步骤图都不写 Done / Failed，也没有 Open run。步骤是一行：头像加步骤名，中间 ›，轮到你是菱形，运行时才选 runtime 的仍是空圈。取代 2026-12-24 最上面每个 workflow 一条上次结果颜色的条 | UX-VS-05、UX-AG-05 | 已定（owner 2026-12-31「没必要显示最近的Workflow成功失败」）、已实现 |
 | Appearance 的图 | Dim strength 旁边两块小 pane，第二块跟着数值变暗（和真的变暗同一个算法）；Pane width mode 从下拉改成三张图的单选组，选中的有 2px `--term-fg` 框，方向键能选，单页模式下不能用 | UX-VS-01 | 已定（owner 2026-12-24）、已实现 |
 | 不加图的地方 | New chats、Permission mode、Each job runs in、Notify me、Open links in、Machines、Trash、Archived、Time 的总计、Density | UX-VS-01 | 已定（owner 2026-12-24），不做 |
 
@@ -1123,6 +1144,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 任务做的东西怎么显示 | 任务页：最新的一个是大图，其余一行一个带缩略图，另外的多于 3 个时收成 `N more`；打开后用 `‹ 2 / 3 ›` 换下一个。对话里的任务卡最下面列名字，最多 3 个，再多就 `+N`（mock `mocks/bots-task-artifacts/`，A） | UX-PD-01 | 已定（owner 2026-12-28）、已实现（`MadeRow.tsx`、`TaskCard.tsx`） |
 | 项目多了，Where 怎么选 | Every project 和最近用的 4 个直接点，选中的别的也各占一格；其余和文件夹在 `N more` 里搜，可以连着选几个。New Bot 和 Bot 的一页是同一个（mock `mocks/bots-where/`，C） | UX-IA-06、UX-PD-01 | 已定（owner 2026-12-26）、已实现（`BotPlaces.tsx`） |
 | 别的机器上的 Bot 怎么用 | 不在机器之间复制：一个 Bot 只在一台机器上，窗口连着的每台机器的 Bot 都能看、能聊、能答。左栏按机器分组，Needs you 合在最上面；断线的机器组名右边写 Offline，输入框换成一行「Build box is offline」和 Reconnect；New Bot 用 Runs on 选机器（mock `mocks/bots-remote/`，A） | UX-IA-11、UX-ST-01 | 已定（owner 2026-12-26）、已实现（`WorkSidebar.tsx`、`botMachines.ts`） |
+| Bot 的 Settings 和 New Bot 长什么样 | 脸 96px 居中，点脸才在下面展开选脸，再下面是名字和它看什么；Where、Model、Permissions、Memory 是同一块灰底上的行，Where 点右边的值，在行下面展开，没有铅笔和 Done；Archive 单独一块，按钮在右边。New Bot 是同一种样子（mock `mocks/bot-settings-v2/`，B） | UX-VS-02、UX-VS-07 | 已定（owner 2026-12-31）、已实现（`BotPage.tsx`、`NewBot.tsx`） |
 
 2026-12-22 owner 看完整个界面和交互的 Review（`mocks/ui-review-1222/`，34 处 Before / After）后逐项定了下表，其余 28 处照 After 改：
 
@@ -1136,7 +1158,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 最后一轮折成「Talked with …」时，Explore further 的开关放哪 | 折叠行下面单独一行，文字和右边的 ⌄ 接在页脚那一列上；折叠行的气泡和时间行的图标一样大（14px）。那一轮用 show_to_user 发出的回复自己带时间行时，开关仍在时间行 | UX-VS-02 | 已定（owner 2026-12-23）、已实现 |
 | 14px 和 16px 图标怎么分 | 「⋯」和手机列表行尾的 › 用 14px；Page 标题旁的「⋯」跟设置图标一起用 16px，手机 Workspaces 卡片的「⋯」仍是 20px；大图查看器的关闭和工具栏都用 16px。回复下方的折叠行和后台命令行跟时间行的图标一样大：桌面 14px、触屏 16px，中线相同；后台命令行的 › 和对话里其他可展开的行用同一个画法（`TurningChevronRightIcon`）。发送按钮不跟这一列对齐：它在输入框里离右边和下边一样远 | UX-VS-02 | 已定（owner 2026-12-23）、已实现 |
 | 打开对话后光标放哪 | 直接进输入框；有问题或审批在等时、键盘走到侧栏行时、手机上和 Michi 面板里都不动焦点 | UX-IN-04 | 已定（owner 2026-12-22）、已实现 · `5d2fc5806` |
-| agent 列出的步骤怎么显示 | 一张卡片代替零散的工具行，步骤在卡片里原地展开，不另开 pane；开始前的调用收成第一行「Ran N commands」。做完折成一行，有步骤卡住时不折、黄字写在等什么。小活不列步骤，由 agent 判断。Settings › Experimental 的开关，默认关 | UX-PD-01、UX-AG-02 | 已定（owner 2026-12-23）、已实现（`StepsCard.tsx`，[状态页](../features/steps-card.md)） |
+| agent 列出的步骤怎么显示 | 一张卡片代替零散的工具行，步骤在卡片里原地展开，不另开 pane；开始前的调用收成第一行「Ran N commands」。做完折成一行，有步骤卡住（blocked）时不折：灰色实心点，第二行灰字写在等什么，因为多半不是等你；黄色只给真的等你批准的那一步（取代「黄字写在等什么」）。小活不列步骤，由 agent 判断。Settings › Experimental 的开关，默认关 | UX-PD-01、UX-AG-02 | 已定（owner 2026-12-23，卡住的步骤 2027-01-01）、已实现（`StepsCard.tsx`，[状态页](../features/steps-card.md)） |
 
 ## 5. 设计评审清单
 

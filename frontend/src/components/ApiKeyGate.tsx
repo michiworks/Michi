@@ -315,7 +315,6 @@ export default function ApiKeyGate() {
             justifyContent: 'space-between',
             gap: 12,
             padding: '12px 20px',
-            borderTop: '1px solid var(--term-line)',
             flexShrink: 0,
           }}
         >
@@ -343,8 +342,8 @@ export default function ApiKeyGate() {
   );
 }
 
-/** A field's label is a small heading (index.css .t-small-heading) in the mono face. */
+/** A field's label is a small heading (index.css .t-small-heading). */
 const FIELD_LABEL: React.CSSProperties = {
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--fs-xs)',
+  fontFamily: 'var(--ui-font)',
+  fontSize: 'var(--fs-md)',
 };

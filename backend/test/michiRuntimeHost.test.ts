@@ -129,9 +129,9 @@ describe('prompt', () => {
       assert.equal(assistantPolicy.isCompanionProfile(profile), false, JSON.stringify(profile));
     }
     // Claude and Codex: the stable system prompt; Kiro: the first message's preamble.
-    assert.equal(prompt.stableSystemPrompt('sentinel', false, false, true, checkin),
+    assert.equal(prompt.stableSystemPrompt(chat, 'sentinel', false, false, true, checkin),
       preamble.buildStableSystemPrompt('sentinel', false, false, 'companion', []));
-    assert.equal(prompt.stableSystemPrompt('sentinel', false, false, true, assistantPolicy.assistantToolProfile('main')),
+    assert.equal(prompt.stableSystemPrompt(chat, 'sentinel', false, false, true, assistantPolicy.assistantToolProfile('main')),
       preamble.buildStableSystemPrompt('sentinel', false, false, 'assistant', []));
     assert.equal(prompt.preamble({ cwd: '/w', enableFollowUps: false, toolProfile: checkin }),
       preamble.buildPreamble({ cwd: '/w', enableFollowUps: false, artifactTools: [], toolCapabilities: 'companion' }));
@@ -141,10 +141,18 @@ describe('prompt', () => {
 
   it('stableSystemPrompt matches the direct calls byte for byte', () => {
     // ClaudeSessionManager.ts:232-233 and CodexRuntime.ts:662.
-    assert.equal(prompt.stableSystemPrompt('sentinel', true, false, true), preamble.buildStableSystemPrompt('sentinel', true, false, 'assistant'));
-    assert.equal(prompt.stableSystemPrompt('sentinel', true, true), preamble.buildStableSystemPrompt('sentinel', true, true));
-    assert.equal(prompt.stableSystemPrompt('sentinel-followups-tool-overview', false, false, false), preamble.buildStableSystemPrompt('sentinel-followups-tool-overview', false, false, 'michi'));
-    assert.equal(prompt.stableSystemPrompt(), preamble.buildStableSystemPrompt());
+    assert.equal(prompt.stableSystemPrompt(chat, 'sentinel', true, false, true), preamble.buildStableSystemPrompt('sentinel', true, false, 'assistant'));
+    assert.equal(prompt.stableSystemPrompt(chat, 'sentinel', true, true), preamble.buildStableSystemPrompt('sentinel', true, true));
+    assert.equal(prompt.stableSystemPrompt(chat, 'sentinel-followups-tool-overview', false, false, false), preamble.buildStableSystemPrompt('sentinel-followups-tool-overview', false, false, 'michi'));
+    assert.equal(prompt.stableSystemPrompt(null), preamble.buildStableSystemPrompt());
+  });
+
+  it('gives a Run the worker prompt, whatever the adapter asks for, over a chat\'s own', () => {
+    for (const text of [prompt.stableSystemPrompt(run, 'sentinel', true, true), preamble.buildPreamble({ cwd: '/w', enableFollowUps: true, owner: run })]) {
+      assert.match(text, /^You are the worker of a Michi Agent Run/);
+      assert.doesNotMatch(text, /\[(?:TITLE|FOLLOW-UP|BRANCH-OVERVIEW)[ :]/);
+    }
+    assert.match(prompt.stableSystemPrompt(chat), /\[FOLLOW-UP 1\/3:/);
   });
 
   it('turnSuffix carries the Kiro and Crew protocol text', () => {

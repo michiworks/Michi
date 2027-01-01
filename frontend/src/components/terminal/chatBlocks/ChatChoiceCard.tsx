@@ -92,7 +92,7 @@ function ChoiceContents({ kind, block, question, options, multi, preset, host, a
       const value = answer.answer?.value;
       return (
         <CardRoot answer={answer} labelledBy={titleId}>
-          <CardHead waiting title={title} titleId={titleId} />
+          <CardHead waiting unsent title={title} titleId={titleId} />
           <CardBody>
             <PickedBox>
               {placesOf(value).map((i) => <PickedItem key={i} label={views[i].label} description={views[i].description} />)}

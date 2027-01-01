@@ -18,7 +18,7 @@ export async function applyChatModelChange(change: { key: 'chat.model' | 'chat.r
   try {
     const node = getNode(nodeId);
     if (!node || !userSentRunningTurn(nodeId)) return { key: change.key, status: 'unavailable' };
-    if (node.bot_id) return { key: change.key, status: 'refused', code: 'bot_settings', error: 'Change it in Bot settings' };
+    if (node.bot_id) return { key: change.key, status: 'refused', code: 'bot_settings', error: 'This is a Bot’s conversation: change its model with edit_bot' };
     const selection = chatModelSelection(node, userId);
     const previous = change.key === 'chat.model' ? selection.modelId : selection.reasoning;
     if (change.expected !== String(previous) || pendingChatModel(node)?.source === 'user') {

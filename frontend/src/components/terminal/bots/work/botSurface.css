@@ -1,6 +1,7 @@
 /* New Bot and a Bot's own page (BotSurface.tsx): one column that fills its
-   cell, 560px beside a conversation or a phone's screen. Rows and the model
-   chip are Settings' own (Settings.css, delegationSettings.css). */
+   cell, 560px beside a conversation or a phone's screen. Who the Bot is stands
+   in the middle at the top of both; under it rows on grounds, as in Settings,
+   whose rows and model chip these are (Settings.css, delegationSettings.css). */
 .bot-surface-form { display: contents; }
 .bot-surface {
   container: bot-surface / inline-size;
@@ -21,11 +22,13 @@
 .bot-surface__scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .bot-surface__body { box-sizing: border-box; width: 100%; max-width: 552px; margin: 0 auto; padding: 8px 24px 32px; }
 .bot-surface__foot { flex: none; box-sizing: border-box; width: 100%; max-width: 552px; margin: 0 auto; padding: 12px 24px 14px; }
-.bot-surface__section { margin-top: 22px; }
-.bot-surface__section > .t-small-heading { margin: 0 0 8px; line-height: 1.4; }
 .bot-surface__error { margin: 4px 10px 0; color: var(--term-danger-text); font-size: var(--fs-md); font-weight: 400; letter-spacing: normal; line-height: 1.5; }
-.bot-surface__rows { border-top: 1px solid var(--term-line); }
-.bot-surface__rows > .settings-row { min-height: 40px; box-sizing: border-box; padding: 4px 0; }
+.bot-surface__rows { margin-top: 32px; padding: 7px 16px; border-radius: var(--ui-radius); background: var(--ui-ground); }
+.bot-surface__rows > .settings-row { box-sizing: border-box; min-height: 48px; padding: 7px 0; border-top: 0; }
+.bot-surface__rows .settings-row__label { font-size: var(--fs-xl); }
+.bot-surface__rows .settings-row__status { color: var(--term-mid); font-size: var(--fs-xl); }
+.bot-surface__rows select.ui-select { height: 32px; }
+.bot-surface__rows .settings-row__body > .bot-places__row { padding: 2px 0 6px; }
 .bot-surface__rows .settings-row__body > .bot-surface__error { margin: 0 0 6px; }
 
 /* Text edited where it stands: plain until it is pointed at or typed in. Its
@@ -40,20 +43,19 @@
   border: 0;
   border-radius: var(--ui-radius);
   background: none;
-  box-shadow: inset 0 0 0 1px transparent;
   color: inherit;
   font: inherit;
   letter-spacing: inherit;
   text-align: inherit;
   resize: none;
   field-sizing: content;
-  transition: background var(--t-quick) var(--t-ease), box-shadow var(--t-quick) var(--t-ease);
+  transition: background var(--t-quick) var(--t-ease);
 }
 input.bot-field { field-sizing: fixed; }
 @supports not (field-sizing: content) { textarea.bot-field { resize: vertical; } }
 .bot-field::placeholder { color: var(--term-faint); opacity: 1; }
-@media (hover: hover) { .bot-field:hover { background: var(--term-alt); } }
-.bot-field:focus { outline: 2px solid transparent; background: var(--term-alt); box-shadow: inset 0 0 0 1px var(--term-line-s); }
+@media (hover: hover) { .bot-field:hover { background: var(--ui-ground); } }
+.bot-field:focus { outline: 2px solid transparent; background: var(--ui-fill); }
 .bot-field[aria-invalid='true'] { box-shadow: inset 0 0 0 1px var(--term-danger); }
 
 /* ── Faces to pick from ── */
@@ -91,9 +93,9 @@ input.bot-field { field-sizing: fixed; }
   max-width: 100%;
   min-height: 32px;
   padding: 0 11px;
-  border: 1px solid var(--term-line);
+  border: 0;
   border-radius: var(--ui-radius);
-  background: none;
+  background: var(--ui-fill);
   color: var(--term-mid);
   font-family: inherit;
   font-size: var(--fs-md);
@@ -101,12 +103,13 @@ input.bot-field { field-sizing: fixed; }
 }
 .bot-place > svg:not(.bot-face) { flex: none; color: var(--term-muted); }
 .bot-place__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-button.bot-place { cursor: pointer; transition: background var(--t-quick) var(--t-ease), border-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease); }
-@media (hover: hover) { button.bot-place:hover { background: var(--term-hover-bg); } }
-button.bot-place:active { background: var(--term-alt2); }
-.bot-place[aria-pressed='true'] { border-color: transparent; background: var(--term-alt2); color: var(--term-fg); }
+button.bot-place { cursor: pointer; transition: background var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease); }
+@media (hover: hover) { button.bot-place:hover { background: var(--ui-fill-hover); } }
+button.bot-place:active { background: var(--ui-fill-hover); }
+/* Picked stays clear of a hovered neighbour. */
+.bot-place[aria-pressed='true'], button.bot-place[aria-pressed='true'] { background: color-mix(in srgb, var(--term-fg) 24%, transparent); color: var(--term-fg); }
 button.bot-place:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.bot-place[aria-expanded='true'] { background: var(--term-hover-bg); }
+.bot-place[aria-expanded='true'] { background: var(--ui-fill-hover); }
 
 /* The list behind "N more": a menu, or a phone's sheet. Under a page's middle
    it fits on one side of its chip whatever the window's height. */
@@ -130,10 +133,10 @@ button.bot-place:focus-visible { outline: var(--focus-ring); outline-offset: 1px
 
 /* ── New Bot ── */
 .new-bot { display: grid; justify-items: center; gap: 16px; margin: 20px 0 12px; }
+:is(.new-bot__name, .new-bot__charter) > .bot-field { background: var(--ui-fill); }
 .new-bot__name { font-size: var(--fs-5xl); font-weight: 600; line-height: 1.4; letter-spacing: var(--ls-tight); text-align: center; }
-.new-bot__charter { margin-top: 12px; color: var(--term-mid); font-size: var(--fs-xl); line-height: 1.5; text-align: center; }
+.new-bot__charter { margin-top: 8px; color: var(--term-mid); font-size: var(--fs-xl); line-height: 1.5; text-align: center; }
 .new-bot__name ~ .bot-surface__error { text-align: center; }
-.new-bot__name ~ .bot-surface__rows { margin-top: 18px; }
 .bot-surface__foot > .bot-surface__error { margin: 0 0 8px; text-align: center; }
 .ui-btn.new-bot__create { width: 100%; height: 36px; }
 .new-bot__create .ui-busy-label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
@@ -141,7 +144,8 @@ button.bot-place:focus-visible { outline: var(--focus-ring); outline-offset: 1px
 .new-bot__create-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── A Bot's page ── */
-.bot-page__who { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 12px; }
+.bot-page__who { display: grid; justify-items: center; gap: 12px; margin-top: 12px; text-align: center; }
+.bot-page__words { width: 100%; }
 .bot-page__face { display: grid; padding: 0; border: 0; border-radius: var(--ui-radius); background: none; cursor: pointer; transition: background var(--t-quick) var(--t-ease); }
 @media (hover: hover) { .bot-page__face:hover { background: var(--term-alt); } }
 .bot-page__face:active { background: var(--term-alt2); }
@@ -149,9 +153,12 @@ button.bot-place:focus-visible { outline: var(--focus-ring); outline-offset: 1px
 .bot-page__name { font-size: var(--fs-4xl); font-weight: 600; line-height: 1.4; letter-spacing: var(--ls-tight); }
 .bot-page__name[data-fixed] { margin: 0; padding: 4px 10px; }
 .bot-page__charter { color: var(--term-mid); font-size: var(--fs-xl); line-height: 1.5; }
-.bot-page__faces { display: grid; justify-content: start; margin: 10px 0 0 -6px; }
-.bot-page__faces .bot-faces { justify-items: start; gap: 4px; }
-.bot-page__done { margin-top: 10px; }
+.bot-page__who ~ .bot-surface__error, .bot-page__words .bot-surface__error { text-align: center; }
+/* What the row says, and the way to change it: the places open under it. */
+.bot-page__where { max-width: 100%; min-width: 0; height: 32px; gap: 8px; padding: 0 10px; color: var(--term-fg); font-size: var(--fs-xl); }
+.bot-page__where > svg { flex: none; color: var(--term-muted); }
+.bot-page__where[aria-expanded='true'] { background: var(--ui-fill-hover); }
+.bot-surface__rows > .settings-row:has(.bot-page__where) { grid-template-columns: max-content minmax(0, 1fr); }
 /* The topics give way, not the row's name. */
 .bot-surface__rows > .settings-row:has(.bot-page__topics) { grid-template-columns: max-content minmax(0, 1fr); }
 .bot-surface__rows .settings-row__status:has(> .bot-page__topics) { min-width: 0; }

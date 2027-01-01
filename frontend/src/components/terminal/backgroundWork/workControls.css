@@ -26,13 +26,13 @@
   color: var(--term-fg);
 }
 
-/* The workflow pane's bordered buttons: its changes and its save row. */
+/* The workflow pane's filled buttons: its changes and its save row. */
 .workflow-card-btn {
   height: 24px;
   padding: 0 10px;
-  border: 1px solid var(--term-line-s);
+  border: 0;
   border-radius: var(--ui-radius);
-  background: transparent;
+  background: var(--ui-fill);
   color: var(--term-mid);
   font-family: var(--ui-font);
   font-size: var(--fs-md);
@@ -41,23 +41,22 @@
   transition: background var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
 }
 .workflow-card-btn[data-variant='primary'] {
-  border-color: var(--term-select);
   background: color-mix(in srgb, var(--term-select) 20%, transparent);
   color: var(--term-fg);
   font-weight: 600;
 }
 .workflow-card-btn[data-variant='reject'] {
-  border-color: transparent;
+  background: transparent;
   color: var(--term-muted);
 }
 @media (hover: hover) {
   .workflow-card-btn:hover:not(:disabled, [aria-disabled="true"]) {
-    background: var(--term-hover-bg, var(--term-alt));
+    background: var(--ui-fill-hover);
     color: var(--term-fg);
   }
 }
 .workflow-card-btn:not(:disabled, [aria-disabled="true"]):active {
-  background: var(--term-hover-bg, var(--term-alt));
+  background: var(--ui-fill-hover);
 }
 /* While a command is in flight they are disabled; the one pressed keeps its "…" label at full strength. */
 .workflow-card-btn:disabled,

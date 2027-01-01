@@ -474,7 +474,7 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
           meta={ageOf(head, now)}
           status={(
             <span className="run-chip" style={{ color: WORKFLOW_NEEDS_YOU_CHIP.color, background: WORKFLOW_NEEDS_YOU_CHIP.fill }}>
-              <span aria-hidden className="term-dot-i" />{WORKFLOW_NEEDS_YOU_CHIP.label}
+              {WORKFLOW_NEEDS_YOU_CHIP.label}
             </span>
           )}
           cardId={id}

@@ -14,7 +14,7 @@
 /* No top border: the content column's hairline already runs along the top edge. */
 .meta-chat-panel[data-form='dock'] {
   position: relative; flex: 1 1 0;
-  border-left: 1px solid var(--term-line);
+  border-left: 1px solid var(--term-pane-line);
 }
 
 .meta-chat-panel__suggestions {
@@ -26,8 +26,8 @@
 
 .meta-chat-panel__target {
   display: inline-flex; align-items: center; gap: 4px; margin: 8px 12px 0; padding: 2px 2px 2px 7px;
-  border: 1px solid var(--term-line); border-radius: var(--ui-radius-sm);
-  background: transparent;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-fill);
   color: var(--term-mid); font-size: var(--fs-sm);
 }
 .meta-chat-panel__target button {
