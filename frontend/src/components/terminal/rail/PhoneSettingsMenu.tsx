@@ -4,7 +4,6 @@ import { useChatProjects } from '../../../state/chatStore';
 import { usePrefs } from '../../../state/prefs';
 import { useCompanionName } from '../../../state/companion/companionName';
 import { useBackendConnections } from '../../../state/useBackendConnections';
-import { useWorkflowsSettingsShown } from '../../../state/workflowScriptsAvailability';
 import { useAuthSession } from '../../../services/auth';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { modelDisplayLabel } from '../../../lib/modelLabel';
@@ -106,14 +105,12 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, memor
   rowRef: (id: string, button: HTMLButtonElement | null) => void;
 }) {
   const { prefs } = usePrefs();
-  const customAgents = useChatProjects().agentStatus?.customAgentsEnabled === true;
-  const scriptWorkflows = useWorkflowsSettingsShown();
   const user = useAuthSession()?.user;
   const runtime = useRuntimeSummary();
   const machines = useMachinesSummary();
   const appearance = useAppearanceSummary();
   const skills = useLibrarySkillCount();
-  const shown = shownSettingsPages({ app: false, customAgents, scriptWorkflows });
+  const shown = shownSettingsPages({ app: false });
   const values: Partial<Record<SettingsPage, Partial<PhoneRowProps>>> = {
     runtime: { value: runtime },
     companion: metaAgentAlert ? { value: 'Needs attention', tone: 'error', status: 'needs attention' } : {},

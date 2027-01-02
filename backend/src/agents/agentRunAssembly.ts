@@ -312,7 +312,7 @@ export class FileSystemRunCleaner implements AgentRunResourceCleaner {
   }
 }
 
-const AGENT_RUNS_OFF = 'Agent Runs are off. Turn them on in Settings › Experimental.';
+const AGENT_RUNS_OFF = 'Agent Runs are off. Turn on Use agents in Settings › Agents.';
 
 export class AgentRunAssembly {
   readonly repository: AgentRunsRepository;
@@ -463,7 +463,7 @@ export class AgentRunAssembly {
   }
 
   /**
-   * Settings › Experimental changed the switch. On: start as at boot (recover
+   * Settings › Agents changed the switch. On: start as at boot (recover
    * the Runs left queued), then admit spawns. Off: admit nothing new; the
    * tools refuse every call (toolInvokerForSession, createToolInvoker), and
    * Runs already going finish or can be cancelled from their pane.

@@ -114,7 +114,7 @@ interface QueueItem {
 /** A peer approval as the queue holds it: the machine asked, what it asks, and the first message. */
 function peerItem(peer: PeerApprovalWait): QueueItem {
   const { approval } = peer;
-  const action = approval.kind === 'agent_run' ? 'Start an Agent Run'
+  const action = approval.kind === 'agent_run' ? 'Start an agent'
     : approval.kind === 'scheduled_job' ? 'Create a scheduled job' : 'Start a thread';
   const detail = [approval.lead, approval.text].filter(Boolean).join(' · ');
   return {

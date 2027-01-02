@@ -171,7 +171,7 @@ describe('AskUserNotice', () => {
   });
 
   it.each([
-    { kind: 'agent_run' as const, title: 'Start an Agent Run in michi-dev', traits: ['Writes in its own worktree', 'Kiro'], lead: undefined, text: 'Run the soak test r4.' },
+    { kind: 'agent_run' as const, title: 'Start an agent in michi-dev', traits: ['Writes in its own worktree', 'Kiro'], lead: undefined, text: 'Run the soak test r4.' },
     { kind: 'scheduled_job' as const, title: 'Create a scheduled job in michi-dev', traits: ['Trust', 'Notify'], lead: 'Every day at 9:00', text: 'Check the build and post failures.' },
   ])('asks to create $kind using its actual details and a primary Allow once', async ({ kind, title, traits, lead, text }) => {
     withNodes({});

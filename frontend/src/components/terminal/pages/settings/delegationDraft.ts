@@ -5,7 +5,7 @@ import {
 import { minutes, taskClassLabel } from '../../delegation/delegationPresentation';
 
 /**
- * Settings › Delegation's draft: a policy as the page edits it, one route per
+ * Settings › Agents's draft: a policy as the page edits it, one route per
  * rule with its own runtime and model. Saving turns the routes back into
  * rules and profiles: a route keeps the profile it was read with while that
  * profile is unchanged, routes with the same runtime and model share one, and
@@ -194,7 +194,7 @@ export function draftProblems(draft: Draft): string[] {
 
 /** Limits: what each holds, and the choices its select offers besides No limit. */
 export const LIMITS: ReadonlyArray<{ key: LimitKey; label: string; description?: string; presets: readonly number[]; format: (value: number) => string }> = [
-  { key: 'maxConcurrentPerChat', label: 'Runs at once', description: 'Per chat', presets: [1, 2, 3, 4, 6, 8, 12, 16].filter((n) => n <= L.maxConcurrentPerChat), format: String },
+  { key: 'maxConcurrentPerChat', label: 'Agents at once', description: 'Per chat', presets: [1, 2, 3, 4, 6, 8, 12, 16].filter((n) => n <= L.maxConcurrentPerChat), format: String },
   { key: 'maxWallTimeMs', label: 'Time per run', presets: [5, 10, 20, 30, 60, 120, 240].map((m) => m * 60_000), format: (ms) => `${minutes(ms)} min` },
   { key: 'maxAttempts', label: 'Attempts per run', presets: [1, 2, 3, 5, 8].filter((n) => n <= L.maxAttempts), format: String },
   { key: 'maxTokens', label: 'Tokens per run', presets: [100_000, 200_000, 400_000, 1_000_000, 2_000_000, 5_000_000], format: compactTokens },

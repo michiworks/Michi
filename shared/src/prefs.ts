@@ -35,11 +35,10 @@ export const SERVER_PREF_KEYS = [
   // phone shows them open. The agent still writes three.
   'followUpCount',
   'expandFollowUpsOnPhone',
-  // Settings › Experimental: whether chats may hand work to Agent Runs (Custom Agents, delegation policies).
+  // Settings › Agents › Use agents: whether chats may hand work to Agent Runs (Custom Agents, delegation
+  // policies) and run workflows (shared/src/workflowScript.ts); and Ask before multi-step work.
+  // Only the UI changes them (backend/src/routes/middleware/uiToken.ts).
   'enableAgentRuns',
-  // Settings › Experimental: script workflows (shared/src/workflowScript.ts); on only while enableAgentRuns is.
-  // Only the UI changes it (backend/src/routes/middleware/uiToken.ts).
-  'enableScriptWorkflows',
   'workflowsNeedApproval',
   // Whether Michi reads a new revision of a CR waiting on the user's review by itself, only what changed
   // since its last read (backend/src/services/review/read/autoRead.ts). Off turns running reads off too.
@@ -100,7 +99,6 @@ export const SERVER_PREF_SYNC = {
   followUpCount: 'shared',
   expandFollowUpsOnPhone: 'shared',
   enableAgentRuns: 'local',
-  enableScriptWorkflows: 'local',
   workflowsNeedApproval: 'local',
   reviewAutoRead: 'local',
   userInstructions: 'shared',
@@ -140,8 +138,7 @@ export const SERVER_PREF_AGENT = {
   enableFollowUps: 'free',
   followUpCount: 'free',
   expandFollowUpsOnPhone: 'free',
-  enableAgentRuns: 'card',
-  enableScriptWorkflows: 'ui',
+  enableAgentRuns: 'ui',
   workflowsNeedApproval: 'ui',
   reviewAutoRead: 'card',
   userInstructions: 'tool',
@@ -300,7 +297,6 @@ export const SERVER_PREF_DEFAULTS = {
   followUpCount: 3,
   expandFollowUpsOnPhone: false,
   enableAgentRuns: false,
-  enableScriptWorkflows: false,
   workflowsNeedApproval: false,
   reviewAutoRead: false,
   userInstructions: '',

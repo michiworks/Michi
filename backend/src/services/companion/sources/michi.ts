@@ -383,7 +383,7 @@ function readPeer(state: Record<string, unknown>): PeerState | null {
 function draftPeer(objectKey: string, state: PeerState, now: number): ItemDraft {
   return {
     source: SOURCE, subtype: 'michi_waiting', itemKey: objectKey, version: state.approvalId, bucket: 'needs_you', severity: 'digest',
-    title: oneLine(`${state.operation === 'start_run' ? 'Start an Agent Run' : state.operation === 'create_scheduled_job' ? 'Create a scheduled job' : 'Start a thread'} in ${state.workspaceName}`, TITLE_MAX),
+    title: oneLine(`${state.operation === 'start_run' ? 'Start an agent' : state.operation === 'create_scheduled_job' ? 'Create a scheduled job' : 'Start a thread'} in ${state.workspaceName}`, TITLE_MAX),
     summary: oneLine(`Waiting for your approval: From ${state.fromMachine}${state.fromTitle ? ` · “${state.fromTitle}”` : ''}`, SUMMARY_MAX),
     target: null,
     facts: { peerApproval: state.approvalId, workspaceId: state.workspaceId, workspace: state.workspaceName, wait: 'approval', waitingSince: state.at },

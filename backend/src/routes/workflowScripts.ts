@@ -35,7 +35,7 @@ import { workflowRunOwner } from './workflowRunScope';
 
 /**
  * Script workflow templates (services/workflows/library.ts) and the user's
- * trust of them (services/workflows/trust.ts), for Settings › Workflows, the
+ * trust of them (services/workflows/trust.ts), for Settings › Skills, the
  * save row of a finished run and the plan card:
  *
  *   GET    /workflows[?workspaceId]                 every source's templates, with trust
@@ -47,7 +47,7 @@ import { workflowRunOwner } from './workflowRunScope';
  *   POST   /workflows/trust  {workspaceId?, source, name, sha256}   trusts that version
  *   DELETE /workflows/trust/:id                     revokes a trust
  *
- * Every route answers 404 while Settings › Experimental › Workflows is off.
+ * Every route answers 404 while Settings › Agents › Use agents is off.
  * The writes accept only Michi's UI (middleware/uiToken.ts): a trusted
  * recipe runs without a plan card, so an agent's shell must not be able to
  * write or trust one. A workspace must be the caller's own, and the repo

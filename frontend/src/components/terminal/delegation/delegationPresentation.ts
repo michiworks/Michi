@@ -4,7 +4,7 @@ import type {
 } from '../../../services/api/delegationPolicies';
 import { BranchIcon, EyeIcon, FolderIcon, LaptopIcon } from '../icons';
 
-/** A delegation policy in words, for its confirmation card and Settings › Delegation. */
+/** A delegation policy in words, for its confirmation card and Settings › Agents. */
 
 export const SCOPE_LABEL: Record<DelegationScope, string> = { user: 'Your defaults', workspace: 'This workspace', chat: 'This chat' };
 

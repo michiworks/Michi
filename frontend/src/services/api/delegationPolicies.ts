@@ -233,7 +233,7 @@ export async function fetchDelegationUsage(connectionId: string, ref: Delegation
   return parseUsage(await jsonResponse(response, 'fetchDelegationUsage'), 'fetchDelegationUsage');
 }
 
-/** What Settings › Delegation shows for a scope; usage is null where the backend can't say. */
+/** What Settings › Agents shows for a scope; usage is null where the backend can't say. */
 export interface DelegationViewV1 {
   saved: DelegationPolicyV1 | null;
   usage: DelegationUsageV1 | null;

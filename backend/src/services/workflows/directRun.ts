@@ -6,8 +6,8 @@
  *
  * It starts at once unless one of these holds:
  *
- * 1. approval is required (Settings › Experimental › Workflows need
- *    approval, or the chat is in Ask mode): then the rules before
+ * 1. approval is required (Settings › Agents › Ask before
+ *    multi-step work, or the chat is in Ask mode): then the rules before
  *    2026-12-21 apply, so a script that is no saved recipe and a built-in
  *    recipe wait, and only a recipe the user trusted starts at once;
  * 2. a repo template (.michi/workflows, a file that came with the repo) is
@@ -79,7 +79,7 @@ const ORIGIN_WHY: Record<Exclude<WorkflowTurnOrigin['kind'], 'user'>, string> = 
 
 const APPROVAL_WHY: Record<NonNullable<DirectRunInput['approvalReason']>, string> = {
   ask: 'This chat is in Ask mode, so the workflow waits for Start.',
-  setting: 'Settings › Experimental › Workflows need approval is on, so the workflow waits for Start.',
+  setting: 'Settings › Agents › Ask before multi-step work is on, so the workflow waits for Start.',
 };
 
 function tokensText(tokens: number): string {
@@ -204,8 +204,8 @@ function nestedWhy(recipe: string, nested: DirectRunInput['nested'], requireAppr
     if (requireApproval && found.source === 'builtin') return `${recipe} runs built-in /${name}, whose models you have not picked, so it waits for Start.`;
     if (!found.trusted && (requireApproval || found.source === 'repo')) {
       return found.changed
-        ? `${recipe} runs /${name}, which changed since you trusted it, so it waits for Start. Review the change in Settings › Workflows.`
-        : `${recipe} runs /${name}, which is not trusted yet, so it waits for Start. Trust it in Settings › Workflows to run ${recipe} straight away.`;
+        ? `${recipe} runs /${name}, which changed since you trusted it, so it waits for Start. Review the change in Settings › Skills.`
+        : `${recipe} runs /${name}, which is not trusted yet, so it waits for Start. Trust it in Settings › Skills to run ${recipe} straight away.`;
     }
   }
   return null;
@@ -222,8 +222,8 @@ export function directRunDecision(input: DirectRunInput): DirectRunDecision {
   }
   if (recipe && !recipe.trusted && (requireApproval || recipe.source === 'repo')) {
     return card(recipe.changed
-      ? `/${recipe.name} changed since you trusted it, so it waits for Start. Review the change in Settings › Workflows.`
-      : `/${recipe.name} is not trusted yet, so it waits for Start. Trust it in Settings › Workflows to run it straight away.`);
+      ? `/${recipe.name} changed since you trusted it, so it waits for Start. Review the change in Settings › Skills.`
+      : `/${recipe.name} is not trusted yet, so it waits for Start. Trust it in Settings › Skills to run it straight away.`);
   }
   const nested = nestedWhy(recipe ? `/${recipe.name}` : 'This workflow', input.nested, requireApproval);
   if (nested) return card(nested);

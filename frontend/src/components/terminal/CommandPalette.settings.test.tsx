@@ -22,14 +22,16 @@ vi.mock('../../state/chatStore', () => ({
 // The two sets a conversation row's state reads, as the sidebar's rows do: none here.
 vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set<string>() }));
 vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
+const prefs = vi.hoisted(() => ({ enableAgentRuns: false }));
 vi.mock('../../state/prefs', () => ({
-  usePrefsContext: () => null, usePrefs: () => ({ prefs: {}, setPref: vi.fn() }) }));
+  usePrefsContext: () => null, usePrefs: () => ({ prefs, setPref: vi.fn() }) }));
 vi.mock('../../state/useNodeSearch', () => ({ useNodeSearch: () => ({ nodes: [], totalNodes: 0, status: 'ready' }) }));
 
 const requests: unknown[] = [];
 const onRequest = (event: Event) => requests.push((event as CustomEvent).detail);
 
 beforeEach(() => {
+  prefs.enableAgentRuns = false;
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   requests.length = 0;
   window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, onRequest);
@@ -56,6 +58,24 @@ describe('CommandPalette — settings', () => {
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(requests).toEqual([{ section: 'appearance', setting: 'Palette' }]);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('always finds the switch for agents, and what it turns on only while it is on', () => {
+    const find = (words: string) => {
+      const { unmount } = render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
+      fireEvent.change(input(), { target: { value: words } });
+      const rows = settingRows().map(rowText);
+      unmount();
+      return rows;
+    };
+    expect(find('agent runs')).toContainEqual(['Use agents', 'Agents']);
+    expect(find('trust')).not.toContainEqual(['Workflows', 'Skills']);
+    prefs.enableAgentRuns = true;
+    expect(find('trust')).toContainEqual(['Workflows', 'Skills']);
+    render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.change(input(), { target: { value: 'revoke' } });
+    fireEvent.click(settingRows()[0]);
+    expect(requests).toEqual([{ section: 'skills', setting: 'Workflows' }]);
   });
 
   it('lists a few, names first, after Workspaces and before Chats', () => {

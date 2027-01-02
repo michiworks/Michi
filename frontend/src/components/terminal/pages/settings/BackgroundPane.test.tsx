@@ -53,11 +53,11 @@ describe('scheduled job defaults', () => {
     expect((screen.getByRole('radio', { name: 'New thread each run' }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it('saves the Agent Runs choice and keeps a failed save under its own row', async () => {
+  it('saves the choice for Agents in scheduled runs and keeps a failed save under its own row', async () => {
     render(<BackgroundPane />);
     const off = await screen.findByRole('radio', { name: 'Off' });
     expect(off).toHaveProperty('checked', true);
-    const ask = screen.getByRole('radio', { name: 'Ask each time' });
+    const ask = within(screen.getByRole('radiogroup', { name: 'Agents in scheduled runs' })).getByRole('radio', { name: 'Ask each time' });
     api.save.mockResolvedValueOnce({ sessionMode: 'persistent', requireCreateApproval: false, agentRuns: 'ask' });
     fireEvent.click(ask);
     expect(api.save).toHaveBeenLastCalledWith({ agentRuns: 'ask' });

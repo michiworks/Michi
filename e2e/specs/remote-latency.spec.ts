@@ -40,7 +40,7 @@ test('Settings pages opened again show what they read last time at once', async 
     localStorage.setItem('michi:migrated', '1');
   });
   await installMockApi(page, {
-    workspaces: [WORKSPACE], skills: [SKILL], custom,
+    workspaces: [WORKSPACE], skills: [SKILL], prefs: { enableAgentRuns: true }, custom,
     latency: { ms: LATENCY_MS, match: /^\/(skills|delegation-policies-view)(\/|$)/ },
   });
   await page.goto('/');
@@ -52,12 +52,12 @@ test('Settings pages opened again show what they read last time at once', async 
 
   await open('Skills');
   await expect(skill).toBeVisible(cold);
-  await open('Delegation');
+  await open('Agents');
   await expect(route).toBeVisible(cold);
 
   await open('Skills');
   await expect(skill).toBeVisible(AT_ONCE);
-  await open('Delegation');
+  await open('Agents');
   await expect(route).toBeVisible(AT_ONCE);
   await expect(settings.getByRole('status', { name: 'Loading' })).toHaveCount(0);
 });

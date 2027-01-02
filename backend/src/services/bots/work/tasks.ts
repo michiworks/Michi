@@ -199,6 +199,12 @@ export const workTasks: WorkTaskService = {
   change(owner, taskId, change, turnId) {
     return runInTransaction(() => {
       const all = tasksOf(owner), task = requireTask(owner, taskId, all); openTask(task);
+      if (change.title !== undefined) {
+        text(change.title, 'title', WORK_LIMITS.title, true);
+        updateTask(owner, taskId, { title: change.title });
+        // Its conversation was named after it, and keeps a name the person gave it.
+        getDb().prepare('UPDATE nodes SET title=? WHERE id=? AND title=?').run(change.title, task.nodeId, task.title);
+      }
       if (change.detail !== undefined) {
         text(change.detail, 'detail', WORK_LIMITS.detail);
         if (change.detail !== task.detail) updateTask(owner, taskId, { detail: change.detail, detail_was: task.detailWas ?? task.detail });

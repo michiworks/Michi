@@ -13,7 +13,7 @@
  * inputs quoted into its prompt, and the finish delivering one step's answer
  * or writing one answer from the steps' (the chat's own model, as the plan's
  * synthesis was). A preset is not trusted by being converted: the user
- * trusts the file in Settings › Workflows, as any other.
+ * trusts the file in Settings › Skills, as any other.
  *
  * Each preset row converts once (a `meta` row per preset says to which file,
  * or why not), so a file the user deletes stays deleted. A name the personal

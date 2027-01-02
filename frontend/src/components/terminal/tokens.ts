@@ -334,6 +334,35 @@ function bubbleLiftFor(palette: TerminalPalette): string {
   return `rgba(${ink.join(', ')}, ${BUBBLE_LIFT_ALPHA})`;
 }
 
+/** How much text colour a reply's bubble carries, and how much accent the user's (chatBubblesFor). */
+const CHAT_REPLY_TINT = 0.08;
+const CHAT_USER_TINT = 0.24;
+
+/**
+ * The bubbles of a messenger conversation (chatBubbles.css; owner 2027-01-01,
+ * mocks/bubble-lift B): the reply's fill, the user's fill and the accent words
+ * inside them. At 4% and 18% the reply's bubble stood 1.08:1 off Black's pane;
+ * at 10% Bone's and White's muted text in it misses 4.5:1. Gruvbox needs the
+ * user's 24%, or its two bubbles read as one grey. Bone's reply takes its
+ * card's warm ground instead, which a grey fill clashed with. All see-through,
+ * as bubbleLiftFor is, and its accent words lift for these fills alone, so an
+ * ordinary pane's links keep their colour.
+ */
+function chatBubblesFor(palette: TerminalPalette, accent: string): Record<string, string> {
+  const p = PALETTES[palette];
+  const [fg, hue] = [channels(p.fg), channels(accent)];
+  // The pane, and the docked Michi panel, whose ground is a dialog's.
+  const fills = [p.surface, dialogVarsFor(palette)['--term-dialog-surface']].map(channels).flatMap((ground) => [
+    palette === 'bone' ? channels(p.alt) : blend(fg, ground, CHAT_REPLY_TINT),
+    blend(hue, ground, CHAT_USER_TINT),
+  ]);
+  return {
+    '--term-chat-reply-bg': palette === 'bone' ? bubbleLiftFor(palette) : `rgba(${fg.join(', ')}, ${CHAT_REPLY_TINT})`,
+    '--term-chat-user-bg': `rgba(${hue.join(', ')}, ${CHAT_USER_TINT})`,
+    '--term-chat-accent-text': accentTextFor(palette, accent, fills),
+  };
+}
+
 /**
  * Error TEXT colour. On the dark palettes danger reads only 3.1–4.3:1 on
  * bg/surface/alt (Monokai 3.1–3.9, Gruvbox 3.4–4.3) — fine for icons and
@@ -412,13 +441,14 @@ function liftedAccent(p: TerminalTokens, accent: string, grounds: number[][], fl
  * so the accent lifts toward the foreground until it reaches 4.5:1 on every
  * ground accent words sit on: bg, surface, alt, the pale accent fill, and the
  * @ chip's accent tint at rest (12%) and hovered (18%) over bg and surface.
+ * `more` adds grounds of one place (chatBubblesFor).
  */
-function accentTextFor(palette: TerminalPalette, accent: string): string {
+function accentTextFor(palette: TerminalPalette, accent: string, more: number[][] = []): string {
   const p = PALETTES[palette];
   const hue = channels(accent);
   const [bg, surface] = [channels(p.bg), channels(p.surface)];
   const chips = [0.12, 0.18].flatMap((tint) => [blend(hue, bg, tint), blend(hue, surface, tint)]);
-  return liftedAccent(p, accent, [bg, surface, channels(p.alt), channels(p.accentF), ...chips], 4.5);
+  return liftedAccent(p, accent, [bg, surface, channels(p.alt), channels(p.accentF), ...chips, ...more], 4.5);
 }
 
 /**
@@ -589,6 +619,8 @@ export function cssVarsFor(
     // --term-alt, as a see-through ink, so it still sinks with an unfocused
     // pane (bubbleLiftFor).
     '--term-user-bubble-alt': bubbleLiftFor(palette),
+    // A messenger conversation's two bubbles and the accent words in them; see chatBubblesFor.
+    ...chatBubblesFor(palette, accent),
     '--term-fg': p.fg,
     '--term-mid': p.mid,
     '--term-muted': p.muted,

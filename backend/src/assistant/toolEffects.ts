@@ -74,7 +74,7 @@ const ENTRIES: readonly Entry[] = [
   // Multi-model plans: the ready models are a read; a plan runs only from its card, which the user applies.
   ...of('read', 'work', ['list_ready_models']),
   ...of('channel', 'shows', ['propose_multi_model_plan', 'propose_workflow', 'run_workflow']),
-  // Script workflows (Settings › Experimental › Workflows): the template library is a read.
+  // Script workflows (Settings › Agents › Use agents): the template library is a read.
   ...of('read', 'work', ['list_workflows']),
   // The agent's own tools (services/companion/tools.ts).
   ...of('read', 'work', ['companion_items', 'companion_item', 'companion_read']),

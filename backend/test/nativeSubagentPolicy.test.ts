@@ -36,7 +36,7 @@ describe('Claude\'s own subagents under the delegation policy', () => {
   test('the policy tool leaves the built-in subagent mode to Settings', () => {
     const definition = agentRunToolDefinition('propose_delegation_policy', true);
     assert.equal('nativeSubagents' in definition.parameters.object, false);
-    assert.match(definition.description, /Built-in subagent mode and limits are set only in Settings › Delegation/);
+    assert.match(definition.description, /Built-in subagent mode and limits are set only in Settings › Agents/);
   });
 
   test('a chat whose policy says redirect is pointed to spawn_agent with its task classes', () => {

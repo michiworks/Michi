@@ -335,7 +335,7 @@ return await globalThis['ag' + 'ent']('implicit caller')`).replace("taskClass: '
       const { runId } = await service.runTemplate(caller(), { name: 'threads' });
       await service.start(OWNER, runId);
       await until(() => runOf(hub, runId).status === 'failed', 'the dynamic agent call to be refused');
-      assert.match(runOf(hub, runId).statusDetail ?? '', /agent\(\) needs Agent Runs/);
+      assert.match(runOf(hub, runId).statusDetail ?? '', /agent\(\) needs Use agents on/);
       assert.ok(runOf(hub, runId).log.some((entry) => entry.text.includes('features needed by workflow "child" are off')));
       assert.equal(steps.started.length, 0);
       gate.apply({ enableAgentRuns: true });
@@ -348,7 +348,7 @@ return await globalThis['ag' + 'ent']('implicit caller')`).replace("taskClass: '
     }
   });
 
-  test('built-in thread runs can edit, cancel, start, recover and retry with both switches off', async () => {
+  test('built-in thread runs can edit, cancel, start, recover and retry with agents off', async () => {
     const gate = new ScriptWorkflowsFeatureGate();
     const steps = new FakeSteps((call) => call.prompt);
     const script = tiny("return await thread('kiroRev').say('one')").replace("taskClass: 'review'", "runtime: 'kiro', executor: 'thread'");
@@ -386,10 +386,9 @@ return await globalThis['ag' + 'ent']('implicit caller')`).replace("taskClass: '
       await until(() => ended.length === 2, 'the built-in retry');
       assert.deepEqual(ended, ['two', 'two']);
       await assert.rejects(restarted.service.propose(caller(), { script }), { code: 'disabled' });
-      gate.apply({ enableScriptWorkflows: true });
+      gate.apply({ enableAgentRuns: true });
       const proposal = await restarted.service.propose(caller(), { script });
       await restarted.service.cancel(OWNER, proposal.runId);
-      await assert.rejects(restarted.service.propose(caller(), { script: tiny("return await agent('one')") }), { code: 'disabled' });
     } finally {
       await restarted.service.close();
     }

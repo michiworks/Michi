@@ -19,7 +19,7 @@ import {
 export interface DelegationPolicyRouteDeps {
   /** The Agent Runs gate: every route answers 404 while it is off. */
   isEnabled: () => boolean;
-  /** While true (Settings › Experimental › Workflows on), every write needs the UI (middleware/uiToken.ts). */
+  /** While true (Use agents on in Settings › Agents), every write needs the UI (middleware/uiToken.ts). */
   uiOnlyWrites?: () => boolean;
 }
 

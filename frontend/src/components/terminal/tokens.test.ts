@@ -215,6 +215,28 @@ describe.each(Object.entries(PALETTES))('%s palette readability', (name, p) => {
     }
   });
 
+  it('parts a messenger’s two bubbles from the pane and from each other, with muted and accent words at 4.5:1 on them (owner 2027-01-01)', () => {
+    const over = (fill: string, ground: string) => {
+      const [, r, g, b, alpha] = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(fill) ?? [];
+      return [r, g, b].map((ink, i) => Number(ink) * Number(alpha) + parseInt(ground.slice(1 + 2 * i, 3 + 2 * i), 16) * (1 - Number(alpha)));
+    };
+    for (const accent of accents) {
+      const vars = varsFor(accent);
+      const words = stepOf(vars['--term-chat-accent-text'], accent);
+      // A pane, and the docked Michi panel, whose ground is a dialog's.
+      for (const ground of [p.surface, vars['--term-dialog-surface']]) {
+        const reply = over(vars['--term-chat-reply-bg'], ground);
+        const mine = over(vars['--term-chat-user-bg'], ground);
+        expect(contrastRatio(reply, ground)).toBeGreaterThanOrEqual(1.15);
+        expect(contrastRatio(p.muted, reply)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(p.fg, mine), accent).toBeGreaterThanOrEqual(4.5);
+        expect(lowest(accent, words, [reply, mine]), accent).toBeGreaterThanOrEqual(4.5);
+        // As bot-mode-bubbles.spec.ts asks of the painted page.
+        if (accent === p.accent) expect(Math.max(...reply.map((channel, i) => Math.abs(channel - mine[i])))).toBeGreaterThanOrEqual(12);
+      }
+    }
+  });
+
   it('rings keyboard focus at 3:1 on bg, surface and alt: the default accent plain, a hue only the steps it needs', () => {
     expect(varsFor(p.accent)['--focus-ring']).toBe(`2px solid ${p.accent}`);
     const grounds = [p.bg, p.surface, p.alt];
@@ -624,6 +646,16 @@ describe('fields on the dialog glass', () => {
         expect(contrastRatio(p.fg, field)).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(p.mid, field)).toBeGreaterThanOrEqual(4.5);
       }
+    }
+  });
+
+  // pages/Scheduled.css .sched-day: a day on (28% of the accent) or off (--ui-fill), over a ground (--ui-ground).
+  it.each(Object.entries(PALETTES))('keeps a %s week strip\'s letters readable, on and off, with any accent', (name, p) => {
+    for (const accent of [p.accent, ...ACCENT_HUES.map(([hue]) => hue)]) {
+      const vars = cssVarsFor(name as keyof typeof PALETTES, accent);
+      const ground = mixSrgb(p.fg, vars['--term-dialog-surface'], 0.06);
+      expect(contrastRatio(p.fg, mixSrgb(vars['--term-accent'], ground, 0.28))).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(p.mid, mixSrgb(p.fg, ground, 0.1))).toBeGreaterThanOrEqual(4.5);
     }
   });
 });

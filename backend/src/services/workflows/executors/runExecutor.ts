@@ -183,7 +183,7 @@ export class RunExecutor implements WorkflowAgentExecutor {
 
   async run(ctx: WorkflowEffectContext, request: WorkflowAgentRequest): Promise<WorkflowEffectOutcome> {
     const port = this.deps.agentRuns();
-    if (!port) return failed('Agent Runs are off: turn them on in Settings › Experimental');
+    if (!port) return failed('Agent Runs are off: turn on Use agents in Settings › Agents');
     const schema = request.schema === null ? null : checkStepSchema(request.schema);
     if (schema && !schema.ok) return failed(`agent(): ${schema.message}`);
     const { role, run } = ctx;

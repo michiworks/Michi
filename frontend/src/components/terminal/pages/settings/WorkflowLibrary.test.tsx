@@ -1,8 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { WorkflowTemplateShapeV1 } from 'michi-shared';
-import { WorkflowsPane } from './WorkflowsPane';
+import { WorkflowScriptsMissingError, WorkflowScriptsOffError } from '../../../../services/api/workflowScripts';
+import { useWorkflowLibrary, WorkflowDetailLevel, WorkflowGroup, workflowKey } from './WorkflowLibrary';
 import { WorkflowLibraryContext, type WorkflowLibraryEntry, type WorkflowLibrarySource } from '../../workflows/workflowScriptCommands';
+
+const agents = vi.hoisted(() => ({ on: true }));
+vi.mock('../../../../state/workflowScriptsAvailability', () => ({ useWorkflowsSettingsShown: () => agents.on }));
+beforeEach(() => { agents.on = true; });
 
 const FANOUT: WorkflowTemplateShapeV1 = {
   phases: [{ title: 'Split', agents: ['planner'] }, { title: 'Review', agents: ['reviewer'] }, { title: 'Merge', agents: ['editor'] }],
@@ -41,25 +47,35 @@ function source(patch: Partial<WorkflowLibrarySource> = {}) {
   };
 }
 
-function renderPane(library: WorkflowLibrarySource | null) {
+/** The list and the level it opens, as Settings › Skills puts them on its page. */
+function Library({ query = '' }: { query?: string }) {
+  const library = useWorkflowLibrary(expect.getState().currentTestName!, 'local');
+  const [open, setOpen] = useState<string | null>(null);
+  if (!library) return <p>No workflows here</p>;
+  const entry = library.entries?.find((item) => workflowKey(item) === open);
+  return entry ? <WorkflowDetailLevel entry={entry} library={library} onBack={() => setOpen(null)} />
+    : <WorkflowGroup library={library} query={query} onOpen={(item) => setOpen(workflowKey(item))} />;
+}
+
+function renderPane(library: WorkflowLibrarySource | null, query?: string) {
   return render(
     <WorkflowLibraryContext.Provider value={library}>
-      <WorkflowsPane workspaceId={expect.getState().currentTestName!} />
+      <Library query={query} />
     </WorkflowLibraryContext.Provider>,
   );
 }
 
 async function card(name: string, at = 0) {
-  const cards = (await screen.findAllByTestId('workflow-library-entry')).filter((item) => item.querySelector('.wf-lib-name')?.textContent === name);
+  const cards = (await screen.findAllByTestId('workflow-library-entry')).filter((item) => item.querySelector('.settings-history__title')?.textContent === `/${name}`);
   return cards[at];
 }
 
 async function openDetail(name: string) {
-  fireEvent.click(within(await card(name)).getByRole('button', { name }));
+  fireEvent.click(within(await card(name)).getByRole('button', { name: `/${name}` }));
   return screen.findByTestId('workflow-detail');
 }
 
-describe('Settings › Workflows', () => {
+describe('the workflows of Settings › Skills', () => {
   it('keeps the library visible during a reopen and the refresh after revoke', async () => {
     const list = vi.fn<WorkflowLibrarySource['list']>().mockResolvedValueOnce(ENTRIES).mockImplementation(() => new Promise(() => {}));
     const library = source({ list });
@@ -81,16 +97,16 @@ describe('Settings › Workflows', () => {
     const rows = await screen.findAllByTestId('workflow-library-entry');
     expect(library.list).toHaveBeenCalledWith(expect.getState().currentTestName);
     expect(rows.map((row) => [
-      row.querySelector('.wf-lib-name')?.textContent,
+      row.querySelector('.settings-history__title')?.textContent,
       row.getAttribute('data-source'),
       [...row.querySelectorAll('.wf-card-top .wf-lib-tag')].map((tag) => tag.textContent),
       [...row.querySelectorAll('.wf-card-end button')].map((button) => button.textContent),
     ])).toEqual([
-      ['compare-abc', 'personal', ['Personal', 'Trusted'], []],
-      ['fanout-review', 'builtin', ['Built-in'], []],
-      ['review-loop', 'repo', ['Repo', 'Trusted'], []],
-      ['review-loop', 'personal', [], []],
-      ['migrate-callers', 'personal', ['Personal', 'Changed since trusted'], ['Review changes']],
+      ['/compare-abc', 'personal', ['Personal', 'Trusted'], []],
+      ['/fanout-review', 'builtin', ['Built-in'], []],
+      ['/review-loop', 'repo', ['Repo', 'Trusted'], []],
+      ['/review-loop', 'personal', ['Personal'], []],
+      ['/migrate-callers', 'personal', ['Personal', 'Changed since trusted'], ['Review changes']],
     ]);
     expect(rows[3].hasAttribute('data-shadowed')).toBe(true);
     expect(rows[3].textContent).toContain('Hidden by the repo version');
@@ -116,7 +132,7 @@ describe('Settings › Workflows', () => {
     renderPane(source());
     const detail = await openDetail('fanout-review');
     expect(screen.getByRole('heading', { name: 'fanout-review' })).toBeTruthy();
-    expect(screen.getByText('Built-in workflow · Shows a plan card')).toBeTruthy();
+    expect(screen.getByText('Built-in workflow')).toBeTruthy();
     expect(within(detail).getByText('A change too large for one review')).toBeTruthy();
     expect(detail.querySelector('.wf-detail-command code')!.textContent).toBe('/fanout-review <task>');
     const steps = within(detail).getByTestId('workflow-steps');
@@ -131,19 +147,15 @@ describe('Settings › Workflows', () => {
     let detail = await openDetail('compare-abc');
     expect([...detail.querySelectorAll('.wf-step-role-runtime')].map((runtime) => runtime.textContent)).toEqual(['Chosen per run', 'Chosen per run', 'Chosen per run']);
     expect(screen.getByText('Personal workflow · Trusted: runs without a plan card')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Workflows' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skills' }));
     detail = await openDetail('review-loop');
     expect(within(detail).getByText('You decide')).toBeTruthy();
     expect(screen.getByText('.michi/workflows/review-loop.js')).toBeTruthy();
   });
 
-  it('Back returns to the list with focus on the card it opened', async () => {
-    renderPane(source());
-    await openDetail('review-loop');
-    fireEvent.click(screen.getByRole('button', { name: 'Workflows' }));
-    await screen.findByTestId('workflow-library');
-    await waitFor(() => expect(document.activeElement?.textContent).toBe('review-loop'));
-    expect(screen.queryByTestId('workflow-detail')).toBeNull();
+  it('marks the search in the names and lists only what matches', async () => {
+    renderPane(source(), 'loop approve');
+    expect((await screen.findAllByTestId('workflow-library-entry')).map((row) => row.querySelector('.settings-history__title')?.textContent)).toEqual(['/review-loop']);
   });
 
   it('View script shows the whole script without Trust', async () => {
@@ -208,10 +220,10 @@ describe('Settings › Workflows', () => {
     expect((await within(dialog).findByText(/This is the whole script as it is now/)).textContent).toContain('It changed since you trusted it.');
   });
 
-  it('a failed load offers Retry; no source says the backend has not loaded its workflows', async () => {
+  it('a failed load offers Retry in the group', async () => {
     const list = vi.fn<WorkflowLibrarySource['list']>().mockRejectedValueOnce(new Error('HTTP 500')).mockRejectedValueOnce('down').mockResolvedValue([]);
     const library = source({ list });
-    const { unmount } = renderPane(library);
+    renderPane(library);
     let alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe('Couldn’t load the workflows');
     expect(alert.parentElement!.querySelector('details pre')!.textContent).toBe('HTTP 500');
@@ -222,8 +234,16 @@ describe('Settings › Workflows', () => {
     expect(alert.querySelector('details')).toBeNull();
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/No workflows yet/)).toBeTruthy();
-    unmount();
-    renderPane(null);
-    expect(screen.getByRole('button', { name: /Experimental/ })).toBeTruthy();
+  });
+
+  it.each([
+    ['agents are off', () => { agents.on = false; return source(); }],
+    ['this window has no source', () => null],
+    ['the backend has workflows off', () => source({ list: async () => { throw new WorkflowScriptsOffError(); } })],
+    ['the backend is from before them', () => source({ list: async () => { throw new WorkflowScriptsMissingError(); } })],
+  ])('shows nothing where %s', async (_case, library) => {
+    renderPane(library());
+    expect(await screen.findByText('No workflows here')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

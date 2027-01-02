@@ -589,7 +589,7 @@ describe('POST /chats/:chatId/message with a skill', () => {
   });
 
   test('with Workflows on, a workflow template runs from / by having the agent call run_workflow', async (t) => {
-    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+    scriptWorkflowsFeature.apply({ enableAgentRuns: true });
     const dir = path.join(isolatedConfigDir, 'workflows');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'ship-it.js'), "export const meta = { name: 'ship-it', description: 'Ships it', args: { task: 'What to ship', rounds: { about: 'Review rounds at most', default: 3 } }, agents: {}, phases: [{ title: 'Ship' }] }\nreturn 1\n");

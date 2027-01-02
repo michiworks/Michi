@@ -24,7 +24,7 @@ import { resolveChatPermissionMode, writeChatPermissionSettings, writeNodePermis
 import { getDb } from '../src/services/db';
 import { offerUiTokenToParent } from '../src/services/uiToken';
 
-const ON = { enableScriptWorkflows: true, enableAgentRuns: true };
+const ON = { enableAgentRuns: true };
 
 describe('script workflow tools', () => {
   after(() => { scriptWorkflowsFeature.apply(null); });
@@ -34,10 +34,6 @@ describe('script workflow tools', () => {
     const off = listEnabledBuiltinTools();
     assert.equal(off.some((tool) => ['propose_workflow', 'run_workflow', 'save_workflow'].includes(tool.name)), false);
     assert.equal('workflowRunId' in off.find((tool) => tool.name === 'inspect_pane')!.parameters.object, false);
-    // Agent Runs must be on too.
-    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true });
-    assert.equal(listEnabledBuiltinTools().some((tool) => tool.name === 'propose_workflow'), false);
-
     scriptWorkflowsFeature.apply(ON);
     const on = listEnabledBuiltinTools();
     const propose = on.find((tool) => tool.name === 'propose_workflow');
@@ -308,7 +304,7 @@ describe('propose_workflow automatic start', () => {
     try {
       const waiting = await service.propose(caller(), { script });
       assert.equal(waiting.status, 'proposed');
-      assert.match(runOf(hub, waiting.runId).scriptPlan?.needsStart ?? '', reason === 'ask' ? /Ask mode/ : /Workflows need approval/);
+      assert.match(runOf(hub, waiting.runId).scriptPlan?.needsStart ?? '', reason === 'ask' ? /Ask mode/ : /Ask before multi-step work/);
       enabled = false;
       const started = await service.propose(caller(), { script });
       assert.equal(started.status, 'workflow_started');

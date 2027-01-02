@@ -507,7 +507,7 @@ export default function TerminalShell() {
       request.resolve();
     } catch (error) { request.reject(error instanceof Error ? error : new Error(String(error))); }
   }, [diagnosticRequest, activeProject, createThread, sendMessage]);
-  // Settings › Delegation's "with agent": the words wait in that chat's composer, or a new one's, with Settings closed.
+  // Settings › Agents's "with agent": the words wait in that chat's composer, or a new one's, with Settings closed.
   useEffect(() => onChatDraftRequest(({ text, nodeId }) => {
     const target = nodeId ?? createThread();
     if (!target) return;

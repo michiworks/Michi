@@ -26,7 +26,7 @@ const GLYPH_GAP = 10;
 /** StateGlyph's box (GLYPH_BOX). */
 const GLYPH_WIDTH = 10;
 
-const EXECUTOR_NOUN: Record<RunSummaryV1['executor'], string> = { headless: 'Agent Run', thread: 'Chat', script: 'Workflow', observed: 'Workflow' };
+const EXECUTOR_NOUN: Record<RunSummaryV1['executor'], string> = { headless: 'Agent', thread: 'Chat', script: 'Workflow', observed: 'Workflow' };
 
 /** Its title, else its runtime, else what kind of Run it is. */
 export function runName(run: RunSummaryV1): string {

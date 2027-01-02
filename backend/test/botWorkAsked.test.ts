@@ -111,15 +111,15 @@ test('words nobody typed are not called the user’s; a turn Michi carried on ha
   assert.doesNotMatch(header, /Continue\./);
 });
 
-test('a long message is cut, and says so; of what came later the last six stay with the first', async () => {
+test('a long message is cut, and says so; of what came later the last twenty stay with the first', async () => {
   const task = { id: '' };
   opens(task, waits('the airline'));
   await type(`No red-eye ${'x'.repeat(3_000)}`);
   await world.quiet();
-  for (let i = 1; i <= 8; i++) { await workSpeech.say('alice', task.id, { text: `Word ${i}`, by: 'user' }); await world.quiet(); }
+  for (let i = 1; i <= 22; i++) { await workSpeech.say('alice', task.id, { text: `Word ${i}`, by: 'user' }); await world.quiet(); }
   await world.type(now(task.id).nodeId!, 'Last');
   await world.quiet();
   const { header } = world.turnsOf(now(task.id).nodeId!).at(-1)!;
   assert.match(header, /- "No red-eye x+" \(cut here\)/);
-  assert.deepEqual(header.match(/- "Word \d"/g), [3, 4, 5, 6, 7, 8].map(i => `- "Word ${i}"`));
+  assert.deepEqual(header.match(/- "Word \d+"/g), Array.from({ length: 20 }, (_, i) => `- "Word ${i + 3}"`));
 });

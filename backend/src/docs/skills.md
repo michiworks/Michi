@@ -57,7 +57,7 @@ Michi reads a runtime's listing again when it is more than about 30 seconds old,
 
 ## Run a skill from the composer
 
-1. Type `/`. Commands come first, then skills; with Settings › Experimental › Workflows on, the workflow templates you can run follow the built-in skills, labelled **Workflow** (see `custom-agents`). The highlighted row's description and argument hint show beside the menu (on touch screens each row shows its description under its name, without the hint).
+1. Type `/`. Commands come first, then skills; with Settings › Agents › Use agents on, the workflow templates you can run follow the built-in skills, labelled **Workflow** (see `custom-agents`). The highlighted row's description and argument hint show beside the menu (on touch screens each row shows its description under its name, without the hint).
 2. Pick a row to run exactly that one. When a command and a skill share a name, both are listed and the skill's row says **Skill**; when two skills share it, each skill's row names its source (**Michi**, **Built-in**, **Workflow** or the runtime). If you type the name without picking, the command runs; among skills of the same name, a library skill runs first, then a built-in one, then the runtime's.
 3. The text after the name is the skill's arguments.
 4. A skill turn follows the skill's instructions for its output, so Michi does not ask that reply for a title, follow-up questions or a branch overview.

@@ -20,16 +20,18 @@ import { SkillDetailLevel, type SkillPlace } from './SkillDetail';
 import { SkillForm } from './SkillForm';
 import { BUILTIN, catalogRuntimes, errorText, LIBRARY, libraryRoot, scopeLabel, skillMatches } from './skillsModel';
 import { SummaryBar, SummaryGround } from './SettingsSummary';
+import { useWorkflowLibrary, WorkflowDetailLevel, WorkflowGroup, workflowKey, workflowMatches } from './WorkflowLibrary';
 import './skills.css';
 
 const ALL = 'all';
+const WORKFLOWS = 'workflows';
 /** Rows a runtime shows under All sources before "Show N more". */
 const PREVIEW_ROWS = 5;
 /** While a runtime is still listing, the page asks again this often, this many times in a row. */
 const PENDING_RETRY_MS = 2_000;
 const PENDING_RETRIES = 10;
 
-type Level = { kind: 'skill'; id: string; back?: boolean } | { kind: 'new' } | { kind: 'edit'; skill: SkillSummary; content: string } | null;
+type Level = { kind: 'skill'; id: string; back?: boolean } | { kind: 'workflow'; id: string } | { kind: 'new' } | { kind: 'edit'; skill: SkillSummary; content: string } | null;
 
 interface Answer {
   /** The backend and workspace it lists. */
@@ -182,12 +184,13 @@ const byName = (a: SkillSummary, b: SkillSummary) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || (a.scope ?? '').localeCompare(b.scope ?? '');
 
 /**
- * Settings › Skills: the Michi library of the selected workspace's backend,
+ * Settings › Skills: the selected workspace's workflows (WorkflowLibrary.tsx,
+ * only where its backend has them), the Michi library of its backend,
  * which reaches every runtime, then the skills each runtime finds on its
- * own for that workspace, read only. A skill opens as a level of the page;
- * New skill and Edit share one form. While a listing loads or fails, or a
- * search matches nothing, the toolbar and the Workspace select stay, and the
- * section it concerns says so.
+ * own for that workspace, read only. A workflow or a skill opens as a level
+ * of the page; New skill and Edit share one form. While a listing loads or
+ * fails, or a search matches nothing, the toolbar and the Workspace select
+ * stay, and the section it concerns says so.
  */
 export function SkillsPane() {
   const { projects, activeProject } = useChatProjects();
@@ -200,6 +203,7 @@ export function SkillsPane() {
   const backendConnectionId = workspace ? backendConnectionIdForWorkspace(workspace.id) : LOCAL_BACKEND_CONNECTION_ID;
   const machine = machineOf(backendConnectionId);
   const { catalog, libraryCatalog, stalled, loading, error, unavailable, revision, key, load, update } = useSkillsListing(workspace?.id, backendConnectionId);
+  const workflows = useWorkflowLibrary(workspace?.id ?? null, backendConnectionId);
 
   const [query, setQuery] = useState('');
   const [source, setSource] = useState(ALL);
@@ -221,8 +225,12 @@ export function SkillsPane() {
   useEffect(() => {
     if (level?.kind === 'skill' && libraryCatalog && !skills.some((skill) => skill.id === level.id)) setLevel(null);
   }, [level, libraryCatalog, skills]);
+  // So does a workflow: gone, hidden by another of its name, or workflows turned off.
+  const openWorkflow = level?.kind === 'workflow' ? workflows?.entries?.find((entry) => workflowKey(entry) === level.id && !entry.shadowed) : undefined;
+  const workflowGone = level?.kind === 'workflow' && !openWorkflow;
+  useEffect(() => { if (workflowGone) setLevel(null); }, [workflowGone]);
   // An opened level starts at its top.
-  const levelKey = level ? (level.kind === 'skill' ? `skill:${level.id}` : level.kind) : null;
+  const levelKey = level ? (level.kind === 'skill' || level.kind === 'workflow' ? `${level.kind}:${level.id}` : level.kind) : null;
   useLayoutEffect(() => {
     if (levelKey) root.current?.closest('.terminal-settings-content')?.scrollTo?.({ top: 0 });
   }, [levelKey]);
@@ -277,6 +285,10 @@ export function SkillsPane() {
         toast.success(editing ? 'Saved' : `${saved.name} created · /${saved.name} is in the / menu`);
       }} />);
   }
+  if (openWorkflow && workflows) {
+    const id = workflowKey(openWorkflow);
+    return content(<WorkflowDetailLevel key={id} entry={openWorkflow} library={workflows} onBack={() => back(id)} />);
+  }
   const open = level?.kind === 'skill' ? skills.find((skill) => skill.id === level.id) : undefined;
   if (open) {
     return content(<SkillDetailLevel entrance={level?.kind === 'skill' && !level.back} key={open.id} skill={open} place={place} runtimeLabel={labelOf(open.runtimeId)} revision={revision} taken={taken}
@@ -299,9 +311,9 @@ export function SkillsPane() {
 
   const loadError = (text: string) => <SettingsErrorRow message={`Couldn’t load skills: ${text}.`} retryLabel="Try again" onRetry={() => void load()} />;
 
-  const shownSource = source === ALL || source === LIBRARY || (source === BUILTIN && builtins.length > 0) || shown.some((runtime) => runtime.id === source) ? source : ALL;
-  // A failed read with nothing of its own on screen shows in the section it leaves empty; otherwise above both.
-  const errorInSection = !!error && !catalog && (!libraryCatalog || (shownSource !== LIBRARY && shownSource !== BUILTIN));
+  const shownSource = source === ALL || source === LIBRARY || (source === WORKFLOWS && workflows) || (source === BUILTIN && builtins.length > 0) || shown.some((runtime) => runtime.id === source) ? source : ALL;
+  // A failed read with nothing of its own on screen shows in the section it leaves empty; otherwise above them.
+  const errorInSection = !!error && !catalog && shownSource !== WORKFLOWS && (!libraryCatalog || (shownSource !== LIBRARY && shownSource !== BUILTIN));
   const counts = new Map(shown.map((runtime) => [runtime.id, ofRuntime(runtime.id).length]));
   const total = library.length + builtins.length + [...counts.values()].reduce((sum, count) => sum + count, 0);
   const failedOf = (id: string) => errorsOf(id).filter((entry) => entry.failed);
@@ -327,9 +339,14 @@ export function SkillsPane() {
       count: listed.length === 0 && (failed.length > 0 || listing) ? undefined : all.length,
     };
   }).filter((group) => group.all.length > 0 || group.failed.length > 0 || group.listing || (!searching && group.notes.length > 0));
-  const settled = !!libraryCatalog && !unavailable && (!workspace || (!!catalog && waiting.size === 0));
+  const workflowsInSource = shownSource === ALL || shownSource === WORKFLOWS ? workflows : null;
+  const workflowRows = workflowsInSource?.entries?.filter((entry) => workflowMatches(entry, query)).length ?? 0;
+  // A failed or unanswered read stays on screen while searching: what it has is not known.
+  const showWorkflows = workflowsInSource && (!searching || workflowRows > 0 || !workflowsInSource.entries);
+  const settled = !!libraryCatalog && !unavailable && (!workspace || (!!catalog && waiting.size === 0))
+    && (!workflowsInSource || !!workflowsInSource.entries || (shownSource === ALL && workflowsInSource.error !== null));
   const nothing = searching && settled
-    && (shownSource === ALL || shownSource === LIBRARY ? libraryRows.length : 0)
+    && workflowRows + (shownSource === ALL || shownSource === LIBRARY ? libraryRows.length : 0)
     + (shownSource === ALL || shownSource === BUILTIN ? builtinRows.length : 0) + groups.reduce((sum, group) => sum + group.all.length, 0) === 0;
   const showLibrary = (shownSource === ALL || shownSource === LIBRARY) && (!searching || libraryRows.length > 0 || !libraryCatalog || !!unavailable);
   const showBuiltins = (shownSource === ALL || shownSource === BUILTIN) && !unavailable && builtinRows.length > 0;
@@ -377,7 +394,10 @@ export function SkillsPane() {
     <ul className="settings-history__card">{builtinRows.map(row)}</ul>
   </section>;
 
-  const noMatch = nothing && <HistoryEmpty icon={SearchIcon} title="No matching skills"
+  const workflowGroup = (words: string) => workflows
+    && <WorkflowGroup library={workflows} query={words} onOpen={(entry) => setLevel({ kind: 'workflow', id: workflowKey(entry) })} />;
+
+  const noMatch = nothing && <HistoryEmpty icon={SearchIcon} title={shownSource === WORKFLOWS ? 'No matching workflows' : 'No matching skills'}
     action={<Button size="sm" onClick={() => { setQuery(''); setSource(ALL); search.current?.focus(); }}>Show all skills</Button>}>
     {`Nothing matches “${query.trim()}”.`}
   </HistoryEmpty>;
@@ -421,7 +441,7 @@ export function SkillsPane() {
     </>;
   }
   // With nothing to show, the Workspace select stays where it was: another workspace may match.
-  const runtimeSection = shownSource !== LIBRARY && shownSource !== BUILTIN && !nothing && runtimeBody && <section className="settings-section skills-section" aria-labelledby={runtimesId}>
+  const runtimeSection = shownSource !== LIBRARY && shownSource !== BUILTIN && shownSource !== WORKFLOWS && !nothing && runtimeBody && <section className="settings-section skills-section" aria-labelledby={runtimesId}>
     <div className="settings-section__head">
       <h2 id={runtimesId} className="settings-section__title">Runtime skills</h2>
 
@@ -429,7 +449,8 @@ export function SkillsPane() {
     {runtimeBody}
   </section>;
 
-  if (unavailable) return content(libraryBody);
+  // Without skills there is no toolbar, so nothing filters the workflows.
+  if (unavailable) return content(<>{workflowGroup('')}{libraryBody}</>);
   // Every source keeps its place from the first answer on: a runtime still listing shows … until its number lands.
   const ready = !!libraryCatalog && (!workspace || !!catalog);
   const summary = ready ? <SummaryGround label="Skills by source" count={total} unit={total === 1 ? 'skill' : 'skills'}>
@@ -446,6 +467,8 @@ export function SkillsPane() {
       <HistorySearch inputRef={search} value={query} onChange={setQuery} label="Search skills" placeholder="Search skills" />
       <select className="ui-select skills-source" aria-label="Source" value={shownSource} onChange={(event) => setSource(event.target.value)}>
         <option value={ALL}>All sources{catalog ? ` · ${total}` : ''}</option>
+        {/* Those you can run: a hidden version is not another workflow. */}
+        {workflows && <option value={WORKFLOWS}>Workflows{workflows.entries ? ` · ${workflows.entries.filter((entry) => !entry.shadowed).length}` : ''}</option>}
         <option value={LIBRARY}>Library{libraryCatalog ? ` · ${library.length}` : ''}</option>
         {builtins.length > 0 && <option value={BUILTIN}>Built-in · {builtins.length}</option>}
         {shown.map((runtime) => <option key={runtime.id} value={runtime.id}>{runtime.label}{catalog ? ` · ${countText(runtime.id)}` : ''}</option>)}
@@ -462,6 +485,7 @@ export function SkillsPane() {
         aria-busy={loading || undefined} aria-disabled={loading || undefined} onClick={() => { if (!loading) void load({ refresh: true, confirm: true }); }} />
     </HistoryToolbar>
     {error && !errorInSection && loadError(error)}
+    {showWorkflows && workflowGroup(query)}
     {nothing ? noMatch : <>{librarySection}{builtinSection}</>}
     {runtimeSection}
   </>);

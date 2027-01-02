@@ -1,40 +1,36 @@
-import type { ServerPrefKey, WorkflowScriptSource } from 'michi-shared';
+import type { WorkflowScriptSource } from 'michi-shared';
 import { AGENT_RUNS_PREF } from '../customAgentsFeatureGate';
-
-/** The server pref behind Settings › Experimental › Workflows. */
-const SCRIPT_WORKFLOWS_PREF: ServerPrefKey = 'enableScriptWorkflows';
 
 export interface WorkflowRequirements {
   source: WorkflowScriptSource | null;
   usesAgentSteps: boolean;
 }
 
+/** Workflows run while Settings › Agents › Use agents is on, as Agent Runs do. */
 export class ScriptWorkflowsFeatureGate {
-  private scripts = false;
-  private agentRuns = false;
+  private agents = false;
   private approval = false;
 
+  /** Settings › Agents › Ask before multi-step work. */
   needsApproval(): boolean {
     return this.approval;
   }
 
-  /** The existing agent tool catalog needs both features. */
   isEnabled(): boolean {
-    return this.scripts && this.agentRuns;
+    return this.agents;
   }
 
+  /** A built-in script that starts no Agent Run (a multi-model plan) runs with agents off too. */
   allowsRun({ source, usesAgentSteps }: WorkflowRequirements): boolean {
-    return (source === 'builtin' || this.scripts) && (!usesAgentSteps || this.agentRuns);
+    return this.agents || (source === 'builtin' && !usesAgentSteps);
   }
 
-  /** Either switch can change which live runs are allowed. */
+  /** Reads both switches from the server prefs; true when which runs are allowed changed. */
   apply(prefs: Record<string, unknown> | null): boolean {
     this.approval = prefs?.workflowsNeedApproval === true;
-    const scripts = prefs?.[SCRIPT_WORKFLOWS_PREF] === true;
-    const agentRuns = prefs?.[AGENT_RUNS_PREF] === true;
-    const changed = scripts !== this.scripts || agentRuns !== this.agentRuns;
-    this.scripts = scripts;
-    this.agentRuns = agentRuns;
+    const agents = prefs?.[AGENT_RUNS_PREF] === true;
+    const changed = agents !== this.agents;
+    this.agents = agents;
     return changed;
   }
 }

@@ -20,6 +20,8 @@ export interface ActionMenuEntry {
   dividerBefore?: boolean;
   /** Set for a choice among the entries: the entry is a radio item, checked or not. */
   checked?: boolean;
+  /** The group it belongs to (a machine): entries of one group stand together under its name. */
+  group?: string;
 }
 
 interface ActionMenuProps {
@@ -53,13 +55,23 @@ export function ActionMenu(props: ActionMenuProps) {
 function phoneSections(items: readonly ActionMenuEntry[]): MenuSection[] {
   const sections: MenuSection[] = [];
   for (const item of items) {
-    if (item.dividerBefore || sections.length === 0) sections.push({ items: [] });
+    if (item.dividerBefore || sections.length === 0 || sections[sections.length - 1].label !== item.group) sections.push({ label: item.group, items: [] });
     sections[sections.length - 1].items.push({
       id: item.id, label: item.label as string, danger: item.danger, disabled: item.disabled,
       glyph: item.checked ? <CheckIcon size="sm" /> : undefined, run: item.onSelect,
     });
   }
   return sections;
+}
+
+/** The entries in order, those of one named group together. */
+function entryGroups(items: readonly ActionMenuEntry[]): { name?: string; items: ActionMenuEntry[] }[] {
+  const groups: { name?: string; items: ActionMenuEntry[] }[] = [];
+  for (const item of items) {
+    if (groups.length === 0 || groups[groups.length - 1].name !== item.group) groups.push({ name: item.group, items: [] });
+    groups[groups.length - 1].items.push(item);
+  }
+  return groups;
 }
 
 function DesktopActionMenu({ anchor, onClose, label, items, width = 208, maxHeight }: ActionMenuProps) {
@@ -109,21 +121,27 @@ function DesktopActionMenu({ anchor, onClose, label, items, width = 208, maxHeig
     };
   }, [present, anchor]);
   useDismissWhenAnchorMoves(present, anchor, onClose);
+  const entry = (item: ActionMenuEntry) => <React.Fragment key={item.id}>
+    {item.dividerBefore && <div className="michi-menu-divider" role="separator" />}
+    <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+      aria-checked={item.checked} className="ui-menu-item" disabled={item.disabled}
+      data-danger={item.danger ? 'true' : undefined} onClick={() => {
+        anchor.focus({ preventScroll: true });
+        onClose();
+        item.onSelect();
+      }}>
+      {item.icon}{item.label}
+    </button>
+  </React.Fragment>;
   return (
     <PopoverSurface ref={surface} menuKind="context" role="menu" aria-label={label}
       width={width} maxHeight={maxHeight} left={position.left} top={position.top}>
-      {items.map((item) => <React.Fragment key={item.id}>
-        {item.dividerBefore && <div className="michi-menu-divider" role="separator" />}
-        <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
-          aria-checked={item.checked} className="ui-menu-item" disabled={item.disabled}
-          data-danger={item.danger ? 'true' : undefined} onClick={() => {
-            anchor.focus({ preventScroll: true });
-            onClose();
-            item.onSelect();
-          }}>
-          {item.icon}{item.label}
-        </button>
-      </React.Fragment>)}
+      {entryGroups(items).map((group) => group.name === undefined
+        ? group.items.map(entry)
+        : <div key={group.name} role="group" aria-label={group.name}>
+          <div className="michi-menu-section" aria-hidden>{group.name}</div>
+          {group.items.map(entry)}
+        </div>)}
     </PopoverSurface>
   );
 }

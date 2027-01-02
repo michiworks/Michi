@@ -48,8 +48,9 @@ export const BOT_TOOLS: readonly BotTool[] = [
     id: f('string', 'The step’s id.'), state: f('string', 'Where it stands.', { enum: ['working', 'done', 'failed', 'dropped'] }),
     result: opt('string', 'What came of it, in one line.'), did: opt({ array: 'string' }, 'What you did for it, a short line each.'),
   }),
-  definition(WORK_TOOL.change, 'Call this first, before any other tool, whenever the user says something while the task is going on. It puts what they said into the task where they can see that it arrived. `detail` is the whole task as it stands now, in one or two sentences, with what they just said worked in and what no longer holds taken out. Go through every step: a step you do not name still holds; `redo` has to be done again or differently because of this; `drop` is not needed any more; `add` is new. `withdraw` names questions you asked that no longer matter. `answers`: only when what they said answers an open question. If they only asked how it is going, or asked a question, leave the task and the steps alone and answer in `reply`.', {
-    detail: opt('string', 'The whole task as it stands now.'),
+  definition(WORK_TOOL.change, 'Call this first when the user says something while the task is going on, with what it changes. `title` and `detail` only when the goal itself is another one now: their own words stay with the task anyway. A step you do not name still holds; `redo` has to be done again or differently, `drop` is not needed any more, `add` is new. `withdraw` names questions you asked that no longer matter. `answers`: only when what they said answers an open question.', {
+    title: opt('string', 'The task’s new name, when the old one no longer fits. A few words.'),
+    detail: opt('string', 'The new goal. It replaces the whole text of the task.'),
     redo: opt({ array: { object: { id: f('string', 'The step’s id.'), title: opt('string', 'Its new words, when they change.'), because: f('string', 'Why, in a few words.') } } }, 'Steps to do again.'),
     drop: opt({ array: { object: { id: f('string', 'The step’s id.'), because: f('string', 'Why, in a few words.') } } }, 'Steps not needed any more.'),
     add: opt({ array: { object: { title: f('string', 'A few words.'), after: opt('string', 'The id of the step it comes after; at the end when left out.') } } }, 'New steps.'),
@@ -280,9 +281,9 @@ function changeTask(caller: WorkCaller, args: Args): McpTextResult {
     const option = workDecisions.get(owner, answers.question)?.options.findIndex(one => one.label === answers.answer!.trim()) ?? -1;
     answered = { decisionId: answers.question, answer: answers.answer.trim(), ...(option >= 0 ? { option } : {}) };
   }
-  const detail = optional(args, 'detail'), reply = optional(args, 'reply');
+  const title = optional(args, 'title'), detail = optional(args, 'detail'), reply = optional(args, 'reply');
   const tree = workTasks.change(owner, taskId, {
-    ...(detail ? { detail } : {}), redo: list(args, 'redo'), drop: list(args, 'drop'),
+    ...(title ? { title } : {}), ...(detail ? { detail } : {}), redo: list(args, 'redo'), drop: list(args, 'drop'),
     add: list<{ title: string; after?: string }>(args, 'add').map(step => ({ title: step.title, ...(said(step.after) ? { afterStep: step.after } : {}) })),
     withdraw: list(args, 'withdraw'), ...(answered ? { answers: answered } : {}), ...(reply ? { reply } : {}),
   }, caller.turnId);

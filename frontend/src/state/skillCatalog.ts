@@ -25,7 +25,7 @@ import type { SlashSkillCatalog } from './slashEntries';
  * Runtime labels come from the same answers and from /agent/status, so no
  * client keeps a table of them.
  *
- * With Settings › Experimental › Workflows on, the backend's workflow
+ * With Settings › Agents › Use agents on, the backend's workflow
  * templates (GET /workflows) join the workflow presets: `/name` lists each
  * template that runs by that name, and runs as a preset entry does (the
  * same skill id, `preset:<name>`). A backend with Workflows off, or from

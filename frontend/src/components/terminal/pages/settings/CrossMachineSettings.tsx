@@ -23,7 +23,7 @@ export function CrossMachineSettings() {
   }
   return <SettingsSection title="Requests from other machines">
     <SettingsRow label="Ask before other machines start tasks"
-      description="Applies to new chats, Agent Runs and scheduled jobs on this machine."
+      description="Applies to new chats, agents and scheduled jobs on this machine."
       tip="Off by default. When on, new requests wait for your approval. Requests already waiting still need an answer."
       disabled={!data}
       control={<Switch aria-label="Ask before other machines start tasks" on={data?.requireApproval ?? false}

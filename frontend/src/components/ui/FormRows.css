@@ -118,6 +118,37 @@
   height: 14px;
   color: var(--term-mid);
 }
+/* An option and what it means, under it. */
+.ui-form-menu-described { display: flex; flex-direction: column; gap: var(--m-textGap); white-space: normal; }
+.ui-form-menu-described > .michi-menu-sublabel { margin-left: 0; font-weight: 400; overflow-wrap: anywhere; }
+
+/* A settings row's value (MenuField quiet): its words end at the row's edge, and its fill reaches 8px past them. */
+.ui-form-menu--quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: calc(100% + 8px);
+  height: 32px;
+  margin-right: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-fg);
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  cursor: pointer;
+  transition: background var(--t-quick) var(--t-ease);
+}
+.ui-form-menu--quiet[aria-expanded='true'] { background: var(--ui-fill-hover); }
+@media (hover: hover) {
+  .ui-form-menu--quiet:hover:not(:disabled) { background: var(--ui-fill-hover); }
+}
+.ui-form-menu--quiet[aria-invalid='true'] { box-shadow: inset 0 0 0 1px var(--term-danger); }
+/* It cannot be changed but still says what it is: no chevron, and words that stay readable. */
+.ui-form-menu--quiet:disabled { color: var(--term-muted); cursor: not-allowed; }
+.ui-form-menu--quiet:disabled > svg { visibility: hidden; }
 
 /* A switch and its words, the row's whole width to press. */
 .ui-form-switch {
@@ -161,6 +192,7 @@
     font-size: var(--fs-2xl);
   }
   .ui-form textarea.ui-form-field { height: auto; }
+  .ui-form-menu--quiet { height: 44px; }
   .ui-form-row[data-top] > .ui-form-label { line-height: 44px; }
   .ui-form-switch,
   .ui-dialog-footer > .ui-btn { min-height: 44px; }

@@ -50,7 +50,7 @@ export function useWorkflowScriptCommands(identity: AgentResourceIdentity | null
   return useMemo(() => (source && conn !== undefined && id !== undefined ? source.commandsFor({ backendConnectionId: conn, id }) : NONE), [source, conn, id]);
 }
 
-/** A template in the library (Settings › Workflows), as the page lists it. */
+/** A template in the library (Settings › Skills), as the page lists it. */
 export interface WorkflowLibraryEntry {
   name: string;
   description: string;
@@ -60,7 +60,8 @@ export interface WorkflowLibraryEntry {
   /**
    * trusted: this version runs without a plan card. changed: trusted once,
    * the file changed since. untrusted: never trusted. Built-ins are never
-   * trusted: the agent picks their models, so they always show a plan card.
+   * trusted: they come with Michi and start directly unless another
+   * approval rule applies.
    */
   trust: 'trusted' | 'changed' | 'untrusted';
   /** The trust record, for Revoke. */
@@ -86,7 +87,7 @@ export interface WorkflowLibraryReview {
   whole?: boolean;
 }
 
-/** What Settings › Workflows reads and changes; only this page changes trust (the UI token). */
+/** What Settings › Skills reads and changes; only this page changes trust (the UI token). */
 export interface WorkflowLibrarySource {
   list(workspaceId: string | null): Promise<WorkflowLibraryEntry[]>;
   review(entry: WorkflowLibraryEntry, workspaceId: string | null): Promise<WorkflowLibraryReview>;
@@ -97,7 +98,7 @@ export interface WorkflowLibrarySource {
 
 export const WorkflowLibraryContext = createContext<WorkflowLibrarySource | null>(null);
 
-/** The library's source; null where none is provided (the page says it is not loaded). */
+/** The library's source; null where none is provided (the group is left out). */
 export function useWorkflowLibrarySource(): WorkflowLibrarySource | null {
   return useContext(WorkflowLibraryContext);
 }

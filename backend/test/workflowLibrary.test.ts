@@ -206,16 +206,16 @@ describe('list_workflows', () => {
       }
     };
     assert.equal((await tools()).some((tool) => tool.name === 'list_workflows'), false);
-    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+    scriptWorkflowsFeature.apply({ enableAgentRuns: true });
     const tool = (await tools()).find((entry) => entry.name === 'list_workflows');
     assert.equal(tool?.annotations?.readOnlyHint, true);
-    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: false });
-    assert.equal((await tools()).some((entry) => entry.name === 'list_workflows'), false, 'Workflows needs Agent Runs');
+    scriptWorkflowsFeature.apply({ enableAgentRuns: false });
+    assert.equal((await tools()).some((entry) => entry.name === 'list_workflows'), false, 'off with Agent Runs');
   });
   test('lists one template per name with its trust, including built-in Compare, only while Workflows is on', () => {
     assert.equal(listEnabledBuiltinTools().some((tool) => tool.name === 'list_workflows'), false);
     assert.equal(listWorkflowsTool({ ownerUserId: null, workspaceId: 'ws-a' }).isError, true);
-    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+    scriptWorkflowsFeature.apply({ enableAgentRuns: true });
     assert.equal(listEnabledBuiltinTools().some((tool) => tool.name === 'list_workflows'), true);
 
     write(repoDir(), 'review-loop.js', script('review-loop', 'the repo one'));
@@ -400,7 +400,7 @@ describe('workflow template routes', () => {
       assert.equal(saved.status, 200);
       assert.equal(fs.existsSync(path.join(ownDir, 'planted.js')), true);
       assert.deepEqual(fs.readdirSync(otherDir), ['secret.js']);
-      scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+      scriptWorkflowsFeature.apply({ enableAgentRuns: true });
       const { workflows } = JSON.parse(listWorkflowsTool({ ownerUserId: 'user-a', workspaceId: 'ws-cloud' }).content[0]!.text) as { workflows: Array<{ name: string; source: string }> };
       assert.deepEqual(workflows.filter((entry) => entry.source === 'repo').map((entry) => entry.name), ['fix', 'planted']);
 

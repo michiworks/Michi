@@ -45,7 +45,7 @@ describe('Backup and restore', () => {
     const toolOutput = screen.getByRole('button', { name: /Tool output/ });
     expect(toolOutput.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(toolOutput);
-    fireEvent.click(screen.getByRole('button', { name: /Agent Runs/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Agents/ }));
     expect(screen.getByText('1 of 2 workspaces')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Export backup' }));
     await waitFor(() => expect(exportBackup).toHaveBeenCalledWith({ workspaceIds: ['ws-a'],

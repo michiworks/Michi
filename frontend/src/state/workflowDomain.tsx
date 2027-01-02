@@ -282,7 +282,7 @@ export interface WorkflowSaveRequest {
   source: 'repo' | 'personal';
 }
 
-/** A template version the user reviewed in Settings › Workflows. */
+/** A template version the user reviewed in Settings › Skills. */
 export interface WorkflowTrustRequest {
   source: 'repo' | 'personal' | 'builtin';
   name: string;
@@ -325,7 +325,7 @@ export interface WorkflowDomainContextValue {
   wait(identity: AgentResourceIdentity, action: 'check_wait' | 'stop_wait', nodeId: string): Promise<void>;
   /** U13: a finished run's script saved as /name, which trusts it; the run's card then says where. */
   save(identity: AgentResourceIdentity, request: WorkflowSaveRequest): Promise<void>;
-  /** Settings › Workflows: trust a reviewed version, or revoke a trust. Rejects with the reason. */
+  /** Settings › Skills: trust a reviewed version, or revoke a trust. Rejects with the reason. */
   trust(backendConnectionId: string, workspaceId: string | null, template: WorkflowTrustRequest): Promise<void>;
   revoke(backendConnectionId: string, trustId: string): Promise<void>;
 }

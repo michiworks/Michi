@@ -1,5 +1,5 @@
 /**
- * Settings › Background › Agent Runs in scheduled runs: a scheduled job's
+ * Settings › Background › Agents in scheduled runs: a scheduled job's
  * turn (its own, Michi's continuation of it, or a Resume, Continue or Retry
  * the user sent of it) starts subagents only as the setting says. Off (the
  * default) refuses them at every entry; Ask asks for each one where the user

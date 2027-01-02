@@ -1,7 +1,11 @@
-/* Settings › Delegation (DelegationPane). Sections, rows and the levels come
+/* Settings › Agents (DelegationPane): its two switches, then the policy. Sections, rows and the levels come
    from SettingsSection and history.css (Skills' list and detail); the one
    thing of its own is a route's row, in columns: its name and when, where it
    goes (runtime's mark, model, effort, speed) and its last 7 days of Runs. */
+
+/* The policy follows the switches as one section follows another; its summary, close under them. */
+.settings-section + .delegation-settings { margin-top: 32px; }
+.settings-section + .delegation-settings:has(> .settings-summary:first-child) { margin-top: 10px; }
 
 .delegation-scope { align-items: start; }
 .delegation-scope .settings-row__desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -47,7 +51,7 @@
 .delegation-usage__bars i { width: 4px; height: calc(var(--h) * 1px); border-radius: 1px; background: var(--term-faint); }
 .delegation-usage b { min-width: 26px; color: var(--term-muted); font-size: var(--fs-md); font-weight: 400; line-height: 18px; text-align: right; font-variant-numeric: tabular-nums; }
 .delegation-usage[data-none] b { color: var(--term-faint); }
-/* Delegate tasks is off: the routes stay, where they go recedes to faint ink. */
+/* The policy is off: the routes stay, where they go recedes to faint ink. */
 .delegation-settings[data-off] .delegation-route__runs { color: var(--term-faint); }
 .delegation-settings[data-off] .delegation-route__runs > .mm-avatar { opacity: 0.5; }
 .delegation-routes__foot { margin: 8px 0 0; color: var(--term-muted); font-size: var(--fs-md); }

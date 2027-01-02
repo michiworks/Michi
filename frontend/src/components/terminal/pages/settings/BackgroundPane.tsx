@@ -165,8 +165,8 @@ function ScheduledJobDefaults() {
         onChange={(requireCreateApproval) => { if (settings) save('requireCreateApproval', requireCreateApproval); }} />}>
       {saveError('requireCreateApproval')}
     </SettingsRow>
-    <SettingsRow label="Agent Runs in scheduled runs"
-      control={settings && <Segmented label="Agent Runs in scheduled runs" value={settings.agentRuns} disabled={busyAgentRuns !== undefined}
+    <SettingsRow label="Agents in scheduled runs"
+      control={settings && <Segmented label="Agents in scheduled runs" value={settings.agentRuns} disabled={busyAgentRuns !== undefined}
         onChange={(value) => save('agentRuns', value)} opts={[
           { value: 'off', label: 'Off' },
           { value: 'ask', label: 'Ask each time' },

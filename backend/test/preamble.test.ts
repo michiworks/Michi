@@ -179,7 +179,7 @@ describe('buildStableSystemPrompt', () => {
         assert.match(some, /`search_artifacts` —/);
         assert.doesNotMatch(some, /`list_artifacts` —|`delete_artifact` —/);
     });
-    test('ordinary and Crew heads name Agent Runs only while Settings › Experimental › Agent Runs is on', () => {
+    test('ordinary and Crew heads name Agent Runs only while Settings › Agents › Use agents is on', () => {
         try {
             for (const prompt of [buildStableSystemPrompt('sentinel', true, true), buildStableSystemPrompt('sentinel', true, false, 'crew')]) {
                 assert.doesNotMatch(prompt, /Agent Runs|spawn_agent/);

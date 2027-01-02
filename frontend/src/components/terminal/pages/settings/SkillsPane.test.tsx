@@ -8,6 +8,9 @@ import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { ModalShell } from '../../../ui/ModalShell';
 import { SettingsHeaderActionContext, type SettingsHeaderAction } from './settingsPhone';
 import { SkillsPane } from './SkillsPane';
+import { WorkflowScriptsMissingError, WorkflowScriptsOffError } from '../../../../services/api/workflowScripts';
+import { settingsSearchIndex } from '../../rail/settingsSearch';
+import { WorkflowLibraryContext, type WorkflowLibraryEntry, type WorkflowLibrarySource } from '../../workflows/workflowScriptCommands';
 
 /** The backend's skill routes over an in-memory library and runtime listings. */
 const backend = vi.hoisted(() => ({
@@ -91,6 +94,8 @@ const REVIEW = '---\nname: review-pr\ndescription: Reviews a pull request.\nargu
 
 vi.mock('../../../../state/chatStore', () => ({ useChatProjects: () => ({ projects: workspaces.projects, activeProject: null }) }));
 const workspace = (id: string, name: string, cwd: string) => ({ id, name, cwd, chatIds: [], edges: [], trees: [], activeTreeId: null, createdAt: 1 });
+const agents = vi.hoisted(() => ({ on: false }));
+vi.mock('../../../../state/workflowScriptsAvailability', () => ({ useWorkflowsSettingsShown: () => agents.on }));
 vi.mock('../../../ui/ConfirmDialog', () => ({ confirmDialog: vi.fn(async () => true) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn() } }));
 
@@ -132,6 +137,7 @@ beforeEach(() => {
   backend.errors = [];
   backend.pending = [];
   backend.unavailable = undefined;
+  agents.on = false;
   workspaces.projects = [workspace(expect.getState().currentTestName!, 'Alpha', '/repo')];
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -489,5 +495,134 @@ describe('Settings › Skills', () => {
     backend.unavailable = 'skills_unavailable';
     render(<Host />);
     expect(await screen.findByText('This Michi server keeps no skill library.')).toBeTruthy();
+  });
+});
+
+describe('Workflows in Settings › Skills', () => {
+  const entry = (name: string, patch: Partial<WorkflowLibraryEntry> = {}): WorkflowLibraryEntry =>
+    ({ name, description: `${name} description`, source: 'builtin', trust: 'untrusted', ...patch });
+  const ENTRIES = [
+    entry('fanout-review', { description: 'Splits a review into parts', whenToUse: 'A change too large for one pass' }),
+    entry('migrate', { source: 'repo' }),
+    entry('migrate', { source: 'personal', shadowed: true }),
+  ];
+  const library = (list: WorkflowLibrarySource['list'] = async () => ENTRIES) =>
+    ({ list: vi.fn(list), review: vi.fn(), trust: vi.fn(), revoke: vi.fn() }) as unknown as WorkflowLibrarySource & { list: ReturnType<typeof vi.fn> };
+  const show = (source: WorkflowLibrarySource) => render(<WorkflowLibraryContext.Provider value={source}><Host /></WorkflowLibraryContext.Provider>);
+  const names = () => screen.queryAllByTestId('workflow-library-entry').map((row) => row.querySelector('.settings-history__title')?.textContent);
+  const regions = () => screen.getAllByRole('region').map((item) => document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent);
+  const sources = () => Array.from((screen.getByRole('combobox', { name: 'Source' }) as HTMLSelectElement).options).map((option) => option.textContent);
+  const pickSource = (value: string) => fireEvent.change(screen.getByRole('combobox', { name: 'Source' }), { target: { value } });
+  const find = (value: string) => fireEvent.change(screen.getByRole('searchbox', { name: 'Search skills' }), { target: { value } });
+  const loaded = () => screen.findByRole('button', { name: 'explain' });
+  beforeEach(() => { agents.on = true; });
+
+  it('lists them above the library, by a source of their own; the skill counts leave them out', async () => {
+    show(library());
+    await loaded();
+    await waitFor(() => expect(names()).toEqual(['/fanout-review', '/migrate', '/migrate']));
+    const order = regions();
+    expect(order.indexOf('Workflows')).toBeGreaterThan(-1);
+    expect(order.indexOf('Workflows')).toBe(order.indexOf('Library') - 1);
+    // Ten skills; two workflows can be run, the third is hidden.
+    expect(sources().slice(0, 3)).toEqual(['All sources · 10', 'Workflows · 2', 'Library · 1']);
+    expect(screen.getByRole('region', { name: 'Skills by source' }).textContent).not.toContain('Workflows');
+
+    pickSource('workflows');
+    expect(regions().filter((name) => name !== 'Skills by source')).toEqual(['Workflows']);
+    pickSource('library');
+    expect(names()).toEqual([]);
+    expect(regions()).not.toContain('Workflows');
+  });
+
+  it('searches names, descriptions and when to use them, and says nothing matches only when no workflow does either', async () => {
+    show(library());
+    await loaded();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    find('too large');
+    expect(names()).toEqual(['/fanout-review']);
+    expect(screen.queryByText('No matching skills')).toBeNull();
+    find('zebra');
+    expect(names()).toEqual([]);
+    expect(regions()).not.toContain('Workflows');
+    expect(screen.getByText('No matching skills')).toBeTruthy();
+    // A skill's match leaves no empty group behind.
+    find('explain');
+    expect(regions()).not.toContain('Workflows');
+    expect(screen.getByRole('button', { name: 'explain' })).toBeTruthy();
+  });
+
+  it('opens one in place of the page, and Skills goes back to its row', async () => {
+    show(library());
+    await loaded();
+    fireEvent.click(await screen.findByRole('button', { name: '/fanout-review' }));
+    expect(await screen.findByTestId('workflow-detail')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'fanout-review' })).toBeTruthy();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New skill' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Skills' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '/fanout-review' })));
+  });
+
+  it('follows the workspace chosen on the page', async () => {
+    const [first] = workspaces.projects as Array<{ id: string }>;
+    const second = `${first.id} 2`;
+    workspaces.projects = [...workspaces.projects, workspace(second, 'Beta', '/other')];
+    const source = library(async (id) => id === second ? [entry('beta-only', { source: 'repo' })] : ENTRIES);
+    show(source);
+    await loaded();
+    await waitFor(() => expect(names()).toHaveLength(3));
+    expect(source.list).toHaveBeenLastCalledWith(first.id);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: second } });
+    await waitFor(() => expect(names()).toEqual(['/beta-only']));
+    expect(source.list).toHaveBeenLastCalledWith(second);
+  });
+
+  it.each([
+    ['off', new WorkflowScriptsOffError()],
+    ['missing', new WorkflowScriptsMissingError()],
+  ])('leaves the group and its source out where the backend has them %s', async (_case, error) => {
+    show(library(async () => { throw error; }));
+    await loaded();
+    await waitFor(() => expect(regions()).not.toContain('Workflows'));
+    expect(sources().some((name) => name?.startsWith('Workflows'))).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('asks for none while agents are off', async () => {
+    agents.on = false;
+    const source = library();
+    show(source);
+    await loaded();
+    expect(regions()).not.toContain('Workflows');
+    expect(source.list).not.toHaveBeenCalled();
+  });
+
+  it('shows a failed read in the group, with Retry, and never says none match', async () => {
+    const source = library();
+    source.list.mockRejectedValueOnce(new Error('HTTP 500'));
+    show(source);
+    await loaded();
+    const group = screen.getByRole('region', { name: 'Workflows' });
+    expect((await within(group).findByRole('alert')).textContent).toBe('Couldn’t load the workflows');
+    pickSource('workflows');
+    find('zebra');
+    expect(screen.queryByText('No matching workflows')).toBeNull();
+    fireEvent.click(within(screen.getByRole('region', { name: 'Workflows' })).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('No matching workflows')).toBeTruthy();
+  });
+
+  it('keeps them where the backend has no Skills', async () => {
+    backend.unavailable = 'skills_unavailable';
+    show(library());
+    expect(await screen.findByText('Skills aren’t available here')).toBeTruthy();
+    await waitFor(() => expect(names()).toHaveLength(3));
+  });
+
+  it('shows the group by the name Settings search finds it', async () => {
+    show(library());
+    await loaded();
+    const shown = Array.from(document.querySelectorAll('.settings-section__title')).map((item) => item.textContent);
+    expect(settingsSearchIndex('Michi').filter((item) => item.page === 'skills' && !shown.includes(item.label))).toEqual([]);
   });
 });

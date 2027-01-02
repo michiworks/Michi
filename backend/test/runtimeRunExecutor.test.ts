@@ -120,6 +120,18 @@ async function sessionOptions(environment: Partial<AgentRunSpec['executionEnviro
 
 const WRITES = { [AgentPolicyCategory.FilesystemWrite]: AgentPolicyDecision.Allow, [AgentPolicyCategory.ShellExec]: AgentPolicyDecision.Allow };
 
+test('a Run that may write in /tmp is told to keep to a folder of its own there', async (t) => {
+  const cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'run-tmp-scope-')));
+  await mkdir(path.join(cwd, 'docs'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const told = async (environment: Partial<AgentRunSpec['executionEnvironment']>, categories = WRITES) =>
+    /share \/tmp with you.*mktemp -d/.test((await sessionOptions({ cwd, ...environment }, categories)).bootstrapInstructions ?? '');
+  assert.equal(await told({ kind: 'git_worktree', access: 'read_write' }), true);
+  assert.equal(await told({ access: 'read_write' }), true, 'in place');
+  assert.equal(await told({ kind: 'git_worktree', access: 'read_write', writable: ['docs'] }), false, 'held to its folders');
+  assert.equal(await told({ access: 'read_only' }), false);
+});
+
 test('a Run is told what its environment means: Michi commits its worktree, its sandbox refusals are final, a check it cannot run goes in the result', async () => {
   const instructions = async (patch: (run: AgentRunSpec) => void) => {
     const runtime = runtimeOf('pi');

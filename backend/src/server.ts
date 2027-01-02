@@ -361,10 +361,10 @@ if (process.env.MICHI_CLOUD !== '1') startMetaAgentMetrics();
 void initDbWorker(getDbPath()).catch((err) => {
   log.warn('boot', 'dbWorker failed to initialize; falling back to sync writes', { error: (err as Error).message });
 });
-// Custom Agents / Agent Runs: Settings › Experimental turns them on and off
+// Custom Agents / Agent Runs: Settings › Agents turns them on and off
 // without a restart (onPrefsWritten below).
 customAgentsFeature.apply(readPrefs());
-// Script workflows use both preferences for tool exposure and check each run's own requirements.
+// Script workflows follow the same switch; a multi-model plan runs without it (allowsRun).
 scriptWorkflowsFeature.apply(readPrefs());
 // Bots: Bot wakes run, and a Kiro session group lists the Bot tools, only while Settings › Experimental › Bots is on.
 botModeFeature.apply(readPrefs());
@@ -1435,7 +1435,7 @@ app.use('/api', setupAgentRunRoutes({
   isEnabled: customAgentsControl.isEnabled,
 }));
 app.use('/api', setupDelegationPolicyRoutes({ isEnabled: customAgentsControl.isEnabled, uiOnlyWrites: () => scriptWorkflowsFeature.isEnabled() }));
-// Workflow templates and their trust (Settings › Experimental › Workflows); trust and saves only from the UI.
+// Workflow templates and their trust (Settings › Agents › Use agents); trust and saves only from the UI.
 app.use('/api', setupWorkflowScriptRoutes({ isEnabled: () => scriptWorkflowsFeature.allowsRun({ source: null, usesAgentSteps: false }), runs: scriptWorkflows }));
 // Workflow runs are independent of custom agents: any Claude/Kiro chat can
 // launch one.

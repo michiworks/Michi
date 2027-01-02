@@ -69,7 +69,7 @@ const THREAD_SPAWN_TOOL = '`spawn_agent` with `surface: "thread"`';
 const SPAWN_BRANCHES_TOOL = '`spawn_branches`';
 
 /** Absent under the kill switch (MICHI_DISABLE_MULTI_MODEL=1), like the tools themselves. */
-/** Settings › Experimental › Agent Runs (services/customAgentsFeatureGate.ts). */
+/** Settings › Agents › Use agents (services/customAgentsFeatureGate.ts). */
 const AGENT_RUN_TOOLS_LINE = `
 - Agent Runs: \`list_agents\`, \`spawn_agent\`, \`check_agent\`, \`wait_agent\`, \`send_agent_input\`, \`cancel_agent\`, \`watch_agent_runs\`, and \`update_agent_watch\` supervise durable workers without creating conversation branches: a Run shows as a subagent line in this chat, named by its short \`title\`. Use bounded \`wait_agent\` calls only; for longer work spawn with completionMode \`wake\`, or create a Watch with \`wake\` or \`notify\` for Runs spawned without one, and end the turn instead of polling. When a worktree Run returns a Git commit, review it and integrate the requested changes using the project's Git workflow and your existing permissions. You own this step. \`check_agent\` and \`wait_agent\` also take the thread Run id of a branch from \`spawn_agent\` with \`surface: "thread"\`.`;
 

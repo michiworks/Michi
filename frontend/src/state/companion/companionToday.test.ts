@@ -176,8 +176,8 @@ describe('where Today puts what Michi watches', () => {
     const request = (id: string, title: string) => companionItem(id, { source: 'michi', subtype: 'michi_waiting', bucket: 'needs_you', severity: 'digest',
       title, target: null, changedAt: NOW - minutes(1), facts: { peerApproval: `mac-id:${id}`, wait: 'approval', waitingSince: NOW - minutes(4) } });
     const titles = (items: ReturnType<typeof companionItem>[]) => view(items).waiting.rows.map((row) => row.title);
-    expect(titles([request('run', 'Start an Agent Run in michi-dev'), request('job', 'Create a scheduled job in michi-dev')])).toEqual(['2 requests need you']);
-    expect(titles([conversation('Weekly report'), request('run', 'Start an Agent Run in michi-dev')])).toEqual(['1 conversation and 1 request need you']);
+    expect(titles([request('run', 'Start an agent in michi-dev'), request('job', 'Create a scheduled job in michi-dev')])).toEqual(['2 requests need you']);
+    expect(titles([conversation('Weekly report'), request('run', 'Start an agent in michi-dev')])).toEqual(['1 conversation and 1 request need you']);
     expect(titles([conversation('Weekly report'), conversation('Push dev')])).toEqual(['2 conversations need you']);
   });
 

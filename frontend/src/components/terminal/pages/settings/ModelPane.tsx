@@ -602,7 +602,7 @@ function PermissionRows({ apiBase, runtimeIds, approveRuntimeIds, fullAccess }: 
   };
   // Runs inherit the spawning chat's mode within their own access (backend/src/docs/permissions.md).
   const trustOnly = supportsYolo ? [...new Set(runtimeIds.filter((id) => !supportsChatYolo(id, fullAccess)).map((id) => runtimeShortLabel(id) ?? id))] : [];
-  const modesNote = `Changes apply to the next turn. Agent Runs follow the chat’s mode within their own access.${trustOnly.length > 0 ? ` ${listText(trustOnly)} run YOLO as Trust.` : ''}`;
+  const modesNote = `Changes apply to the next turn. Agents follow the chat’s mode within their own access.${trustOnly.length > 0 ? ` ${listText(trustOnly)} run YOLO as Trust.` : ''}`;
   return <>
     <SettingsRow label="Use global permissions"
       control={<Switch on={permissions.global} busy={saving || permissions.loading}

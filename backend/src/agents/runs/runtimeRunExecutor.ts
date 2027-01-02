@@ -128,16 +128,21 @@ function profileFor(spec: AgentRunSpec): RuntimeProfileV1 {
  * What the Run's own environment means for its work, which a task written
  * by another agent tends to get wrong: in its own worktree, Michi commits
  * the changes when the Run ends completed (gitHandoff) and a partial result
- * gets no commit; a spawn_agent Run's request to leave its sandbox or
- * permissions is refused at once (denyRuntimePermission), so retrying it
- * only spends the Run. A check the sandbox stops is named in the result,
- * not a reason to stop short of completed.
+ * gets no commit; its worktree is its own but /tmp is not, and two Runs that
+ * pick the same log name read each other's output (a Run held to `writable`
+ * folders does not write there); a spawn_agent Run's request to leave its
+ * sandbox or permissions is refused at once (denyRuntimePermission), so
+ * retrying it only spends the Run. A check the sandbox stops is named in
+ * the result, not a reason to stop short of completed.
  */
 function environmentNotes(spec: AgentRunSpec): string | null {
   const notes: string[] = [];
   if (spec.executionEnvironment?.kind === 'git_worktree') {
     notes.push('You work in a Git worktree of your own. Leave Git to Michi: do not stage, commit, reset or switch branches. '
       + 'When you finish with status completed, Michi turns your changes into a commit for whoever delegated the task; a partial result gets no commit.');
+  }
+  if (!spec.executionEnvironment.writable && !runIsReadOnly(spec.executionEnvironment, spec.effectiveDefinition.permissionPolicy)) {
+    notes.push('Other Runs on this machine share /tmp with you. Make one folder of your own there (mktemp -d) and keep your logs, scripts and screenshots in it, never at a fixed path such as /tmp/out.log.');
   }
   if (spec.inheritedPermissions && !spec.workflowRunId) {
     notes.push('Michi refuses at once any request to leave your sandbox or permissions; do not retry one or look for a way around it.');

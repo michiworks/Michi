@@ -15,7 +15,7 @@
 - **提问和审批**：执行器只处理该次运行的 `permission_request` / `user_input_request`。Unattended 自动 Deny / Skip，与 UI 共用 `chatPermissionAnswers.ts`；Skip 保留持久 interaction ID 校验。若 runtime 无法拒绝请求，则停止并将运行记为失败。Interactive 继续通过 `onAttention` 通知。没有修改 runtime 包；scheduled turn 的 Michi 工具限制和 Agent Runs 的 off / ask / allow 设置保留。
 - **提示**：发给 agent 的 prompt 末尾说明无人值守、提问和审批会被拒绝；线程里的用户消息仍只有任务原 prompt。
 - **工具和配置迁移**：`create_scheduled_job` / `update_scheduled_job` 接受 `runMode`，列表结果和审批卡显示模式。个人配置包导出、导入保留模式，导入后仍暂停；旧配置包默认 Interactive。
-- **编辑器**：复用现有 Radio。选 Unattended 后收起 Permissions、Thread、Runs show，只留 `Trust · New thread each run · Only in Scheduled`。任务详情有 Run mode 一行；列表行只给 Unattended 任务标 `· Unattended`，Interactive 是常态，不标。
+- **编辑器**：Run mode 是一行菜单。选 Unattended 后 Permissions、Thread、Runs show 留在原位、不能点，显示固定的 Trust、New thread each run、Only in Scheduled（owner 2027-01-01）。任务详情有 Run mode 一行；列表行只给 Unattended 任务标 `· Unattended`，Interactive 是常态，不标。
 - **失败提醒**：复用 Today 的 `michi_scheduled_failed` 和现有 scheduled-run attention，不加 Scheduled 入口红点。Today 原本已显示 failed / timed_out（不依赖 Notify）；补上 Unattended 的 interrupted（文案 “was interrupted”），以及运行后自动停用的一次性 Unattended 任务。暂停的周期任务仍不显示。成功后按原机制清除；在失败那次运行的对话里接着跑（Continue、Resume 或自己发的消息）也算重试：跑的时候显示 Retrying…，跑完即清除，再失败则保留（规则只在 `backend/src/services/scheduledJobs/runContinuation.ts`；Scheduled 页和 agent 的任务工具用同一条：跑完后任务和那次运行都显示 Succeeded，时间和结果取接着跑的那一轮）；用户仍可处理、静音 Today 项。所有定时任务的失败项，“See the error” 都走 scheduled-run opener：隐藏线程进只读查看器，没有线程时进任务详情，移到工作区的线程照常打开。Notify 仍只控制原有运行完成通知。
 
 ## 验证

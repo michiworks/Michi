@@ -661,7 +661,7 @@ describe('Companion Michi source', () => {
     const { drafts } = await poll();
     const titles = Object.fromEntries(drafts.filter((draft) => draft.itemKey.startsWith('michi:peer:')).map((draft) => [draft.itemKey, draft.title]));
     assert.deepEqual(titles, {
-      'michi:peer:mac-id:req-run': 'Start an Agent Run in sample-project',
+      'michi:peer:mac-id:req-run': 'Start an agent in sample-project',
       'michi:peer:mac-id:req-job': 'Create a scheduled job in sample-project',
     });
   });

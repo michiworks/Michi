@@ -109,7 +109,7 @@ export class ScriptWorkflowError extends Error {
   }
 }
 
-const DISABLED = () => new ScriptWorkflowError('disabled', 'A feature this workflow needs is off in Settings › Experimental', 404);
+const DISABLED = () => new ScriptWorkflowError('disabled', 'Workflows need Use agents on in Settings › Agents', 404);
 const NOT_FOUND = () => new ScriptWorkflowError('not_found', 'No such workflow run', 404);
 const STALE = () => new ScriptWorkflowError('revision_mismatch', 'The script changed since you read it', 409);
 const NO_STEP = () => new ScriptWorkflowError('not_found', 'No such current workflow step', 404);
@@ -1077,7 +1077,7 @@ export class ScriptWorkflowService {
     }
   }
 
-  /** Settings › Experimental › Workflows changed: runs pause while it is off and go on when it is back. */
+  /** Settings › Agents › Use agents changed: runs pause while it is off and go on when it is back. */
   featureSwitched(): void {
     for (const live of this.live.values()) {
       if (this.allowsRecord(live.record)) live.releaseFeatureHold();
@@ -1249,7 +1249,7 @@ function pauseDetail(run: ScriptRunRecord): string | undefined {
     case 'user': return 'Paused';
     case 'budget': return 'Paused: the run reached its limit';
     case 'diverged': return 'Paused: this run took a different path than its log';
-    case 'feature_off': return 'Paused: Workflows are off in Settings › Experimental';
+    case 'feature_off': return 'Paused: Use agents is off in Settings › Agents';
   }
 }
 
@@ -1626,7 +1626,7 @@ class LiveRun {
       if (ask.kind === 'agent' && !this.record.plan.usesAgentSteps && !this.record.state.calledAgent) {
         // Aliases, eval and nested scripts can ask for agent() even when the source scan didn't see it.
         if (!this.service.deps.allowsRun({ source: this.record.plan.recipe?.source ?? null, usesAgentSteps: true })) {
-          return 'agent() needs Agent Runs in Settings › Experimental';
+          return 'agent() needs Use agents on in Settings › Agents';
         }
         this.record.state = { ...this.record.state, calledAgent: true };
         this.save();

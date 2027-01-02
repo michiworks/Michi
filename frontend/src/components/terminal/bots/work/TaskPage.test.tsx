@@ -30,50 +30,68 @@ function page(first: BotsSnapshot, over: Partial<TaskPageProps> = {}) {
 }
 const row = (name: RegExp) => screen.getByRole('button', { name });
 const opened = () => screen.getAllByRole('button', { expanded: true }).map((one) => one.querySelector('.task-step__title')?.textContent).filter(Boolean);
-const marks = (container: HTMLElement) => [...container.querySelectorAll('mark')].map((one) => one.textContent);
+const tinted = (container: HTMLElement) => [...container.querySelectorAll('[data-changed] .task-step__title')].map((one) => one.textContent);
 
 describe('TaskPage', () => {
-  it('never tints a text that changed while nobody asked here', () => {
-    const first = fixtureSnapshot().tasks[0].detail;
-    const { container, show } = page(snapshot({ home: { detail: 'Three people.', detailWas: first } }));
-    expect(marks(container)).toEqual([]);
-    show(snapshot({ home: { detail: 'Four people.', detailWas: first } }));
-    expect(marks(container)).toEqual([]);
+  it('shows a task at work by its name and steps, not by what its Bot wrote for the work', () => {
+    const { show } = page(snapshot());
+    expect(screen.getByRole('heading', { name: 'Home for New Year' })).toBeTruthy();
+    expect(screen.queryByText(/Two people/)).toBeNull();
+    show(snapshot({ home: { haltedAt: NOW } }));
+    expect(screen.queryByText(/Two people/)).toBeNull();
   });
 
-  it('tints what words said here changed, once and only for a moment', () => {
+  it('never tints a step that changed while nobody asked here', () => {
+    const { words } = fixtureSnapshot().tasks[0];
+    const { container, show } = page(snapshot());
+    show(snapshot({ home: { words: [...words, { id: 'w9', text: 'Mum comes too', at: NOW, by: 'user', turnId: 't9' }] }, gifts: { why: 'three of you now' } }));
+    expect(tinted(container)).toEqual([]);
+  });
+
+  it('tints the steps that words said here changed, once and only for a moment', () => {
     vi.useFakeTimers();
     try {
       const { words } = fixtureSnapshot().tasks[0];
       const heard = [{ id: 'h', text: 'Mum comes too', at: NOW, how: null }];
       const read = { words: [...words, { id: 'w9', text: 'Mum comes too', at: NOW, by: 'user' as const, turnId: 't9' }] };
       const { container, show } = page(snapshot(), { heard });
-      show(snapshot({ home: { ...read, detail: 'Three people, one cat at home.' } }));
-      expect(marks(container)).toEqual(['Three people,']);
+      show(snapshot({ home: read }));
+      expect(tinted(container)).toEqual([]);
+      show(snapshot({ home: read, gifts: { why: 'three of you now' } }));
+      expect(tinted(container)).toEqual(['Gifts for the family']);
       act(() => { vi.advanceTimersByTime(1500); });
-      expect(marks(container)).toEqual([]);
-      show(snapshot({ home: { ...read, detail: 'Four people, one cat at home.' } }));
-      expect(marks(container)).toEqual([]);
+      expect(tinted(container)).toEqual([]);
+      show(snapshot({ home: read, gifts: { why: 'three of you now' }, dates: { why: 'again' } }));
+      expect(tinted(container)).toEqual([]);
     } finally { vi.useRealTimers(); }
   });
 
-  it('shows a word as soon as it is said, and all of them on a click', () => {
+  it('shows a word as soon as it is said, and still once it was read without an answer', () => {
+    const { words } = fixtureSnapshot().tasks[0];
+    const heard = [{ id: 'h', text: 'Mum comes too', at: NOW, how: null }];
+    const read = { words: [...words, { id: 'w9', text: 'Mum comes too', at: NOW, by: 'user' as const, turnId: 't9' }] };
+    const said = () => screen.queryByRole('list', { name: 'What you said' })?.textContent;
     const { show } = page(snapshot());
-    expect(screen.queryByText('Get us home for New Year. The cat stays.')).toBeNull();
-    show(snapshot(), { heard: [{ id: 'h', text: 'Mum comes too', at: NOW, how: null }] });
-    const words = screen.getByRole('list', { name: 'What you said' });
-    expect(words.textContent).toBe('YouMum comes tooReading…');
+    expect(said()).toBeUndefined();
+    show(snapshot(), { heard });
+    expect(said()).toBe('YouMum comes tooReading…');
+    show(snapshot({ home: read }), { heard });
+    expect(said()).toBe('YouMum comes too');
+    show(snapshot({ home: { ...read, outcome: 'done', result: 'Booked.' } }), { heard });
+    expect(said()).toBeUndefined();
+  });
+
+  it('opens everything that was said from a finished task’s text', () => {
+    page(snapshot({ home: { outcome: 'done', result: 'Booked.' } }));
+    fireEvent.click(row(/5 steps/));
     fireEvent.click(row(/Two people/));
-    expect(within(words).getAllByRole('listitem').map((one) => one.textContent)).toEqual([
-      'YouGet us home for New Year. The cat stays.12/22 15:00', 'YouMum comes too15:00Reading…',
-    ]);
+    expect(screen.getByRole('list', { name: 'What you said' }).textContent).toBe('YouGet us home for New Year. The cat stays.12/22 15:00');
   });
 
   it('says where on a page something was said, and opens that page', () => {
     const on = { pageId: 'pg-home', title: 'Kettle home', noteId: 'n1', anchor: { kind: 'text' as const, exact: 'Tea, reimagined' } };
-    const said = { id: 'c1', text: 'Too clever', at: NOW, by: 'user' as const, turnId: 't1' };
+    const said = { id: 'c1', text: 'Too clever', at: NOW, by: 'user' as const, turnId: null };
     const { onOpenMade } = page(snapshot({ home: { words: [{ ...said, on }, { ...said, id: 'c2', text: 'Shorter', on: { ...on, noteId: 'n2', anchor: null } }] } }));
-    fireEvent.click(row(/Two people/));
     fireEvent.click(row(/^“Tea, reimagined”$/));
     expect(onOpenMade).toHaveBeenCalledWith('pg-home');
     expect(row(/^Kettle home$/)).toBeTruthy();

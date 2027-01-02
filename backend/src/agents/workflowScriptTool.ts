@@ -1,5 +1,5 @@
 /**
- * `propose_workflow` (Settings › Experimental › Workflows): a chat agent
+ * `propose_workflow` (Settings › Agents › Use agents): a chat agent
  * proposes a workflow script; Michi checks it (services/workflows/scriptMeta.ts)
  * and starts it, or shows a plan card the user starts when approval is
  * needed. A script with problems is answered with each one's path and fix,

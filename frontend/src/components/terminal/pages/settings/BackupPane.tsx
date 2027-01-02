@@ -71,7 +71,7 @@ function ExportPicker({ busy, onExport }: {
     { key: 'archived', label: 'Archived', value: String(sum(workspace => workspace.archivedConversations)), tone: 'archived' },
     { key: 'toolOutput', label: 'Tool output', tone: 'tools',
       value: megabytes(sum(workspace => workspace.bytes.toolOutput + (include.archived ? workspace.bytes.archivedToolOutput : 0)) * (contents?.gzipRatio ?? 1)) },
-    { key: 'agentRuns', label: 'Agent Runs', value: megabytes(sum(workspace => workspace.bytes.agentRuns) * (contents?.gzipRatio ?? 1)), tone: 'runs' },
+    { key: 'agentRuns', label: 'Agents', value: megabytes(sum(workspace => workspace.bytes.agentRuns) * (contents?.gzipRatio ?? 1)), tone: 'runs' },
   ];
   return <div className="settings-backup__picker">
     <div className="settings-backup__head">

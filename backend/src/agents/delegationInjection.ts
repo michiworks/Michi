@@ -28,7 +28,7 @@ import type { AgentSession } from './types';
  * still follows ends at spawn_agent, which answers that the chat has no
  * policy.
  *
- * Only while Agent Runs are on (Settings › Experimental): without them the
+ * Only while Agent Runs are on (Settings › Agents): without them the
  * session has no spawn_agent to follow it with. Agent Runs bring their own
  * context and get none.
  *

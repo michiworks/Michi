@@ -43,7 +43,7 @@ test('a Bot opens a task, the task works in its own conversation, and the Bot re
 test('something said while it works stops the turn, and the next one reads it with the change rule', async () => {
   const task = await world.start({}, turn => turn.stopped, async turn => {
     assert.match(turn.text, /^Only the phone\n\n\[Michi\] This was said while the task is going on: call task_change first/);
-    await turn.tool(T.change, { detail: 'Make it work on the phone' });
+    await turn.tool(T.change, { title: 'Ship the phone', detail: 'Make it work on the phone' });
     await turn.tool(T.finish, { result: 'Phone works' });
   });
   await world.until(() => world.turnsOf(task.nodeId!).length === 1, 'the task starts');
@@ -51,6 +51,7 @@ test('something said while it works stops the turn, and the next one reads it wi
   await world.quiet();
   const done = now(task.id);
   assert.equal(world.turnsOf(task.nodeId!).length, 2, 'one turn for it, however many reasons there were');
+  assert.equal(done.title, 'Ship the phone');
   assert.equal(done.detail, 'Make it work on the phone');
   assert.equal(done.detailWas, 'Make it work');
   assert.equal(done.words[0]!.turnId, world.turnsOf(task.nodeId!)[1]!.turnId);

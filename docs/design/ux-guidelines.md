@@ -75,6 +75,8 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 | Trust | 权限模式之一 | Trust；单次授权 Always allow this tool | Trust this tool | 模式与单次授权同名 |
 | Archive | 从侧栏隐藏，只读保留 | Archive / Restore | — | Pages 块的 Archive 实为删除 → Remove |
 | Trash | 可撤销删除的去处 | 动作按 ST-35 "Delete thread"；位置 Trash（大写 T） | Bin, trash | Delete thread / Move to Trash / Move to trash 并存；⌘K "Open trash" → Trash |
+| Agent | Michi 派出去做一件事的 agent（内部叫 Agent Run） | agent（计数：4 agents） | Agent Run, delegation, worker | 2026-12 的界面里还写 Agent Runs、Delegation（2027-01-02 改掉） |
+| Workflow | 存下来、能按名字再跑的步骤 | Workflow；运行写 `/名字` | script, recipe, preset | — |
 | Background work | 运行中工作的抽屉 | Background work | — | Settings › Michi › Model 有同名设置行 → 改名 |
 | Memory | 自动记住的偏好和事实，可查可删 | Memory | dreaming, consolidation（后台记忆整理的内部名） | "Learn from conversations"、Guesses、Crew Memory 关系不清 |
 | Follow-ups | 回复后的建议追问 | Explore further（标签与 aria-label 同） | Suggested follow-ups | 两个名字 |
@@ -244,7 +246,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-AG-05** 计划常驻为清单，随执行打勾，完成后折叠；代价高的先复述再执行。[ID][LAWS]
 - 已定（owner 2026-11-26）：不做从某一步重跑。
-- 已定（owner 2026-12-21）：agent 生成的 workflow（临时脚本、内置模板、个人模板）直接开跑，不出计划卡；取代 2026-11-15「计划卡 → 跑完再存」和 2026-11-24「没保存的脚本、内置模板出卡」里出卡的部分。仍出计划卡：不是用户自己发的回合（后台、别的对话、读过外部内容）、没信任的 repo 模板、Ask 模式、有模型用不了、配方这次要得比存的多、Settings › Experimental 的「Workflows need approval」打开。不补默认 tokens 上限。保存要批准：`save_workflow` 出批准卡，可以只存不跑；内置模板跑完的 run 也给 Save。
+- 已定（owner 2026-12-21）：agent 生成的 workflow（临时脚本、内置模板、个人模板）直接开跑，不出计划卡；取代 2026-11-15「计划卡 → 跑完再存」和 2026-11-24「没保存的脚本、内置模板出卡」里出卡的部分。仍出计划卡：不是用户自己发的回合（后台、别的对话、读过外部内容）、没信任的 repo 模板、Ask 模式、有模型用不了、配方这次要得比存的多、Settings › Experimental 的「Workflows need approval」打开（2027-01-02 起在 Settings › Agents，叫「Ask before multi-step work」）。不补默认 tokens 上限。保存要批准：`save_workflow` 出批准卡，可以只存不跑；内置模板跑完的 run 也给 Save。
 - Michi：计划随执行打勾，完成后折成一行 `5/5`；每一步可点开只看它的工具行；非 Kiro runtime 的 todo/plan 也派生 Step N/M；批量改文件先复述再执行；多模型扇出只在上一条列出的情况下用计划卡复述。
 - 目标（据 [NOE] NOE-05，作者书外文章）：从某一步分支重跑；生成新 chat、不覆盖原分支是 P1 的要求，不来自 NOE。
 - 不要：计划只出现在可折叠的推理里；turn 结束后清空计划状态。
@@ -485,6 +487,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 **UX-VS-07** 同类元素完全一致；醒目只留给需要突出的那一个。[NDD][DVI] [OWNER 2026-11-14 TK-Q5]
 - 已定（owner 2026-12-20）：对话气泡（Bot 模式、Michi 面板的 Chat）在桌面和手机都圆 12px：三个 4px，即紧凑气泡 8px 的内边距加里面代码块的 4px。它是唯一比 4px 圆的一族，只对气泡推翻 `eff30fc26`；卡片、composer、普通 pane 仍是 4px。同一段 run 里前一条以气泡结尾、后一条以气泡开头时连成一组：相隔 4px，相接的两个角 4px；中间隔着 Work、工具行、卡片或 joint 就不连。用户自己的消息不成组（`frontend/src/components/terminal/chatBubbles.css`）。
+- 已定（owner 2027-01-01，`mocks/bubble-lift/` 的 B）：这些气泡的颜色比原来深一档，六个配色一条规则：回答混 8% 的文字色（原来 4%，Black 上对 pane 只有 1.08:1），用户的混 24% 的强调色（原来 18%，Gruvbox 的两种气泡会分不开）。Bone 的回答用卡片的米色 `--term-alt`，不用灰。气泡里的链接在这两种底上仍 ≥ 4.5:1（`--term-chat-accent-text`），普通 pane 的链接不变（`tokens.ts` `chatBubblesFor`）。普通 pane 的用户气泡、卡片和输入框不变。
 - Michi：回执、caption、卡片、各 runtime 的工具行各一种结构，做成 primitive（ST-01、TR-01）；同屏突出只给需要你的那一个（UX-ST-07）；危险按钮按 ST-01 的 danger 行和 ST-35。
 - 不要：每种新回执发明一种新布局；Claude 和 Kiro 的工具行排版不同。
 - 检查：新组件的 PR 说明它复用哪个 primitive。
@@ -836,7 +839,8 @@ Voice chart（写作时逐行自查）[SWUX]：
 | Michi 面板顶上（owner 2026-12-23 13:49，`mocks/michi-k/` 的 `#p2`：「2 合成一行」） | 只有一行：标志、名字（14/600）、Chat、Today、状态的字、⋯、×。**桌面停靠时**这一行高 44，画在顶栏里面板那一列上（`data-companion-caption-host`），面板内容从顶栏下面开始，原来 36 的标签行没有了；它仍算面板的一部分（焦点和指针在里面算在面板里：Esc、⌘W、归还焦点都认它）。没有那一列时（窄窗口、手机）同一行画在面板自己里面。行下面不画线。**标志**是 `CompanionGlyph` 的形状、26，眼睛用底色画在上面（`CompanionFace`），代替原来的点：平时不动；工作中眼睛左右看（2.4s 一个来回，减弱动效时不动、停在看向一边）；连不上时闭眼、身子压扁一点；Off 时用 `--term-faint`。读屏的状态句照旧。**标签** 13，没有下划线：选中的 `--term-fg`、500，没选中的 `--term-muted`；标签的宽度一直按 500 留好，选中时别的东西不挪（ST-23）；键盘操作不变。标签后面的数字是强调色的字，没有底：Chat 是新消息数，Today 是等你的条数（`waiting.length`，看过还没处理的也算）。**「Needs you (N)」按钮去掉**，由 Today 后面的数字代替。**状态的字**照 line 173：平时没有；工作中「Checking in… · Stop」；连不上「Can’t check mail ›」；放不下时先截状态，再截名字，标签不截。**顶栏右边那一组**（Temporary、新 pane、Artifacts、页面的按钮、更新提示等）在面板停靠时整组移到面板那一列的左边，和面板关着时一样贴着最右的 pane，最右 pane 的标题照旧给它让位（`captionFade.ts`）；Michi 按钮这时不显示，× 在它的位置；关上以后按钮回来，焦点还给它（从别处打开的，焦点仍回原处）。⌘J 照旧。**手机**：一行高 46，⋯ 和 × 各 40；有要说的状态（Stop、连不上、Off）时在名字下面多一小行，名字和标签不缩；只是在工作时不写字（line 173）；手机顶栏的 Michi 按钮照旧。面板仍是平的，左边和底边的线不变（line 749）。取代：标签下面的下划线和那一行 36 的标签栏；标签上的数字药丸；line 173 里的「点」 | UX-ST-01、UX-ST-02、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
 | 页面底部的一行输入框 | 每个 Page 底部固定一行输入框，提示语「Say what to change」，和正文一样宽、左右对齐。样子取对话输入框的：同一个底色（`--term-composer-bg`）、边框和阴影，左边是灰色的 `›_`（`--term-faint`，光标在里面时变成文字色），右边是 30px 的发送按钮（`.t-action-btn.is-primary`，和对话输入框的 Send 是同一套）。只有一行纯文本，没有附件、模型和 @。按 Enter 或点发送，这句话交给 Michi 面板直接发出，说的是整页（面板里写「Targeting: 页面标题」，不带 block），然后输入框清空并让出焦点；空的不发，输入法选字的那一下 Enter 不发。页面在它下面滚动，快到输入框时渐隐到页面的底色；页面底部照旧留 120px（手机再加安全区），最后一块不会被挡住，内容不满一屏时输入框也在最下面。不显示：页面只读（workspace 已归档、连接断开、还没读到）；Michi 关着，或这个 backend 没有 Michi；远程机器上的页面（⌘J 面板读不到远程页面，见 UX-IA-10 的差距，所以不给这个入口，也没有另写原因）；All tasks、Overview、workspace 首页和 Page settings。手机同桌面，只有这几处不同：输入框高 52px、发送按钮 40px；输入的字至少 16px；键盘弹起时输入框升到键盘上面（`useKeyboardLift`，和手机对话输入框用同一个读数），底部一直留安全区，发送后键盘收起。组件是 `AskBar`（`frontend/src/components/terminal/AskBar.tsx`），提示语、读屏名称和发送都是参数，Scheduled 页以后用同一个 | UX-IA-10、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
 | 点开一个任务 | 不再弹窗。桌面：任务在 Scheduled 页右边的一格里打开，宽 560px，左边一条 1px 的线（`--term-pane-line`，和 pane 之间那条同色）；列表留在左边、变窄，打开的那一行有底色（`--term-fg` 6%）。这一格从上到下：右上角一排图标（铅笔是 Edit、运行或 Stop run、开关、⋯、关闭）；任务名 22px / 600；一行什么时候跑（「Every hour · in 24m」，没有下一次时写原因：Paused、Workspace archived 等）；提示词（长的在自己那几行里滚动）；Runs，每次带结果；Details 折叠行（下一次运行的日期和各项设置）。上次的错误（`lastError`）、只在 Scheduled 显示的任务保留多少次运行的说明、Stop run、运行被拦住时的提示都留着；Delete 在 ⋯ 里。一次运行在哪打开不变。从侧栏、对话里的回执、运行页、⌘K 进来的都落在这一格。打开时焦点进这一格；Esc 和 × 关闭，焦点回到列表里那一行（正在输入框里打字、菜单或弹窗开着时 Esc 不关它）。页面宽度不到 920px 时（窗口窄，或 Michi 面板停靠在旁边）点开任务仍用原来的弹窗：920 = 列表 360 + 这一格 560，列表再窄，任务名就只剩十来个字母。已经在这一格里打开的任务不会变成弹窗：页面在它下面变窄时（在它底部那一行说完话，Michi 面板停靠到旁边），这一格占掉列表的位置，× 回到列表，地方够了列表再回到左边；弹窗会盖住面板和面板里的确认卡。手机：任务占整屏，顶栏的「<」回列表，没有关闭；动作排在提示词下面一排：运行、Edit、开关、⋯。另外，窄列表里一行的时间放不下时换到第二行，不再压到运行按钮上（行里别的不变）。取代原来的任务详情弹窗（只在窄页面保留） | UX-IA-01、UX-PD-02 | 已定（owner 2026-12-23）、已实现 |
-| 改一个任务 | 打开的任务那一格底部固定一行输入框（`AskBar`），提示语「Change when or what」。这句话交给 Michi 面板直接发出。面板的请求只带得了页面或 block，带不了任务，所以发出的话前面写明任务名和 id（「Change the scheduled job “名字” (job id …): 你写的话」），Michi 靠它知道改哪个。改动照旧先过 Michi 自己的确认卡（`update_scheduled_job`），这一行不直接存任何东西。Edit 表单不变，从铅笔和 ⋯ 进。不显示这一行、只留 Edit：Michi 关着，或这个 backend 没有 Michi；远程机器上的任务（Michi 只改这台电脑上的任务）。窄页面的弹窗里没有这一行。手机同桌面，键盘弹起时这一行升到键盘上面 | UX-IA-10、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 改一个任务 | 打开的任务那一格底部固定一行输入框（`AskBar`），提示语「Change when or what」。这句话交给 Michi 面板直接发出。面板的请求只带得了页面或 block，带不了任务，所以发出的话前面写明任务名和 id（「Change the scheduled job “名字” (job id …): 你写的话」），Michi 靠它知道改哪个。改动照旧先过 Michi 自己的确认卡（`update_scheduled_job`），这一行不直接存任何东西。Edit 表单从铅笔和 ⋯ 进，样子见下一行。不显示这一行、只留 Edit：Michi 关着，或这个 backend 没有 Michi；远程机器上的任务（Michi 只改这台电脑上的任务）。窄页面的弹窗里没有这一行。手机同桌面，键盘弹起时这一行升到键盘上面 | UX-IA-10、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 任务的表单（Edit、New job、复制） | 两栏，宽 980：左边名字和占满高度的 prompt，右边是时间和全部设置，一屏放得下，不用滚动；窄窗口和手机变成一列：名字、prompt、时间、设置。Daily、Weekdays、Weekly 合成一排星期按钮，时间写 24 小时制；选项的说明只在菜单里出现；Unattended 固定的三项留在原位、不能点。Notify 仍是勾选框，按 Save 才生效。取代 2026-12-23「Edit 表单不变」（mock `mocks/sched-edit/` 的 B） | UX-VS-01、UX-VS-07 | 已定（owner 2027-01-01）、已实现（`ScheduledJobEditor.tsx`） |
 | 新建任务 | Scheduled 页底部固定一行输入框（`AskBar`），提示语「What should run, and when?」，和列表一样宽；列表在它下面滚动，底部留出它的位置。它取代页头的「Create with agent」和「New job」两个按钮，发出的方式和原来的 Create with agent 一样：这句话交给 Michi 面板直接发出，新任务默认放进 New job 预选的那个 workspace。New job 表单从 ⌘K 的「New scheduled job」打开（Actions 一组）。没有这一行、New job 仍在页头：Michi 关着，这个 backend 没有 Michi，这台电脑没有能排任务的 workspace，或这个服务器不跑定时任务（Michi 只在这台电脑上建任务）。还没有任务时，空状态的图标和那句话照旧，按钮按同一条：有底部这一行就不放按钮。手机同桌面，键盘弹起时这一行升到键盘上面 | UX-IA-10、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
 
 2026-12-23 owner 定了第 9 步「手机」：「手机直接按照电脑的版本做就行了」。mock 在 `mocks/michi-phone/`。颜色、字重、线的粗细、大小写、按钮的顺序和轻重、一屏有哪几段、文字，手机和桌面一样；下表写手机留着什么，和这一步改了什么：
@@ -955,6 +959,16 @@ Voice chart（写作时逐行自查）[SWUX]：
 | Workflows 的列表 | 最上面没有图，也不写上次跑得怎样：列表、点开的详情和它的步骤图都不写 Done / Failed，也没有 Open run。步骤是一行：头像加步骤名，中间 ›，轮到你是菱形，运行时才选 runtime 的仍是空圈。取代 2026-12-24 最上面每个 workflow 一条上次结果颜色的条 | UX-VS-05、UX-AG-05 | 已定（owner 2026-12-31「没必要显示最近的Workflow成功失败」）、已实现 |
 | Appearance 的图 | Dim strength 旁边两块小 pane，第二块跟着数值变暗（和真的变暗同一个算法）；Pane width mode 从下拉改成三张图的单选组，选中的有 2px `--term-fg` 框，方向键能选，单页模式下不能用 | UX-VS-01 | 已定（owner 2026-12-24）、已实现 |
 | 不加图的地方 | New chats、Permission mode、Each job runs in、Notify me、Open links in、Machines、Trash、Archived、Time 的总计、Density | UX-VS-01 | 已定（owner 2026-12-24），不做 |
+
+2027-01-02 owner 看完「一个入口」的 mock（`mocks/one-entry/`）后定了下表（「那么就按照你的Mock改好了」）：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 派 agent 的开关 | 四个变两个，都在 Settings › Agents 最上面：「Use agents」管 Agent Runs 和 workflow（server pref `enableAgentRuns`，`enableScriptWorkflows` 删掉，存着的值不再读），「Ask before multi-step work」就是原来的「Workflows need approval」。取代 2026-12-21 把它放在 Experimental。两个都只有 Michi 应用能改，因为前一个现在也打开 workflow | UX-SE-03、UX-SE-04 | 已定（owner 2027-01-02）、已实现 |
+| Delegation 页 | 改名 Agents，一直列出，关着时只有两个开关；排在 Memory 和 Skills 之间。「Delegate tasks」改叫「Use these routes」，只在 This workspace 和 This chat 出现；Your defaults 存着「关」的旧值时也出现，好再打开 | UX-SE-03、UX-CT-01 | 已定（owner 2027-01-02）、已实现 |
+| Workflows 页 | 去掉，列表成为 Skills 页最上面的一组「Workflows」，跟着那一页选的 workspace、搜索和来源；点开的详情、信任、撤销照旧。Settings 从 20 页变 19 页。列表照旧不写上次跑得怎样 | UX-SE-03、UX-IA-01 | 已定（owner 2027-01-02）、已实现 |
+| 叫什么 | 临时派出去的叫 agents，存下来能再跑的叫 workflow；界面不再写 Agent Run 和 Delegation，对话里批准派活规则的卡片除外 | UX-CT-01 | 已定（owner 2027-01-02）、已实现 |
+| agent 的改动合没合（mock 里的「3 files merged」） | 不写：Michi 不知道主 agent 合没合。workflow 照旧写「3 files, not applied yet」和 Apply | UX-AG-01 | 没做，等 owner 决定 |
 
 2026-12-08 owner 看完 Black 弹窗边界的 B/A（`mocks/black-modal-edge/`）后定了下表：
 
@@ -1129,8 +1143,9 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 左栏的任务和 Bot | 不显示进度，不画竖条 | UX-PD-03 | 已定（owner 2026-12-23） |
 | 和 Bot 说话的输入框 | 一行，没有模型和权限 | UX-IN-04 | 已定（owner 2026-12-23） |
 | Bot 正在回复时发消息 | 默认 Steer，直接进正在跑的回复；runtime 不收时留在队列，回复结束再发，不弹报错。普通对话照旧先排队 | UX-AG-04 | 已定（owner 2026-12-24）、已实现 |
-| 任务进行中说一句话 | 先停下这一步来读；目标按他说的重写，点开看原话；做完以后再说，同一件任务重新打开 | UX-AG-04 | 已定（owner 2026-12-23） |
-| 任务的目标改写后标不标 | 平时完全不标改了什么；只有人在这一页上现场说话引起的改动，亮一两秒就淡掉。取代「新的字有底色，下次打开才没」 | UX-AG-04、UX-ST-01 | 已定（owner 2026-12-24）、已实现 |
+| 任务进行中说一句话 | 先停下这一步来读；目标只在真的变了时才改，任务名不合适了也一起改，由 Bot 判断（owner 2027-01-02，取代「目标按他说的重写」）；做完以后再说，同一件任务重新打开。进行中「点开看原话」由下面「进行中的任务页显示什么」取代 | UX-AG-04 | 已定（owner 2026-12-23） |
+| 任务的目标改写后标不标 | 平时完全不标改了什么；只有人在这一页上现场说话引起的改动，亮一两秒就淡掉。取代「新的字有底色，下次打开才没」。2027-01-02 起亮的只有步骤 | UX-AG-04、UX-ST-01 | 已定（owner 2026-12-24）、已实现 |
+| 进行中的任务页显示什么 | 名字，下面直接是步骤；Bot 写给干活对话的那段任务原文（`detail`）不显示，停住的也一样。在这一页上刚说的话和 Bot 的回复显示在名字下面，读过以后也留着，离开这一页才收。做完以后原文照旧收在 `N steps` 里 | UX-PD-01 | 已定（owner 2027-01-02）、已实现（`TaskPage.tsx`） |
 | Bot 自己能定什么 | 能反悔、在它职责之内的它定，记下来让人改；花钱、对外、删除、发布一定问人 | UX-AG-01 | 已定（owner 2026-12-23） |
 | 定时任务没跑成 | 先自己再试一次，还不行才问人，同一个原因只问一次 | UX-AT-03 | 已定（owner 2026-12-23） |
 | Bot 的记忆 | 不逐条列出来 | UX-PD-01 | 已定（owner 2026-12-23） |

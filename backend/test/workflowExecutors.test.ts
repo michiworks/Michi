@@ -836,7 +836,7 @@ describe('submit_result exists only inside a workflow step', () => {
     const branch = registry.create(THREAD_NODE, '/tmp', OWNER, { owner: chatOwner(THREAD_NODE) } as never, { nodeId: THREAD_NODE, workspaceId: WORKSPACE });
     const caller = registry.create(CALLER, '/tmp', OWNER, { owner: chatOwner(CALLER) } as never, { nodeId: CALLER, workspaceId: WORKSPACE });
     assert.equal(SUBMIT_RESULT_TOOL in registeredTools(branch), false, 'off: no chat lists it');
-    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, [AGENT_RUNS_PREF]: true });
+    scriptWorkflowsFeature.apply({ [AGENT_RUNS_PREF]: true });
     assert.equal(SUBMIT_RESULT_TOOL in registeredTools(caller), false);
     const tool = registeredTools(branch)[SUBMIT_RESULT_TOOL];
     assert.ok(tool);

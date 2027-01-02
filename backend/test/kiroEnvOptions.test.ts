@@ -95,7 +95,7 @@ test('set: parsed as before, malformed values included', (t) => {
   for (const raw of ['-1', 'soon', 'Infinity']) {
     assert.equal(loadFactories({ ACP_TIMEOUT_MS: raw }).kiroEnvOptions().acpIdleTimeoutMs, 180_000, raw);
   }
-  // Settings › Experimental › Agent Runs, read per catalog.
+  // Settings › Agents › Use agents, read per catalog.
   customAgentsFeature.apply({ enableAgentRuns: true });
   assert.equal(loadFactories({}).kiroEnvOptions().customAgents?.(), true);
 });

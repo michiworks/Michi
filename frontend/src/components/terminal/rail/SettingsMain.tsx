@@ -12,7 +12,7 @@ import { useBackendConnections } from '../../../state/useBackendConnections';
 import { useAuthSession } from '../../../services/auth';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { useCompanionName } from '../../../state/companion/companionName';
-import { useWorkflowsSettingsShown } from '../../../state/workflowScriptsAvailability';
+import { usePrefs } from '../../../state/prefs';
 import { getElectron } from '../../../lib/electronBridge';
 import { AppearancePane } from '../pages/settings/AppearancePane';
 import {
@@ -23,7 +23,7 @@ import { SettingsToc } from './SettingsToc';
 import { DUR } from '../../../motion/tokens';
 import { Button } from '../../ui/controls';
 import { PhoneSettingsMenu } from './PhoneSettingsMenu';
-import { SETTINGS_GROUPS, SETTINGS_PAGES, isSettingsPage, settingsGroupTitle, settingsPageLabel, shownSettingsPages, type SettingsPage } from './settingsPages';
+import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsGroupTitle, settingsPageForRequest, settingsPageLabel, shownSettingsPages, type SettingsPage } from './settingsPages';
 import { subscribeSettingsRequests, takeSettingsReveal } from './settingsRequests';
 import { searchSettings, type SettingsSearchResult } from './settingsSearch';
 import { isImeComposing } from '../../../lib/ime';
@@ -57,11 +57,10 @@ const ArchivedPane = deferredComponent(async () => ({ default: (await import('..
 const SkillsPane = deferredComponent(async () => ({ default: (await import('../pages/settings/SkillsPane')).SkillsPane }), loading);
 const CompanionSettings = deferredComponent(() => import('../companion/CompanionSettings'), loading);
 const DelegationPane = deferredComponent(async () => ({ default: (await import('../pages/settings/DelegationPane')).DelegationPane }), loading);
-const WorkflowsPane = deferredComponent(async () => ({ default: (await import('../pages/settings/WorkflowsPane')).WorkflowsPane }), loading);
 
 /** One import per idle period. A cold Settings visit shares the pending import. */
 export function prefetchSettings(): () => void {
-  const loads = [GeneralTopicPage, ModelPane, BackupPane, MemoryPane, TrashPane, ArchivedPane, SkillsPane, CompanionSettings, DelegationPane, WorkflowsPane].map((pane) => pane.preload);
+  const loads = [GeneralTopicPage, ModelPane, BackupPane, MemoryPane, TrashPane, ArchivedPane, SkillsPane, CompanionSettings, DelegationPane].map((pane) => pane.preload);
   let cancel = () => {};
   let stopped = false;
   const schedule = () => {
@@ -126,10 +125,14 @@ function useHistoryCounts() {
 }
 
 /** The element of a page that shows a setting, found by the name a search result carries. */
-const SETTING_NAMES = '.settings-row__label, .settings-section__title, .settings-backup__title, .settings-shortcut-row__label';
-const SETTING_BLOCKS = '.settings-row, .settings-shortcut-row, .settings-section, .settings-backup';
+const SETTING_NAMES = '.settings-row__label, .settings-section__title, .settings-backup__title, .settings-shortcut-row__label, .settings-history__group-title';
+const SETTING_BLOCKS = '.settings-row, .settings-shortcut-row, .settings-history__group, .settings-section, .settings-backup';
 function findSetting(root: HTMLElement, label: string): HTMLElement | null {
-  const name = Array.from(root.querySelectorAll<HTMLElement>(SETTING_NAMES)).find((element) => element.textContent?.trim() === label);
+  const name = Array.from(root.querySelectorAll<HTMLElement>(SETTING_NAMES)).find((element) => {
+    // A list's title has its count after the name ("Routes 2").
+    const text = element.matches('.settings-history__group-title') ? element.firstChild?.textContent : element.textContent;
+    return text?.trim() === label;
+  });
   return name ? name.closest<HTMLElement>(SETTING_BLOCKS) ?? name : null;
 }
 
@@ -257,10 +260,9 @@ export default function SettingsMain({ page: requestedPage, onPageChange, worksp
   /** On a phone: the page's primary action, for the host's header (null when it has none). */
   onHeaderAction?: (action: SettingsHeaderAction | null) => void;
 }) {
-  const page = isSettingsPage(requestedPage) ? requestedPage : 'runtime';
+  const page = settingsPageForRequest(requestedPage) ?? 'runtime';
   const { activeProject, agentStatus } = useChatProjects();
-  const customAgents = agentStatus?.customAgentsEnabled === true;
-  const scriptWorkflows = useWorkflowsSettingsShown();
+  const agents = usePrefs().prefs.enableAgentRuns === true;
   const history = useHistoryCounts();
   const metaAgentAlert = useMetaAgentSettingsAlert();
   const memoryStopped = useMemoryLearningStopped();
@@ -328,10 +330,10 @@ export default function SettingsMain({ page: requestedPage, onPageChange, worksp
   }, [page]);
 
   const electron = getElectron();
-  const windowPages = useMemo(() => shownSettingsPages({ app: !!electron, customAgents, scriptWorkflows }), [electron, customAgents, scriptWorkflows]);
+  const windowPages = useMemo(() => shownSettingsPages({ app: !!electron }), [electron]);
   const results = useMemo(() => stacked ? [] : searchSettings(query, windowPages, settingsGroupTitle,
-    { name, vibrancy: !!electron?.hasVibrancy, runtime: agentStatus?.runtime }),
-  [query, stacked, windowPages, name, electron, agentStatus?.runtime]);
+    { name, vibrancy: !!electron?.hasVibrancy, runtime: agentStatus?.runtime, agents }),
+  [query, stacked, windowPages, name, electron, agentStatus?.runtime, agents]);
   const pick = (result: SettingsSearchResult) => {
     openPage(result.page, result.label);
     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
@@ -406,9 +408,6 @@ export default function SettingsMain({ page: requestedPage, onPageChange, worksp
       break;
     case 'delegation':
       body = <DelegationPane />;
-      break;
-    case 'workflows':
-      body = <WorkflowsPane workspaceId={activeProject?.id ?? null} />;
       break;
     default:
       body = <GeneralTopicPage page={page} workspaceReady={workspaceReady} onNav={onNav} />;

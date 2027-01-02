@@ -19,7 +19,7 @@ Applies to: desktop/web and local/remote backends. Source checked: 2026-12-13. T
 | Chats disappeared, empty workspace, Couldn’t save changes to a workspace | Missing history or unexpected restore behavior | `data-and-backups` |
 | Crew setup required, Sync, command changed | Crew setup, Sync or missing caller identity | `crew` |
 | Remote unreachable, machine offline, SSH / token error | Remote backend or SSH cannot connect | `remote-backend` |
-| Agents page absent, Run waiting/failed | Agents missing or Run waiting/failed | `custom-agents` |
+| No page creates agents, Run waiting/failed | Agents missing or Run waiting/failed | `custom-agents` |
 | Page not updating, Pages upkeep stopped, preference conflict, component mismatch, remote workspace offline in Pages | Pages, maintenance and generated components | `pages-and-components`, `pages-maintenance`, `page-component-design` |
 
 ## Startup: app/backend will not start or exits
@@ -126,7 +126,7 @@ A tunnel and the remote service have different lifetimes. For a saved SSH connec
 
 ## Agents missing or Run waiting/failed
 
-Custom Agents are off until Settings › Experimental › Agent Runs is on, for the backend you are connected to. Existing definitions remain stored while disabled.
+Custom Agents are off until Settings › Agents › Use agents is on, for the backend you are connected to. Existing definitions remain stored while disabled.
 
 For a Run, inspect its capability snapshot, effective permissions, environment, pending interactions and attempt error. Recovery/fallback is bounded and may wait after uncertain side effects. See `custom-agents`; do not bypass a worker's allowlist or repeat external actions blindly.
 

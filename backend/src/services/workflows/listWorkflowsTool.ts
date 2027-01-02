@@ -14,12 +14,12 @@ export interface ListWorkflowsCaller {
  * list_workflows (agents/builtinTools.ts), on every runtime: the templates
  * `/name` and run_workflow reach from this chat, one per name (the repo's
  * wins over the personal one, which wins over Michi's), with whether the user
- * trusted the file as it is now. Offered only while Settings › Experimental ›
- * Workflows is on; a session that kept it from before answers that it is off.
+ * trusted the file as it is now. Offered only while Settings › Agents › Use
+ * agents is on; a session that kept it from before answers that it is off.
  */
 export function listWorkflowsTool(caller: ListWorkflowsCaller): { content: Array<{ type: 'text'; text: string }>; isError?: boolean } {
   const fail = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true });
-  if (!scriptWorkflowsFeature.isEnabled()) return fail('Workflows are off: Settings › Experimental › Workflows turns them on.');
+  if (!scriptWorkflowsFeature.isEnabled()) return fail('Workflows are off: Use agents in Settings › Agents turns them on.');
   const owner = requestAgentOwnerOrNull(caller.ownerUserId);
   if (!owner) return fail('This conversation has no user, so it has no workflows.');
   const { roots, trust } = callerWorkflowLibrary(owner, caller.workspaceId);

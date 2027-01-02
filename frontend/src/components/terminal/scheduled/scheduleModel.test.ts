@@ -4,6 +4,8 @@ import {
   describeSchedule,
   draftToSchedule,
   formatDuration,
+  formatUpcomingRuns,
+  normalizeTime,
   relativePastTime,
   relativeTime,
   scheduleToDraft,
@@ -14,14 +16,14 @@ import { changeJobRunMode, validateJobForm, formValueFromJob } from './Scheduled
 const base: ScheduleDraft = { ...defaultScheduleDraft(Date.parse('2026-10-16T12:00:00')), timezone: 'Asia/Tokyo' };
 
 describe('draftToSchedule', () => {
-  it('compiles presets to interval and cron schedules', () => {
+  it('compiles each mode to interval and cron schedules', () => {
     expect(draftToSchedule({ ...base, mode: 'interval', intervalValue: 30, intervalUnit: 'minutes' }).schedule)
       .toEqual({ kind: 'every', everySeconds: 1800 });
-    expect(draftToSchedule({ ...base, mode: 'daily', time: '07:05' }).schedule)
+    expect(draftToSchedule({ ...base, mode: 'days', time: '07:05' }).schedule)
       .toEqual({ kind: 'cron', expression: '5 7 * * *', timezone: 'Asia/Tokyo' });
-    expect(draftToSchedule({ ...base, mode: 'weekdays', time: '09:00' }).schedule)
+    expect(draftToSchedule({ ...base, mode: 'days', time: '09:00', weekdays: [5, 4, 3, 2, 1] }).schedule)
       .toEqual({ kind: 'cron', expression: '0 9 * * 1-5', timezone: 'Asia/Tokyo' });
-    expect(draftToSchedule({ ...base, mode: 'weekly', time: '18:30', weekdays: [5, 1, 1] }).schedule)
+    expect(draftToSchedule({ ...base, mode: 'days', time: '18:30', weekdays: [5, 1, 1] }).schedule)
       .toEqual({ kind: 'cron', expression: '30 18 * * 1,5', timezone: 'Asia/Tokyo' });
     expect(draftToSchedule({ ...base, mode: 'cron', cron: ' */10  * * * * ' }).schedule)
       .toEqual({ kind: 'cron', expression: '*/10 * * * *', timezone: 'Asia/Tokyo' });
@@ -31,8 +33,9 @@ describe('draftToSchedule', () => {
 
   it('explains incomplete drafts', () => {
     expect(draftToSchedule({ ...base, mode: 'interval', intervalValue: 0 }).error).toBeTruthy();
-    expect(draftToSchedule({ ...base, mode: 'weekly', weekdays: [] }).error).toMatch(/day/);
-    expect(draftToSchedule({ ...base, mode: 'daily', time: '' }).error).toMatch(/time/);
+    expect(draftToSchedule({ ...base, mode: 'days', weekdays: [] }).error).toMatch(/day/);
+    expect(draftToSchedule({ ...base, mode: 'days', time: '' }).error).toBe('Pick a time');
+    expect(draftToSchedule({ ...base, mode: 'days', time: '24:00' }).error).toBe('Pick a time');
     expect(draftToSchedule({ ...base, mode: 'cron', cron: ' ' }).error).toMatch(/cron/);
     expect(draftToSchedule({ ...base, mode: 'once', onceAt: '' }).error).toMatch(/date/);
   });
@@ -45,10 +48,27 @@ describe('draftToSchedule', () => {
 });
 
 describe('scheduleToDraft', () => {
-  it('reopens simple cron schedules in their preset', () => {
-    expect(scheduleToDraft({ kind: 'cron', expression: '5 7 * * *', timezone: 'UTC' })).toMatchObject({ mode: 'daily', time: '07:05', timezone: 'UTC' });
-    expect(scheduleToDraft({ kind: 'cron', expression: '0 9 * * 1-5', timezone: null }).mode).toBe('weekdays');
-    expect(scheduleToDraft({ kind: 'cron', expression: '30 18 * * 1,5', timezone: null })).toMatchObject({ mode: 'weekly', weekdays: [1, 5] });
+  it('starts a new job at every day, 09:00', () => {
+    expect(draftToSchedule(base).schedule).toEqual({ kind: 'cron', expression: '0 9 * * *', timezone: 'Asia/Tokyo' });
+  });
+
+  it.each([
+    ['30 18 * * *', 'days', [0, 1, 2, 3, 4, 5, 6]],
+    ['30 18 * * 1-5', 'days', [1, 2, 3, 4, 5]],
+    ['30 18 * * 1,3', 'days', [1, 3]],
+    ['*/5 9-17 * * 2', 'cron', undefined],
+  ] as const)('reopens %s and saves it back unchanged', (expression, mode, days) => {
+    const schedule = { kind: 'cron', expression, timezone: 'UTC' } as const;
+    const draft = scheduleToDraft(schedule);
+    expect(draft.mode).toBe(mode);
+    if (days) expect([...draft.weekdays].sort()).toEqual(days);
+    expect(draftToSchedule(draft).schedule).toEqual(schedule);
+  });
+
+  it('reopens simple cron schedules as their days and time', () => {
+    expect(scheduleToDraft({ kind: 'cron', expression: '5 7 * * *', timezone: 'UTC' })).toMatchObject({ mode: 'days', time: '07:05', timezone: 'UTC' });
+    expect(scheduleToDraft({ kind: 'cron', expression: '0 9 * * 1-5', timezone: null })).toMatchObject({ mode: 'days', time: '09:00', weekdays: [1, 2, 3, 4, 5] });
+    expect(scheduleToDraft({ kind: 'cron', expression: '30 18 * * 1,5', timezone: null })).toMatchObject({ mode: 'days', weekdays: [1, 5] });
     expect(scheduleToDraft({ kind: 'cron', expression: '*/5 9-17 * * *', timezone: null })).toMatchObject({ mode: 'cron', cron: '*/5 9-17 * * *' });
     expect(scheduleToDraft({ kind: 'every', everySeconds: 7200 })).toMatchObject({ mode: 'interval', intervalValue: 2, intervalUnit: 'hours' });
     expect(scheduleToDraft({ kind: 'every', everySeconds: 600 })).toMatchObject({ intervalValue: 10, intervalUnit: 'minutes' });
@@ -77,6 +97,20 @@ describe('describeSchedule', () => {
 });
 
 describe('time helpers', () => {
+  it('writes a typed time as HH:MM, and refuses what is not one', () => {
+    expect(['9:05', ' 18:30 ', '00:00'].map(normalizeTime)).toEqual(['09:05', '18:30', '00:00']);
+    expect(['', '9', '24:00', '12:60', '6:30 PM'].map(normalizeTime)).toEqual([null, null, null, null, null]);
+  });
+
+  it('names each day of the coming runs once, midnight as 00', () => {
+    const at = (day: number, hour: number, minute: number) => new Date(2027, 0, day, hour, minute).getTime();
+    const day = (date: number) => new Date(2027, 0, date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    const now = at(1, 12, 0);
+    expect(formatUpcomingRuns([at(2, 2, 45), at(2, 10, 45), at(2, 18, 45)], now)).toBe(`${day(2)}, 02:45 · 10:45 · 18:45`);
+    expect(formatUpcomingRuns([at(2, 16, 0), at(3, 0, 0)], now)).toBe(`${day(2)}, 16:00 · ${day(3)}, 00:00`);
+    expect(formatUpcomingRuns([], now)).toBe('');
+  });
+
   const now = Date.parse('2026-10-16T12:00:00Z');
   it('formats relative times and durations', () => {
     expect(relativeTime(now + 10_000, now)).toBe('in a moment');

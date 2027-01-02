@@ -12,15 +12,17 @@
  * phone alike (owner 2026-12-20, overriding eff30fc26 for bubbles): its 8px
  * top padding plus the 4px of a code block inside it, so the two curves share
  * a centre. Bubbles are the one family rounder than 4px. Both fills are
- * translucent, so they follow the pane when it recedes. The tint is 18% so
- * that it still parts from the reply's fill on Gruvbox and Bone.
+ * translucent, so they follow the pane when it recedes; tokens.ts
+ * chatBubblesFor sets them for the palette and the accent (owner 2027-01-01).
  */
 .chat-bubbles {
   --chat-bubble-radius: calc(var(--ui-radius) * 3);
   --chat-bubble-gap: 4px;
-  --chat-bubble-bg: var(--term-lift-bg);
-  --chat-bubble-user-bg: color-mix(in srgb, var(--term-accent) 18%, transparent);
+  --chat-bubble-bg: var(--term-chat-reply-bg, var(--term-lift-bg));
+  --chat-bubble-user-bg: var(--term-chat-user-bg, var(--term-lift-bg));
 }
+/* Links and other accent words in a bubble read at 4.5:1 on its fill. */
+.chat-bubbles :is(.terminal-message-user, .terminal-message-assistant) { --term-accent-text: var(--term-chat-accent-text, var(--term-accent)); }
 
 /* A bubble is as wide as its text, up to the whole column (UX-VS-03). */
 /* A reply still streaming is one box too, around its blocks (StreamingMarkdownContent). */
@@ -59,8 +61,7 @@
    stand 4px apart, and the corners where they meet are Michi's 4px. The
    first part has to end in its bubble and the next begin with one; a Work
    fold, tool line, card, plan or continuation joint between them keeps both
-   bubbles whole and the run's usual spacing. On a 4% fill a 2px gap does not
-   show, so the gap is 4px. */
+   bubbles whole and the run's usual spacing. */
 .chat-bubbles .terminal-message-frame[data-run-part]:has(> div:last-child > .terminal-message-assistant:last-child > .prose:last-child:not(:empty)):has(+ .terminal-message-frame > div:first-child > .terminal-message-assistant:first-child > .t-pending-slot:first-child:empty + .prose:not(:empty)) > div:last-child > .terminal-message-assistant > .prose:last-child {
   border-bottom-left-radius: var(--ui-radius);
 }

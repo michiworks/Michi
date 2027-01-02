@@ -43,8 +43,8 @@ const LOOKBACK = 6;
 /** What the agent is told when a start is refused, and the tools say. */
 export function scheduledSubagentRefusal(result: Pick<ScheduledTurnAgentRuns, 'setting'>): string {
   return result.setting === 'ask'
-    ? 'This is a scheduled job\'s turn and nobody is watching it, so the subagent it would start cannot be approved (Settings › Scheduled jobs › Agent Runs in scheduled runs: Ask each time). Do the work yourself in this turn.'
-    : 'Subagents are off in scheduled jobs (Settings › Scheduled jobs › Agent Runs in scheduled runs). Do the work yourself in this turn.';
+    ? 'This is a scheduled job\'s turn and nobody is watching it, so the subagent it would start cannot be approved (Settings › Scheduled jobs › Agents in scheduled runs: Ask each time). Do the work yourself in this turn.'
+    : 'Subagents are off in scheduled jobs (Settings › Scheduled jobs › Agents in scheduled runs). Do the work yourself in this turn.';
 }
 
 /** The line a refused job's turn carries in place of the delegation policy. */

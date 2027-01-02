@@ -5,7 +5,7 @@ import { COMPOSER_EDITOR, composerEditor, openSettings, openThreadFromSidebar, s
 /**
  * A delegation policy the agent proposed, browser-side: its card under the
  * reply says what each rule sends where, Confirm saves it, and Settings ›
- * Delegation shows it for this workspace. The backend is mocked: the draft
+ * Agents shows it for this workspace. The backend is mocked: the draft
  * and the policies live in this spec.
  */
 
@@ -57,7 +57,7 @@ const CAPABILITIES = { modes: true, permissions: true, models: true, providerMod
 test('long notes leave the policy row label readable on a phone', async ({ page }) => {
   const guidance = '调研时只查资料和代码，回报结论与依据。'.repeat(8);
   await page.setViewportSize({ width: 390, height: 844 });
-  await installMockApi(page, { workspaces: [WORKSPACE], custom: async route => {
+  await installMockApi(page, { workspaces: [WORKSPACE], prefs: { enableAgentRuns: true }, custom: async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/agent/status') {
       await route.fulfill({ json: { runtime: 'claude', label: 'Claude Code', hasRequiredKey: true, customAgentsEnabled: true, capabilities: CAPABILITIES } });
@@ -69,7 +69,7 @@ test('long notes leave the policy row label readable on a phone', async ({ page 
   } });
   await page.goto('/');
   const settings = await openSettings(page);
-  await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Delegation', exact: true }).click();
+  await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Agents', exact: true }).click();
   await settings.getByRole('radio', { name: 'Your defaults' }).check();
   const label = settings.getByRole('button', { name: 'Notes for the agent', exact: true });
   const preview = settings.getByText(guidance, { exact: true });
@@ -84,7 +84,7 @@ test('long notes leave the policy row label readable on a phone', async ({ page 
   await expect(settings.getByRole('textbox', { name: 'Notes for the agent' })).toHaveValue(guidance);
 });
 
-test('a proposed delegation policy is confirmed from its card and shows in Settings › Delegation', async ({ page }) => {
+test('a proposed delegation policy is confirmed from its card and shows in Settings › Agents', async ({ page }) => {
   let status = 'pending';
   let saved: Record<string, unknown> | null = null;
   const confirms: string[] = [];
@@ -119,7 +119,7 @@ test('a proposed delegation policy is confirmed from its card and shows in Setti
     if (path === '/agent-runs/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
     return false;
   };
-  await installMockApi(page, { workspaces: [WORKSPACE], custom });
+  await installMockApi(page, { workspaces: [WORKSPACE], prefs: { enableAgentRuns: true }, custom });
   await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
   await page.goto('/');
   await openThreadFromSidebar(page, 'Sub-agents');
@@ -141,7 +141,7 @@ test('a proposed delegation policy is confirmed from its card and shows in Setti
 
   await openSettings(page);
   const settings = settingsMain(page);
-  await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Delegation', exact: true }).click();
+  await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Agents', exact: true }).click();
   await settings.getByRole('radio', { name: 'This workspace' }).check();
   await expect(settings.getByRole('button', { name: 'Simple research' })).toBeVisible();
   await expect(settings.getByRole('radio', { name: 'Use routes' })).toBeChecked();
@@ -196,7 +196,7 @@ test('a proposal that changes the saved policy says so on each rule, and lists t
     if (path === '/agent-runs/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
     return false;
   };
-  await installMockApi(page, { workspaces: [WORKSPACE], custom });
+  await installMockApi(page, { workspaces: [WORKSPACE], prefs: { enableAgentRuns: true }, custom });
   await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
   await page.goto('/');
   await openThreadFromSidebar(page, 'Sub-agents');
@@ -242,7 +242,7 @@ test('with agent leaves the scope’s words in a chat’s composer, focused, and
     if (path === '/agent-runs/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
     return false;
   };
-  await installMockApi(page, { workspaces: [WORKSPACE], custom });
+  await installMockApi(page, { workspaces: [WORKSPACE], prefs: { enableAgentRuns: true }, custom });
   await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
   await page.goto('/');
   await openThreadFromSidebar(page, 'Sub-agents');
@@ -252,7 +252,7 @@ test('with agent leaves the scope’s words in a chat’s composer, focused, and
 
   const delegation = async () => {
     const settings = await openSettings(page);
-    await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Delegation', exact: true }).click();
+    await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Agents', exact: true }).click();
     return settings;
   };
   // This chat's policy: its own composer, under what it held.

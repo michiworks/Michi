@@ -28,7 +28,7 @@
 - R7 默认只露出：要人定的、关掉的顶层任务、失败、Bot 替他定的。步骤在卡片和任务页上，原始过程要点「Open conversation」。
 - R8 「做了什么」是查询，不是模型写的总结。没有新东西时 `result` 留空，不显示。
 - R9 Bot 每回合开头带上没关的任务，和上一回合之后变过的任务、决定。没有账本，没有游标表。
-- R11 `detail` 是 Bot 的改写，可能漏掉人定的限制。所以任务每回合开头另带人的原话：开这件任务的那条消息（连同插进那次回复的话）、之后说过的最近 6 句、Bot 从主对话转达时的那条消息；子任务带整件任务的。附件列出路径，第一次读到时直接交给它。人没改口的限制都算数。只查现有的消息，不另存（`work/asked.ts`）。
+- R11 `detail` 是 Bot 的改写，可能漏掉人定的限制。所以任务每回合开头另带人的原话：开这件任务的那条消息（连同插进那次回复的话）、之后说过的最近 20 句、Bot 从主对话转达时的那条消息；子任务带整件任务的。附件列出路径，第一次读到时直接交给它。人没改口的限制都算数。只查现有的消息，不另存（`work/asked.ts`）。
 - R10 任务和决定只有这两张表，不写进 Pages 的任务库。普通对话里等人的事仍在首页和 Today，不进 `decisions`。
 
 ### 几个 Bot
@@ -45,7 +45,7 @@
 
 ### 干活时说话
 - D1 说一句，先停手：取消这一回合，带着这句话开新回合。例外：只问进度或只是问一句（`onlyAsks`），折进正在跑的回合；人刚批准的那个动作还在跑，等它跑完马上读（`after_action`）；任务已经被停住，任务照改，但不接着做（`kept_stopped`）。
-- D2 `detail` 就是目标，按他说的整段重写。平时不标改了什么；只有人开着这一页说了话、由此改的那一次，新的短句亮约 1.4 秒后淡掉（受影响的步骤也是）。点那段话，看到他说过的每一句（`words`）。
+- D2 `detail` 就是目标，只在目标真的变了时才改（京都换成金泽），要不要改由 Bot 判断，名字不合适了也一起改（`title`，它的对话跟着改名，人改过名的不动）；补充、限制、换一处做法都不改它，原话会跟着每一回合走（owner 2027-01-02）。它是写给干活的对话的：进行中的任务页不显示它，做完以后收在 `N steps` 里，点那段话看到他说过的每一句（`words`）（owner 2027-01-02）。平时不标改了什么；只有人开着这一页说了话、由此改的那一次，受影响的步骤亮约 1.4 秒后淡掉。
 - D3 每一步重新过一遍：留着、重做（写 `why`）、不用做了（划掉，写 `why`）、新加。
 - D4 有没读的话，不能收工。做完以后再说话，同一件任务重新打开。
 - D5 在问题下面打的字，由 Bot 判断是不是答案。只有答案会关掉问题；用不上的问题由它收回。
@@ -83,7 +83,7 @@
 
 ## 工具
 
-除了 `suggest_task`、`change_routine` 和 `stop_task`，说明文字用实测过的（claude-sonnet-5-6，3 件任务 × 3 种做法 × 2 次）。加了 `task_change` 又先停手之后，改目标后照旧打勾的旧步骤从 6 降到 0，没读就收工从 1/6 降到 0/6。
+除了 `suggest_task`、`change_routine` 和 `stop_task`，说明文字用实测过的（claude-sonnet-5-6，3 件任务 × 3 种做法 × 2 次）。加了 `task_change` 又先停手之后，改目标后照旧打勾的旧步骤从 6 降到 0，没读就收工从 1/6 降到 0/6。`task_change` 的说明 2027-01-02 改短后又测过一次：同一件行程任务说 6 种话，新旧各 24 次（claude-sonnet-5-6 每种 3 次，claude-opus-5-6 每种 1 次），只测说完那一回合。不该改目标的 20 次里，改了目标的从 16 次降到 0；换目的地的 4 次都改了，要求一条没丢；该重做和该去掉的步骤两版都找对了。同一天加了 `title` 再测 24 次：换目的地的 4 次都改了名字，其余 20 次没有一次改名，有 1 次（不要费用表）改了目标。
 
 | 工具 | 主对话 | 任务对话 | 说明（给模型的原文） |
 |---|---|---|---|
@@ -91,7 +91,7 @@
 | `say_to_task {task, text}` | ✓ | ✓（只对它分出去的） | Say something to a task that is going on. |
 | `task_steps {steps:[{title}]}` | | ✓ | Write down the steps of this task, before you start. 3 to 6, each a few words, in the user’s language. The user sees them. Call it again to add steps at the end. |
 | `task_step {id, state, result?, did?}` | | ✓ | Say where a step stands: working when you begin it, done with a one-line result when it is finished, failed, or dropped when it is not needed any more. `did`: up to five short lines of what you did for it. |
-| `task_change {detail?, redo, drop, add, withdraw, answers, reply}` | | ✓ | Call this first, before any other tool, whenever the user says something while the task is going on. It puts what they said into the task where they can see that it arrived. `detail` is the whole task as it stands now, in one or two sentences, with what they just said worked in and what no longer holds taken out. Go through every step: a step you do not name still holds; `redo` has to be done again or differently because of this; `drop` is not needed any more; `add` is new. `withdraw` names questions you asked that no longer matter. `answers`: only when what they said answers an open question. If they only asked how it is going, or asked a question, leave the task and the steps alone and answer in `reply`. |
+| `task_change {title?, detail?, redo, drop, add, withdraw, answers, reply}` | | ✓ | Call this first when the user says something while the task is going on, with what it changes. `title` and `detail` only when the goal itself is another one now: their own words stay with the task anyway. A step you do not name still holds; `redo` has to be done again or differently, `drop` is not needed any more, `add` is new. `withdraw` names questions you asked that no longer matter. `answers`: only when what they said answers an open question. |
 | `edit_place {comment, old, new, options?, names?}` | | ✓ | Change one place in the file of a page comment. old must be an exact passage that occurs once. If several ways are right, or a value comes from your guess rather than the user or the file, always give options: up to two other complete replacements, each with a name. Leave options out when only one way is right. The file comes from the comment, never from a path you choose. |
 | `task_ask {step?, question, why?, options, pick?, act?, stakes, decide, due?}` | | ✓ | Ask the user something only they can decide. It does not wait: go on with the steps that do not depend on the answer. The answer comes as a message. Anything that costs money, goes to other people, deletes or publishes something is always theirs. `decide: "me"` records a choice you make yourself, only when it can be undone and lies within your duty; the user sees it and can change it. |
 | `task_wait {step?, who, check_at?}` | | ✓ | You wait for someone or something outside: say who, and when to look again. |
@@ -125,7 +125,7 @@
 - **Bot 详情**（owner 2026-12-28，mock `mocks/bots-task-artifacts/`，`BotDetails.tsx`）：Bot 顶上只有一个按钮，在右边一栏打开它，再按关掉；三个标签 Tasks、Artifacts、Settings，打开时是上次看的那个；换一个 Bot 时跟着换。Every Bot 是两个列表共用的：列所有 Bot 的。Zoom 时左边是列表（460），右边是打开的那一件，那一件自己不再有 Zoom 和 Close。手机是单独一页。
 - **Tasks**：Needs you（问题一条一行，点开就在这里答，答完下一个自己打开）、Working、Waiting（停住的也在）、Suggested、Scheduled、Done（收着），没有东西的组不出现。一件任务：名字、现在的一步和它在做什么、`1 of 5`，按数字在原地展开步骤，按名字在同一栏打开任务页，Back 回来；Every Bot 时名字后面是脸。Scheduled 的一条在原地展开：最后说了什么、最近几次、Run now 和开关。Add a task 直接开一件任务，写的字就是目标，不经过对话。
 - **Artifacts**：Bot 做的所有页面和文件，按日期分组：缩略图、名字、类型和来源任务、时间。搜名字、任务名和类型。点开在同一栏，Back 回来；名字下面是来源任务，按下去打开它。只列存成 Artifact 的，没存的文件不在这里；任务和定时运行的说明里要它做完就存（`botInstructions.ts`）。
-- **任务页**：名字、目标那一段（点开看原话）、步骤一条一条，点开看做了什么；有问题的那一步自动打开，选项是单选卡，最后一个主按钮用 `act` 的字，右边 Open conversation。底下输入框 `Or say it your way`。右上：停、开分支、关（手机没有关，用外壳的 Back）。做完以后（owner 2026-12-24，mock `mocks/bots-task-result/`）换成：完整回答（`answer`，没有就用 `result`）、这件任务做的东西、`N steps` 一行，任务原文和步骤都收在里面。做的东西（owner 2026-12-28）：能预览的里面最新的一个是大图，其余一行一个；另外的多于 3 个时先列 2 个和 `N more`。点了在右边原地打开，Back 回来，标题右边 `‹ 2 / 3 ›` 换到这件任务的下一个。在进行中列在步骤下面，写着多久前更新。重新打开时回到步骤，回答留着，下次收工不给新的就还是它。
+- **任务页**：名字、在这一页上刚说的话和回复、步骤一条一条（不显示任务原文，owner 2027-01-02），点开看做了什么；有问题的那一步自动打开，选项是单选卡，最后一个主按钮用 `act` 的字，右边 Open conversation。底下输入框 `Or say it your way`。右上：停、开分支、关（手机没有关，用外壳的 Back）。做完以后（owner 2026-12-24，mock `mocks/bots-task-result/`）换成：完整回答（`answer`，没有就用 `result`）、这件任务做的东西、`N steps` 一行，任务原文和步骤都收在里面。做的东西（owner 2026-12-28）：能预览的里面最新的一个是大图，其余一行一个；另外的多于 3 个时先列 2 个和 `N more`。点了在右边原地打开，Back 回来，标题右边 `‹ 2 / 3 ›` 换到这件任务的下一个。在进行中列在步骤下面，写着多久前更新。重新打开时回到步骤，回答留着，下次收工不给新的就还是它。
 - **几个 Bot**：步骤画成图，下面是它们之间的话，输入框右边是收件人的脸。
 - **Settings**：脸、名字、职责，都在原处改，改了就生效，没有 Save；Where、Model、Permissions、Memory、Archive。定时的在 Tasks 里，做的东西在 Artifacts 里。
 - **记忆一页**：Settings › Memory 打开，右边是主题名，一条都没有就没有这一行。脸、`What Travel remembers`、每个主题一段话；点一句：Open conversation、Correct、Forget。Forget 先从页面上拿掉，Undo 的提示过去以后才真的删（删了的笔记接口还原不了），这段时间里关窗口就马上删。

@@ -7,7 +7,7 @@ import { installMockApi, sseBody, type SseEvent } from './mockApi';
 import { openThreadFromSidebar } from './shell';
 
 /**
- * Script workflows (Settings › Experimental › Workflows) against the mock
+ * Script workflows (Settings › Agents › Use agents) against the mock
  * API: one chat whose reply proposed or ran a script workflow, and the
  * workflow-runs feed that sends the run whenever it changes. The runs are
  * the moments of mocks/michi-workflows/mock/all.html: the review loop, the
@@ -389,7 +389,7 @@ export async function openScriptChat(page: Page, run: WorkflowRunDtoV1, opts: {
       tool: opts.tool ?? PROPOSE,
       output: opts.output ?? toolOutput(proposal(run.scriptPlan?.planRevision ?? 1)),
     })],
-    prefs: { enableAgentRuns: true, enableScriptWorkflows: true, workflowsNeedApproval: true },
+    prefs: { enableAgentRuns: true, workflowsNeedApproval: true },
     custom,
   });
   await page.addInitScript((palette) => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false, ...(palette ? { terminalPalette: palette } : {}) })), opts.palette);

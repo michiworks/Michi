@@ -1,69 +1,20 @@
-/* Settings › Workflows (WorkflowsPane.tsx, WorkflowShape.tsx): the template
-   library as rows, each drawing its steps from meta, and a workflow's detail
-   level with its graph, which runs top to bottom on a narrow page. */
-.wf-lib { margin: 0; padding: 0; list-style: none; }
-/* A row: its name and tags over its steps, Review at the right. */
-.wf-card {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 16px;
-  min-height: 48px;
-  padding: 9px 0;
-  font-size: var(--fs-md);
-}
-.wf-card > * { grid-column: 1; min-width: 0; }
-.wf-card > .wf-card-end { position: relative; z-index: 1; grid-row: 1 / span 2; grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; pointer-events: none; }
-.wf-card-end > .ui-btn { pointer-events: auto; }
-.wf-card::before { content: ''; position: absolute; inset: 0 -10px; border-radius: var(--ui-radius-sm); pointer-events: none; }
-@media (hover: hover) { .wf-card:hover::before { background: color-mix(in srgb, var(--term-fg) 4%, transparent); } }
-.terminal-settings[data-stacked] .wf-card > .wf-card-end { grid-row: auto; grid-column: 1; justify-content: flex-start; }
-.wf-card-top {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  min-width: 0;
-}
-/* The card's open action: its name, stretched over the card; the controls in it sit above. */
-.wf-card-open {
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.wf-card-open::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-}
-.wf-card-open:focus-visible { outline: 2px solid transparent; }
-.wf-card:has(.wf-card-open:focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
-.wf-card-top .wf-lib-tag,
-.wf-card-flags { position: relative; z-index: 1; }
-.wf-card-flags {
-  display: inline-flex;
-  gap: 8px;
-  color: var(--term-muted);
-}
-.wf-card-hidden {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  min-height: 48px;
-  color: var(--term-muted);
-  font-size: var(--fs-sm);
-}
-.wf-card-hidden .wf-lib-name { color: var(--term-muted); font-weight: 400; }
+/* Settings › Skills (WorkflowLibrary.tsx, WorkflowShape.tsx): what a
+   workflow's row adds to the history list's row (history.css), its steps
+   drawn from meta, and a workflow's detail level with its graph, which runs
+   top to bottom on a narrow page. */
+.wf-card-main { display: grid; gap: 4px; min-width: 0; }
+.wf-card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+/* The trust tag stands on the source tag's line. */
+.wf-card-top .settings-status-swap { display: inline-flex; line-height: 18px; vertical-align: top; }
+.wf-card-flags { display: inline-flex; gap: 8px; color: var(--term-muted); }
+/* Above the row's open action, which covers the rest. */
+.wf-card-end { position: relative; z-index: 1; }
+.wf-card[data-shadowed] .settings-history__title { color: var(--term-muted); font-weight: 400; }
+/* Narrow: Review stands under the steps, not beside them. */
+.terminal-settings[data-stacked] .wf-card > .wf-card-end { grid-row: 2; grid-column: 2 / -1; justify-self: start; }
 
 /* The row's steps on one line: a mark per role and the step's name, a diamond where you decide. */
-.wf-shape { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; padding: 0; color: var(--term-mid); list-style: none; }
+.wf-shape { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; padding: 0; color: var(--term-mid); font-size: var(--fs-md); list-style: none; }
 .wf-shape-step { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .wf-shape-next { flex: none; margin-right: 2px; color: var(--term-faint); }
 .wf-shape-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -118,6 +69,7 @@
   font-family: var(--font-mono);
   font-size: var(--fs-md);
 }
+.terminal-settings--drawer[data-stacked] .wf-detail-copy { width: 44px; height: 44px; }
 .wf-detail-command code { color: var(--term-fg); }
 .wf-detail-command em { color: var(--term-muted); font-style: normal; }
 .wf-detail-mono { font-family: var(--font-mono); font-size: var(--fs-md); }
@@ -229,16 +181,8 @@
     white-space: nowrap;
   }
 }
-.wf-lib-name {
-  font-family: var(--font-mono);
-  font-variant-ligatures: none;
-  font-feature-settings: "calt" 0, "liga" 0;
-  font-weight: 600;
-  color: var(--term-fg);
-  overflow-wrap: anywhere;
-}
-.wf-card .wf-lib-name { font-family: var(--ui-font); font-size: var(--fs-xl); font-weight: 500; line-height: 1.5; }
 .wf-lib-note {
+  margin: 0;
   color: var(--term-muted);
   font-size: var(--fs-sm);
   line-height: 1.45;

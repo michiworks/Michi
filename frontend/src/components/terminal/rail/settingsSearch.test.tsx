@@ -31,7 +31,7 @@ describe('Settings pages', () => {
 
   it('groups pages by what they are about: the agent, the app and its data', () => {
     expect(SETTINGS_GROUPS.map((group) => [group.title, group.pages])).toEqual([
-      ['Agent', ['runtime', 'companion', 'memory', 'skills', 'delegation', 'workflows', 'scheduled']],
+      ['Agent', ['runtime', 'companion', 'memory', 'delegation', 'skills', 'scheduled']],
       ['App', ['machines', 'links', 'appearance', 'notifications', 'shortcuts', 'update', 'account', 'experimental']],
       ['Data', ['trash', 'archived', 'backup', 'time']],
     ]);
@@ -49,6 +49,10 @@ describe('Settings pages', () => {
     expect(settingsPageForRequest('trash')).toBe('trash');
     expect(settingsPageForRequest('general')).toBe('machines');
     expect(settingsPageForRequest('data')).toBe('backup');
+    // Workflows was a page; it is a group of Skills now.
+    expect(settingsPageForRequest('workflows')).toBe('skills');
+    expect(settingsRevealForRequest('workflows')).toBe('Workflows');
+    expect(settingsPageForRequest('delegation')).toBe('delegation');
     expect(settingsPageForRequest('nope')).toBeNull();
     expect(pageForSection('runtime')).toBe('runtime');
   });
@@ -117,6 +121,19 @@ describe('Settings search', () => {
   it('finds the settings that need window vibrancy only where the window has it', () => {
     expect(search('vibrancy').map((result) => result.label)).toEqual([]);
     expect(searchSettings('vibrancy', ALL_PAGES, groupOf, { vibrancy: true }).map((result) => result.label)).toEqual(['Window glass']);
+  });
+
+  it('finds Agents and its workflows by their old words, what needs agents only while they are on', () => {
+    const on = (query: string) => searchSettings(query, ALL_PAGES, groupOf, { agents: true });
+    for (const query of ['delegation', 'agent runs', '委派']) {
+      expect(search(query), query).toContainEqual(expect.objectContaining({ page: 'delegation', label: 'Use agents', path: 'Agent › Agents' }));
+    }
+    expect(search('workflows need approval')[0]).toMatchObject({ page: 'delegation', label: 'Ask before multi-step work' });
+    expect(search('task class')).toEqual([]);
+    expect(on('task class')[0]).toMatchObject({ page: 'delegation', label: 'Routes' });
+    expect(search('recipe')).toEqual([]);
+    expect(on('recipe')[0]).toMatchObject({ page: 'skills', label: 'Workflows', path: 'Agent › Skills' });
+    expect(on('workflows')[0]).toMatchObject({ page: 'skills', label: 'Workflows' });
   });
 
   it('only searches the pages it is given', () => {

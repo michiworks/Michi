@@ -1288,7 +1288,7 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
         });
     }
 
-    // Script workflows (Settings › Experimental › Workflows): chat slots only, like
+    // Script workflows (Settings › Agents › Use agents): chat slots only, like
     // multi-model plans; listed only while the toggle is on. Proposing a script shows
     // its plan card; running a saved template starts it when the user trusted it.
     for (const [toolName, handler] of [[PROPOSE_WORKFLOW_TOOL, proposeWorkflowTool], [RUN_WORKFLOW_TOOL, runWorkflowTool]] as const) {

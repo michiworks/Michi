@@ -302,7 +302,7 @@ describe('ModelPane Kiro sidecar title setting', () => {
     const modeRow = screen.getByRole('combobox', { name: 'Permission mode' }).closest('.settings-row') as HTMLElement;
     fireEvent.click(within(modeRow).getByRole('button', { name: 'More about this setting' }));
     expect(modeRow.querySelector('.info-tip__text')?.textContent)
-      .toBe('Changes apply to the next turn. Agent Runs follow the chat’s mode within their own access. Kiro run YOLO as Trust.');
+      .toBe('Changes apply to the next turn. Agents follow the chat’s mode within their own access. Kiro run YOLO as Trust.');
 
     prefsOverride = { globalPermissions: false };
     view.rerender(<ModelPane activeProjectId={null} />);

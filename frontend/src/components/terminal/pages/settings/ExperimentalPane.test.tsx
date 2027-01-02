@@ -27,50 +27,9 @@ beforeEach(() => {
   state.agentStatus = null;
 });
 
-it('turns Agent Runs on through the backend pref, then refreshes the status that shows its entry points', async () => {
-  state.saveServerPref.mockResolvedValue(true);
+it('has neither switch of Settings › Agents', () => {
   render(<ExperimentalPane />);
-  const runs = screen.getByRole('switch', { name: 'Agent Runs' });
-  expect(runs.getAttribute('aria-checked')).toBe('false');
-  fireEvent.click(runs);
-  expect(state.saveServerPref).toHaveBeenCalledWith('enableAgentRuns', true);
-  await waitFor(() => expect(state.refreshAgentStatus).toHaveBeenCalledTimes(1));
-});
-
-it('keeps Workflows off until Agent Runs is on, then saves it through the backend pref', async () => {
-  const { rerender } = render(<ExperimentalPane />);
-  const workflows = screen.getByRole('switch', { name: 'Workflows' }) as HTMLButtonElement;
-  expect(workflows.disabled).toBe(true);
-  expect(screen.getByText('Needs Agent Runs')).toBeTruthy();
-
-  state.prefs = { ...DEFAULT_PREFS, enableAgentRuns: true };
-  state.saveUiOnlyServerPref.mockResolvedValue('saved');
-  rerender(<ExperimentalPane />);
-  expect(workflows.disabled).toBe(false);
-  expect(screen.queryByText('Needs Agent Runs')).toBeNull();
-  fireEvent.click(workflows);
-  expect(state.saveUiOnlyServerPref).toHaveBeenCalledWith('enableScriptWorkflows', true);
-  await waitFor(() => expect(state.refreshAgentStatus).toHaveBeenCalledTimes(1));
-  expect(state.saveServerPref).not.toHaveBeenCalled();
-});
-
-it('keeps the saved workflow preference while Agent Runs is off', () => {
-  state.prefs = { ...DEFAULT_PREFS, enableScriptWorkflows: true };
-  render(<ExperimentalPane />);
-  expect(screen.getByRole('switch', { name: 'Workflows' })).toHaveProperty('disabled', true);
-  expect(screen.getByRole('switch', { name: 'Workflows' }).getAttribute('aria-checked')).toBe('false');
-});
-
-it('says why the backend refused Workflows as not the Michi app’s, and a failed save as before', async () => {
-  state.prefs = { ...DEFAULT_PREFS, enableAgentRuns: true };
-  state.saveUiOnlyServerPref.mockResolvedValueOnce('refused').mockResolvedValueOnce('failed');
-  render(<ExperimentalPane />);
-  fireEvent.click(screen.getByRole('switch', { name: 'Workflows' }));
-  expect((await screen.findByRole('alert')).textContent).toContain('Only the Michi app can change this. Open Michi on the computer that runs this backend.');
-  fireEvent.click(screen.getByRole('switch', { name: 'Workflows' }));
-  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Could not save.'));
-  expect(refusal.uiOnlyRefusalMessage).toHaveBeenCalledTimes(1);
-  expect(state.refreshAgentStatus).not.toHaveBeenCalled();
+  expect(screen.getAllByRole('switch').map((item) => item.getAttribute('aria-label'))).toEqual(['Claude Code Mode', 'Bots', 'Steps for longer work']);
 });
 
 it('saves Claude Code Mode as a setting only the Michi app may change', async () => {
@@ -110,27 +69,10 @@ it('says why Bots could not be saved, under its own row, and saves again on Retr
   const bots = screen.getByRole('switch', { name: 'Bots' });
   expect(bots.getAttribute('aria-checked')).toBe('true');
   fireEvent.click(bots);
-  expect((await screen.findByRole('alert')).textContent).toContain('Could not save.');
+  expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t save.');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Only the Michi app can change this.'));
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   expect(state.saveUiOnlyServerPref.mock.calls).toEqual([['enableBotMode', false], ['enableBotMode', false], ['enableBotMode', false]]);
-});
-
-
-it('keeps workflow approval off by default and disabled until Workflows is on, saving with the UI token', async () => {
-  state.saveUiOnlyServerPref.mockResolvedValue('saved');
-  const { rerender } = render(<ExperimentalPane />);
-  const approval = screen.getByRole('switch', { name: 'Workflows need approval' });
-  expect(approval.getAttribute('aria-checked')).toBe('false');
-  expect(approval).toHaveProperty('disabled', true);
-  state.prefs = { ...DEFAULT_PREFS, enableAgentRuns: true, enableScriptWorkflows: true };
-  rerender(<ExperimentalPane />);
-  expect(approval).toHaveProperty('disabled', false);
-  expect(screen.getByText('Each workflow waits for Start, except trusted recipes')).toBeTruthy();
-  fireEvent.click(approval);
-  expect(state.saveUiOnlyServerPref).toHaveBeenCalledWith('workflowsNeedApproval', true);
-  expect(state.saveServerPref).not.toHaveBeenCalled();
-  await waitFor(() => expect(state.refreshAgentStatus).toHaveBeenCalledTimes(1));
 });

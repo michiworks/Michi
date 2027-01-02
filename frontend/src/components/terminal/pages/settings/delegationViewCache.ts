@@ -1,7 +1,7 @@
 import type { DelegationScopeRef, DelegationViewV1 } from '../../../../services/api/delegationPolicies';
 
 /**
- * The last view Settings › Delegation read of each scope, for this window:
+ * The last view Settings › Agents read of each scope, for this window:
  * the page shows it at once when it opens again and reads it again behind
  * it. A write at a connection drops that connection's other views, whose
  * inherited policy it may have changed.

@@ -645,7 +645,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -679,7 +679,6 @@
                       "enableFollowUps",
                       "followUpCount",
                       "expandFollowUpsOnPhone",
-                      "enableAgentRuns",
                       "reviewAutoRead",
                       "claudePromptCacheTtl",
                       "claudeSubagentModel",
@@ -3347,7 +3346,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3381,7 +3380,6 @@
                       "enableFollowUps",
                       "followUpCount",
                       "expandFollowUpsOnPhone",
-                      "enableAgentRuns",
                       "reviewAutoRead",
                       "claudePromptCacheTtl",
                       "claudeSubagentModel",
@@ -6396,7 +6394,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6430,7 +6428,6 @@
                       "enableFollowUps",
                       "followUpCount",
                       "expandFollowUpsOnPhone",
-                      "enableAgentRuns",
                       "reviewAutoRead",
                       "claudePromptCacheTtl",
                       "claudeSubagentModel",
@@ -7318,7 +7315,7 @@
       },
       {
         "name": "propose_delegation_policy",
-        "description": "When the user says which work to keep handing to another agent, propose one rule change at a time; the other rules stay. Nothing applies until the user confirms the card. After confirmation, spawn_agent takes {taskClass, task} for each rule. The taskClass review is also used by conversations Today opens to review a CR: \"from now on use model X for reviews\" means upsert the review rule. End your turn after proposing. Built-in subagent mode and limits are set only in Settings › Delegation. Use runtime and model ids from list_ready_models.",
+        "description": "When the user says which work to keep handing to another agent, propose one rule change at a time; the other rules stay. Nothing applies until the user confirms the card. After confirmation, spawn_agent takes {taskClass, task} for each rule. The taskClass review is also used by conversations Today opens to review a CR: \"from now on use model X for reviews\" means upsert the review rule. End your turn after proposing. Built-in subagent mode and limits are set only in Settings › Agents. Use runtime and model ids from list_ready_models.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7423,7 +7420,7 @@
                   "properties": {
                     "remove": {
                       "type": "string",
-                      "description": "An existing taskClass. To remove the last rule, turn delegation off in Settings › Delegation."
+                      "description": "An existing taskClass. The last rule goes with its policy: the user deletes that in Settings › Agents."
                     }
                   },
                   "required": [
@@ -9619,7 +9616,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, notifications, notificationSounds, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, enableSteps, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -9653,7 +9650,6 @@
                       "enableFollowUps",
                       "followUpCount",
                       "expandFollowUpsOnPhone",
-                      "enableAgentRuns",
                       "reviewAutoRead",
                       "claudePromptCacheTtl",
                       "claudeSubagentModel",

@@ -28,6 +28,8 @@
 .task-page__count { color: var(--term-muted); }
 .task-page__course-body { display: grid; gap: 14px; padding: 6px 10px 0; }
 .task-goal[data-quiet] { display: contents; }
+/* The name and the line under it keep what follows close; steps want their distance. The answer has its own. */
+:is(.task-page__title, .task-page__standing) + .task-goal[data-quiet] + :not(.task-page__answer) { margin-top: 12px; }
 .task-page__own { display: grid; gap: 14px; scroll-margin-block: 12px; }
 .task-page__own > :not(.task-page__result) { margin-left: 26px; }
 .task-page__composer { flex: none; width: 100%; max-width: 676px; margin: 0 auto; padding: 0 20px 12px; }
@@ -62,7 +64,6 @@ button.task-goal__text { cursor: pointer; transition: background var(--t-quick) 
 }
 button.task-goal__text:active { background: var(--term-hover-bg, var(--term-alt)); }
 .task-goal__text:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
-.task-goal__text mark { --task-flash: color-mix(in srgb, var(--term-run) 30%, transparent); margin: 0 -2px; padding: 1px 2px; border-radius: var(--ui-radius-sm); background: none; color: inherit; animation: task-flash calc(2 * var(--t-slow) + var(--t-enter)) var(--t-ease); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 /* What was just asked for on this page, held and then gone (TaskPage.tsx FLASH_MS). */
 @keyframes task-flash {
   from, 60% { background-color: var(--task-flash); }

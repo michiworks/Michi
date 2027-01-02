@@ -94,7 +94,7 @@ describe('ToolCallGroup — handoffs to another machine', () => {
       const { container } = render(<ToolCallGroup tools={tools} />);
       const lines = [...container.querySelectorAll('.agent-line-group')].map((group) => group.querySelector('button.agent-line')?.textContent ?? group.textContent ?? '');
       expect(lines).toHaveLength(4);
-      expect(lines[1]).toContain('Handed to devbox · Agent Run in michi-dev');
+      expect(lines[1]).toContain('Handed to devbox · agent in michi-dev');
       expect(lines[2]).toContain('Handed to devbox · Scheduled job in michi-dev');
       expect(lines.join('\n')).not.toMatch(/and handed/);
     } finally {

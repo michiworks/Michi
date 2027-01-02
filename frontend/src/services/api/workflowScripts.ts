@@ -20,7 +20,7 @@ import { sendWithUiToken } from './uiToken';
 import { requestRun } from './workflowRuns';
 
 /**
- * Script workflows on one backend (Settings › Experimental › Workflows):
+ * Script workflows on one backend (Settings › Agents › Use agents):
  * the template library and trust (backend/src/routes/workflowScripts.ts,
  * GET /workflows and the writes only Michi's UI may make), a proposed run's
  * Start, Cancel and meta edit, an ended run's Apply and Discard (U12), one
@@ -42,10 +42,10 @@ export class WorkflowScriptsMissingError extends Error {
   }
 }
 
-/** Workflows are off on this backend (Settings › Experimental). */
+/** Workflows are off on this backend (Settings › Agents › Use agents). */
 export class WorkflowScriptsOffError extends Error {
   constructor() {
-    super('Workflows are off on this backend. Turn them on in Settings › Experimental.');
+    super('Workflows are off on this backend. Turn on Use agents in Settings › Agents.');
     this.name = 'WorkflowScriptsOffError';
   }
 }
@@ -69,7 +69,7 @@ function strings(value: unknown, max: number): string[] {
   return Array.isArray(value) ? value.flatMap((item) => text(item, 64) ?? []).slice(0, max) : [];
 }
 
-/** The steps and roles drawn in Settings › Workflows; null when malformed. */
+/** The steps and roles drawn in Settings › Skills; null when malformed. */
 function parseShape(value: unknown): WorkflowTemplateShapeV1 | null {
   const raw = record(value);
   if (!raw || !Array.isArray(raw.phases)) return null;

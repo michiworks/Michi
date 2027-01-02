@@ -1,5 +1,5 @@
 /**
- * Script workflows (Settings › Experimental › Workflows): a workflow
+ * Script workflows (Settings › Agents › Use agents): a workflow
  * template is a JavaScript file whose `export const meta = {...}` is a plain
  * literal, read without running the script. The plan card, the recipe
  * direct-run check and role resolution look only at `meta`; the body runs in
@@ -54,7 +54,7 @@ export interface WorkflowTemplateSummaryV1 {
   trust?: { id: string; trustedAt: number };
   /** The higher source whose template of the same name `/name` runs instead. */
   shadowedBy?: WorkflowScriptSource;
-  /** What Settings › Workflows draws, read from meta without running the script; absent when meta is not a plain literal. */
+  /** What Settings › Skills draws, read from meta without running the script; absent when meta is not a plain literal. */
   shape?: WorkflowTemplateShapeV1;
 }
 

@@ -1,7 +1,7 @@
 import { plural, SCHEDULED_JOB_LIMITS, type ScheduledJobRunStatus, type ScheduledJobSchedule } from 'michi-shared';
 
-/** Editor-friendly representation of a schedule. Presets compile to cron. */
-export type ScheduleMode = 'interval' | 'daily' | 'weekdays' | 'weekly' | 'once' | 'cron';
+/** Editor-friendly representation of a schedule. Days and a time compile to cron. */
+export type ScheduleMode = 'days' | 'interval' | 'once' | 'cron';
 /** The editor offers minutes and up; seconds appear only for an interval an agent set that is not whole minutes. */
 export type IntervalUnit = 'seconds' | 'minutes' | 'hours' | 'days';
 
@@ -19,16 +19,11 @@ export interface ScheduleDraft {
   onceAt: string;
 }
 
-export const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-export const SCHEDULE_MODE_LABELS: Record<ScheduleMode, string> = {
-  interval: 'Interval',
-  daily: 'Daily',
-  weekdays: 'Weekdays',
-  weekly: 'Weekly',
-  once: 'Once',
-  cron: 'Cron',
-};
+/** The days in the order a week strip shows them: Monday first. */
+export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+export const DAY_LETTER = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+export const DAY_NAME = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const UNIT_SECONDS: Record<IntervalUnit, number> = { seconds: 1, minutes: 60, hours: 3600, days: 86_400 };
 
@@ -54,11 +49,11 @@ export function defaultScheduleDraft(now: number = Date.now()): ScheduleDraft {
   tomorrowNine.setDate(tomorrowNine.getDate() + 1);
   tomorrowNine.setHours(9, 0, 0, 0);
   return {
-    mode: 'daily',
+    mode: 'days',
     intervalValue: 1,
     intervalUnit: 'hours',
     time: '09:00',
-    weekdays: [1],
+    weekdays: [...WEEK_ORDER],
     cron: '0 9 * * 1-5',
     timezone: localTimeZone(),
     onceAt: toDateTimeLocal(tomorrowNine.getTime()),
@@ -72,6 +67,18 @@ function parseTime(time: string): { hour: number; minute: number } | null {
   const minute = Number(match[2]);
   if (hour > 23 || minute > 59) return null;
   return { hour, minute };
+}
+
+/** A typed time as HH:MM ("9:05" is "09:05"); null when it is not one. */
+export function normalizeTime(time: string): string | null {
+  const parsed = parseTime(time);
+  return parsed && formatClock(parsed.hour, parsed.minute);
+}
+
+/** Days as cron writes them: every day is *, Monday to Friday 1-5. */
+function cronDays(weekdays: readonly number[]): string {
+  const days = [...new Set(weekdays)].filter((day) => day >= 0 && day <= 6).sort((a, b) => a - b).join(',');
+  return days === '0,1,2,3,4,5,6' ? '*' : days === '1,2,3,4,5' ? '1-5' : days;
 }
 
 export type DraftResult = { schedule: ScheduledJobSchedule; error?: undefined } | { schedule?: undefined; error: string };
@@ -88,18 +95,11 @@ export function draftToSchedule(draft: ScheduleDraft): DraftResult {
       if (seconds > SCHEDULED_JOB_LIMITS.maxEverySeconds) return { error: `Run at least once every ${SCHEDULED_JOB_LIMITS.maxEverySeconds / UNIT_SECONDS.days} days` };
       return { schedule: { kind: 'every', everySeconds: seconds } };
     }
-    case 'daily':
-    case 'weekdays':
-    case 'weekly': {
+    case 'days': {
       const time = parseTime(draft.time);
       if (!time) return { error: 'Pick a time' };
-      let days = '*';
-      if (draft.mode === 'weekdays') days = '1-5';
-      if (draft.mode === 'weekly') {
-        const selected = [...new Set(draft.weekdays)].filter((day) => day >= 0 && day <= 6).sort((a, b) => a - b);
-        if (selected.length === 0) return { error: 'Pick at least one day' };
-        days = selected.join(',');
-      }
+      const days = cronDays(draft.weekdays);
+      if (!days) return { error: 'Pick at least one day' };
       return { schedule: { kind: 'cron', expression: `${time.minute} ${time.hour} * * ${days}`, timezone } };
     }
     case 'once': {
@@ -131,10 +131,8 @@ export function scheduleToDraft(schedule: ScheduledJobSchedule, now: number = Da
   const timezone = schedule.timezone ?? draft.timezone;
   const match = SIMPLE_CRON.exec(schedule.expression);
   if (match && Number(match[1]) <= 59 && Number(match[2]) <= 23) {
-    const time = `${pad(Number(match[2]))}:${pad(Number(match[1]))}`;
-    if (match[3] === '*') return { ...draft, mode: 'daily', time, timezone, cron: schedule.expression };
-    if (match[3] === '1-5') return { ...draft, mode: 'weekdays', time, timezone, cron: schedule.expression };
-    return { ...draft, mode: 'weekly', time, timezone, cron: schedule.expression, weekdays: match[3].split(',').map(Number) };
+    const weekdays = match[3] === '*' ? [...WEEK_ORDER] : match[3] === '1-5' ? [1, 2, 3, 4, 5] : match[3].split(',').map(Number);
+    return { ...draft, mode: 'days', time: formatClock(Number(match[2]), Number(match[1])), weekdays, timezone, cron: schedule.expression };
   }
   return { ...draft, mode: 'cron', cron: schedule.expression, timezone };
 }
@@ -172,6 +170,22 @@ export function formatDateTime(ms: number, now: number = Date.now()): string {
     month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }),
     hour: '2-digit', minute: '2-digit', hour12: false,
   });
+}
+
+/** Coming runs, soonest first: "Sat, Jan 2, 02:45 · 10:45". A run on the same day as the one before it is its time alone. */
+export function formatUpcomingRuns(runs: readonly number[], now: number = Date.now()): string {
+  const year = new Date(now).getFullYear();
+  let day = '';
+  return runs.map((run) => {
+    const date = new Date(run);
+    const clock = formatClock(date.getHours(), date.getMinutes());
+    if (date.toDateString() === day) return clock;
+    day = date.toDateString();
+    const shown = date.toLocaleDateString(undefined, {
+      weekday: 'short', month: 'short', day: 'numeric', ...(date.getFullYear() === year ? {} : { year: 'numeric' }),
+    });
+    return `${shown}, ${clock}`;
+  }).join(' · ');
 }
 
 /** "in 5m", "in 3h", "2 days ago", "just now": minutes and hours written as Today and Pages write them. */

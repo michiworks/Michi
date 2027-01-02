@@ -2352,7 +2352,7 @@ const PEER_OUTCOME_WORDS: Record<NonNullable<ThreadMessageSource['outcome']>, st
  * that thread there, with the Run in view, when this window reaches that machine.
  */
 function peerResultTitle(source: ThreadMessageSource): React.ReactNode {
-  const title = source.fromTitle ?? (source.about === 'agent_run' ? 'Agent Run' : source.about === 'scheduled_job' ? 'Scheduled job' : 'a thread');
+  const title = source.fromTitle ?? (source.about === 'agent_run' ? 'Agent' : source.about === 'scheduled_job' ? 'Scheduled job' : 'a thread');
   let run: ReturnType<typeof remoteEntityIdentity> = null;
   let holder: ReturnType<typeof remoteEntityIdentity> = null;
   if (source.about === 'agent_run' && source.kind === 'reply' && !source.declined && source.fromRunId) {
@@ -2388,9 +2388,9 @@ function systemInputLine(
       icon: <ServerIcon />,
       caption: <span>From {remote.fromMachine} · {peerResultTitle(remote)}{outcome ? ` · ${outcome}` : ''}</span>,
       title: remote.declined ? `Declined on ${remote.fromMachine}` : remote.about && reply
-        ? `${remote.about === 'agent_run' ? 'Agent Run' : 'Scheduled job'} on ${remote.fromMachine}${outcome ? ` · ${outcome}` : ''}`
+        ? `${remote.about === 'agent_run' ? 'Agent' : 'Scheduled job'} on ${remote.fromMachine}${outcome ? ` · ${outcome}` : ''}`
         : reply ? `A thread on ${remote.fromMachine} answered`
-          : remote.about ? `A thread on ${remote.fromMachine} asked for this Agent Run` : `Sent from a thread on ${remote.fromMachine}`,
+          : remote.about ? `A thread on ${remote.fromMachine} asked for this agent` : `Sent from a thread on ${remote.fromMachine}`,
       ...(reply ? {} : { open: true as const }),
     };
   }

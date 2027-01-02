@@ -11,6 +11,7 @@ import { SkeletonList } from '../../ui/Loading';
 import { agentRunSessionId } from '../agentRuns/agentRunSubagent';
 import { ChangeCounts } from '../agentRuns/AgentRunControls';
 import { MoreIcon } from '../icons';
+import { WORKFLOWS_TITLE } from '../rail/settingsPages';
 import { requestSettings } from '../rail/settingsRequests';
 import { ACTION_LABEL, RUNTIME_LABEL, workflowRuntimes, workflowStartedByLabel, workflowTokensLabel } from '../workflows/workflowPresentation';
 import { runtimeName } from '../workflows/RuntimeDot';
@@ -134,7 +135,7 @@ function MoreMenu({ run, onPanel }: { run: WorkflowRunDtoV1; onPanel: (panel: Pa
   const items: ActionMenuEntry[] = [
     ...(run.definition ? [{ id: 'script', label: run.runtime === 'claude' || run.scriptPlan ? 'Script' : 'Inputs', onSelect: () => onPanel('script') }] : []),
     ...(run.log.length > 0 ? [{ id: 'log', label: `Log, ${run.log.length}`, onSelect: () => onPanel('log') }] : []),
-    ...(run.startedBy?.recipe ? [{ id: 'settings', label: 'Workflow settings', onSelect: () => requestSettings('workflows') }] : []),
+    ...(run.startedBy?.recipe ? [{ id: 'settings', label: 'Workflow settings', onSelect: () => requestSettings('skills', WORKFLOWS_TITLE) }] : []),
   ];
   if (items.length === 0) return null;
   return (

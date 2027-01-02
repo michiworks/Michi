@@ -3,12 +3,8 @@ import {
   BellIcon, CalendarClockIcon, ClockIcon, EyeOffIcon, FastForwardIcon, FolderIcon, InfoIcon, PlayIcon,
   ShieldAskIcon, ShieldOffIcon, ThreadIcon, TrashIcon, type IconComponent,
 } from '../icons';
+import { DAY_LETTER, DAY_NAME, WEEK_ORDER } from '../scheduled/scheduleModel';
 import './approvalBody.css';
-
-/** The days in the order the strip shows them: Monday first. */
-const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
-const DAY_LETTER = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-const DAY_NAME = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function iconOf(fact: UserInputApprovalFact): IconComponent {
   switch (fact.icon) {

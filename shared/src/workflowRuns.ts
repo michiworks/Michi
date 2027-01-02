@@ -418,7 +418,7 @@ export function isWorkflowRunAwaitingStart(run: Pick<WorkflowRunDtoV1, "runtime"
   return run.runtime === "michi" && (run.multiModel?.phase === "proposed" || run.scriptPlan?.phase === "proposed");
 }
 
-/** A script workflow's run (Settings › Experimental › Workflows): runtime 'michi' with a script plan. */
+/** A script workflow's run (Settings › Agents › Use agents): runtime 'michi' with a script plan. */
 export function isWorkflowScriptRun(run: Pick<WorkflowRunDtoV1, "runtime" | "scriptPlan">): boolean {
   return run.runtime === "michi" && run.scriptPlan !== undefined;
 }

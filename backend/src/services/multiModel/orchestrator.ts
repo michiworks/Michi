@@ -116,7 +116,7 @@ const DETAIL = {
   noAnswer: 'No branch produced an answer',
   interrupted: 'Interrupted: Michi restarted while this ran. Retry continues it.',
   /** A workflow plan (plan v2) left open when they were retired: script workflows replace them. */
-  retired: 'Workflow plans were retired: this one ended when Michi restarted. Its branches stay as they were; workflows (Settings › Experimental) replace it.',
+  retired: 'Workflow plans were retired: this one ended when Michi restarted. Its branches stay as they were; workflows (Settings › Agents) replace it.',
 } as const;
 
 const NEXT_HINT = 'The plan card is shown to the user. End your turn now with one short sentence; do not repeat the plan. '

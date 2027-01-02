@@ -46,7 +46,7 @@ interface ScriptRunEndWakeDeps {
   /** threadMessageWakes.ts carryReplyTrust: an untrusted step turn makes the wake untrusted. */
   carryTrust: (from: TurnRef, to: TurnRef, runtimeId: string) => void;
   titleOf: (nodeId: string) => string | null;
-  /** The run as stored (ScriptRunStore.get), whatever Settings › Experimental says. */
+  /** The run as stored (ScriptRunStore.get), whatever Settings › Agents says. */
   storedRun: (ownerUserId: string, runId: string) => ScriptRunRecord | null;
   /** WakeDispatcher.schedule. */
   schedule: (wakeId: string) => void;
@@ -196,7 +196,7 @@ export function createScriptRunEndWake(deps: ScriptRunEndWakeDeps): { port: Scri
 
   const source: WakeSource = {
     kind: 'workflow_end',
-    // Delivered whatever Settings › Experimental says: the run already ended.
+    // Delivered whatever Settings › Agents says: the run already ended.
     enabled: () => true,
     // Spec D3: a Stop of the turn that started the run does not withdraw its end wake.
     withdrawOnCallerStop: false,

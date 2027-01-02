@@ -46,7 +46,6 @@ const PENDING = {
     'components/terminal/pages/settings/BackgroundPane.tsx': 1,
     'components/terminal/pages/settings/BedrockConfigPanel.tsx': 3,
     'components/terminal/pages/settings/DelegationPane.tsx': 3,
-    'components/terminal/pages/settings/ExperimentalPane.tsx': 1,
     'components/terminal/pages/settings/ModelPane.tsx': 1,
     'components/terminal/pages/settings/TrashPane.tsx': 2,
     'components/terminal/pages/settings/UpdatePane.tsx': 1,

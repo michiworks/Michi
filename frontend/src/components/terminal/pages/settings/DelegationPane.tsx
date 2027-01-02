@@ -16,6 +16,7 @@ import { isLocalConnectionId, LOCAL_BACKEND_CONNECTION_ID, projectConnectionId }
 import { useRuntimeCatalog } from '../../../../hooks/useRuntimeCatalog';
 import { modelDisplayLabel } from '../../../../lib/modelLabel';
 import { isImeComposing } from '../../../../lib/ime';
+import { usePrefs } from '../../../../state/prefs';
 import type { AgentStatus } from '../../../../services/api';
 import {
   DELEGATION_ACCESS, DELEGATION_LIMITS, DELEGATION_SCOPES, delegationAccessAvailable, delegationAccessTakesFolders, deleteDelegationPolicy, fetchDelegationView,
@@ -39,6 +40,7 @@ import { SettingsSkeleton, SettingsErrorRow } from './SettingsStatus';
 import { SettingsFormFooter, SettingsNavRow, SettingsRow, SettingsSection } from './SettingsSection';
 import { useSettingsEntrance, useSettingsBack, useSettingsHeaderAction, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
 import { uiOnlyRefusalMessage } from './uiOnlyRefusal';
+import { useServerPrefSwitch } from './useServerPrefSwitch';
 import {
   draftProblems, EMPTY_DRAFT, LIMITS, limitsLine, newRoute, routeIsLimited, routeProblems, routeTaskClass, sameBody, toBody, toDraft,
   type Draft, type LimitKey, type RouteEntry,
@@ -47,14 +49,17 @@ import './history.css';
 import './delegationSettings.css';
 
 /**
- * Settings › Delegation: the delegation policy of one scope (your defaults,
+ * Settings › Agents: whether chats may hand work out at all (Use agents) and
+ * whether a workflow waits for Start; then, while it is on, the delegation
+ * policy of one scope (your defaults,
  * the active workspace, the focused chat). The page lists its routes, each a
  * kind of task and the runtime and model it goes to; a route, the limits and
  * the notes for the agent open as levels of the page, as a skill does in
  * Settings › Skills. A chat follows its own policy, else its workspace's,
  * else your defaults; a scope without one shows the policy it follows.
- * Delegate tasks turns the scope's policy off and on, keeping its routes,
- * and saves at once; turning a followed policy off saves a copy of it here.
+ * Use these routes turns a workspace's or a chat's policy off and on, keeping
+ * its routes, and saves at once; turning a followed policy off saves a copy
+ * of it here. Your defaults have it only while they are saved as off.
  */
 
 const L = DELEGATION_LIMITS;
@@ -390,13 +395,15 @@ type Level =
   | { kind: 'limits' }
   | { kind: 'notes' };
 
-function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
+function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent, onLevel }: {
   connectionId: string;
   scopeRef: DelegationScopeRef;
   /** The scope picker, shown above the list, with the on/off row under it. */
   appliesTo: (followsNote: string | null, toggle?: React.ReactNode) => React.ReactNode;
   /** Continue in a chat, whose agent proposes the policy; absent where no chat can take it. */
   askAgent?: (change: boolean) => void;
+  /** Says whether a level of the page is open, which takes the whole page. */
+  onLevel: (open: boolean) => void;
 }) {
   const { agentStatus } = useChatProjects();
   const cacheKey = delegationViewKey(connectionId, scopeRef);
@@ -468,10 +475,17 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
   useSettingsHeaderAction(ready && !level && !inherited && draft && !atMost ? 'Add route' : null, openNew, { icon: PlusIcon });
   // An opened level, and the list it returns to, start at their top.
   const levelKey = level ? `${level.kind}:${level.kind === 'route' ? level.key : ''}` : null;
+  const levelOpen = level !== null;
+  // Before paint, so a level never shows under the page's switches.
+  useLayoutEffect(() => {
+    if (!levelOpen) return;
+    onLevel(true);
+    return () => onLevel(false);
+  }, [levelOpen, onLevel]);
   useLayoutEffect(() => { root.current?.closest('.terminal-settings-content')?.scrollTo?.({ top: 0 }); }, [levelKey]);
 
   if (!ready) {
-    return <div ref={root}>{appliesTo(null)}<SettingsSection title="Routes">
+    return <div className="delegation-settings" ref={root}>{appliesTo(null)}<SettingsSection title="Routes">
       {load.status === 'loading' ? <SettingsSkeleton /> : <SettingsErrorRow message="Couldn’t load the policy." onRetry={reload} />}
     </SettingsSection></div>;
   }
@@ -596,7 +610,7 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
         if (await save({ ...draft, routes: draft.routes.filter((entry) => entry.key !== route.key) })) toList();
       };
       // As on the list, Save and Cancel show once there is something to keep.
-      return content(<Level entrance backLabel="Delegation" onBack={() => toList(routeTaskClass(route))}
+      return content(<Level entrance backLabel="Agents" onBack={() => toList(routeTaskClass(route))}
         head={<RouteHead route={route} counts={counts} invalid={hasNameProblem(problems)} onRename={(label) => setRoute({ ...route, label })} />}
         footer={<SaveFooter show={dirty || problems.length > 0 || !!error}>
           <Button variant="primary" disabled={!dirty} busy={busy === 'save'} busyLabel="Saving…" aria-disabled={!!busy || undefined}
@@ -618,7 +632,7 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
     const next = { ...base, routes: [...base.routes, level.route] };
     const own = routeProblems(next, level.route);
     const setNew = (route: RouteEntry) => setLevel({ kind: 'new', route });
-    return content(<Level entrance backLabel="Delegation" onBack={() => { setProblems([]); toList(); }}
+    return content(<Level entrance backLabel="Agents" onBack={() => { setProblems([]); toList(); }}
       head={<RouteHead route={level.route} invalid={hasNameProblem(problems.length ? own : [])} onRename={(label) => setNew({ ...level.route, label })} />}
       footer={<SettingsFormFooter>
         <Button variant="primary" busy={busy === 'save'} busyLabel="Adding…" aria-disabled={!!busy || undefined}
@@ -630,12 +644,12 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
     </Level>);
   }
   if (level?.kind === 'limits' && draft) {
-    return content(<Level entrance backLabel="Delegation" title="Limits" kind={`Each Run these routes start · ${SCOPE_LABEL[scope]}`} onBack={() => toList()} footer={footer}>
+    return content(<Level entrance backLabel="Agents" title="Limits" kind={`Each agent these routes start · ${SCOPE_LABEL[scope]}`} onBack={() => toList()} footer={footer}>
       <LimitsEditor draft={draft} onChange={(key, value) => update({ ...draft, limits: { ...draft.limits, [key]: value } })} />
     </Level>);
   }
   if (level?.kind === 'notes' && draft) {
-    return content(<Level entrance backLabel="Delegation" title="Notes for the agent" kind="Sent with the routes: how to tell one kind of task from another." onBack={() => toList()} footer={footer}>
+    return content(<Level entrance backLabel="Agents" title="Notes for the agent" kind="Sent with the routes: how to tell one kind of task from another." onBack={() => toList()} footer={footer}>
       <label className="sr-only" htmlFor={notesId}>Notes for the agent</label>
       <textarea id={notesId} className="ui-input delegation-notes" rows={8} maxLength={L.guidance} value={draft.guidance} autoFocus
         placeholder="Simple research is one question answered from the code; a small change is a few lines with a test."
@@ -657,8 +671,9 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
   }
   const offerAgent = !!askAgent && !!saved && !dirty;
   const runs = usageParts(shown.routes, usage);
-  const toggle = <SettingsRow label="Delegate tasks" description={shown.enabled ? undefined : 'Routes are kept; tasks stay with the chat’s agent.'}
-    control={<Switch aria-label="Delegate tasks" on={shown.enabled} busy={busy === 'toggle'} aria-disabled={!!busy || undefined}
+  // Your defaults turn off with Use agents; a policy saved as off before that can still be turned on here.
+  const toggle = (scope !== 'user' || saved?.enabled === false) && <SettingsRow label="Use these routes" description={shown.enabled ? undefined : 'Routes are kept; tasks stay with the chat’s agent.'}
+    control={<Switch aria-label="Use these routes" on={shown.enabled} busy={busy === 'toggle'} aria-disabled={!!busy || undefined}
       onChange={(on) => { if (!busy) void setEnabled(on); }} />} />;
   return content(<>
     {runs && <SummaryGround label="Runs by route" count={runs.total} unit={`${runs.total === 1 ? 'run' : 'runs'} in 7 days`}><SummaryBar parts={runs.parts} /></SummaryGround>}
@@ -688,7 +703,40 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
   </>);
 }
 
+/** The page's two switches. They stay mounted while a level is open, so a save on its way keeps its answer. */
+function AgentSwitches({ hidden }: { hidden: boolean }) {
+  const { prefs } = usePrefs();
+  const { busy, toggle, saveError } = useServerPrefSwitch<'enableAgentRuns' | 'workflowsNeedApproval'>();
+  const choice = useChoiceEntrance();
+  const off = !prefs.enableAgentRuns;
+  if (hidden) return null;
+  return <SettingsSection title="Agents">
+    <SettingsRow label="Use agents" description="When off, running agents finish and no new ones start."
+      control={<Switch on={prefs.enableAgentRuns} busy={busy === 'enableAgentRuns'} aria-label="Use agents"
+        onChange={(on) => { choice.mark(); void toggle('enableAgentRuns', on); }} />}>
+      {saveError('enableAgentRuns')}
+    </SettingsRow>
+    <SettingsRow label="Ask before multi-step work" description="Each workflow waits for Start, except ones you trust."
+      disabled={off} reason={<ChoiceRows pointer={choice.pointer}>{off && 'Needs Use agents'}</ChoiceRows>}
+      control={<Switch on={prefs.workflowsNeedApproval} busy={busy === 'workflowsNeedApproval'} aria-label="Ask before multi-step work"
+        disabled={off} onChange={(on) => void toggle('workflowsNeedApproval', on)} />}>
+      {saveError('workflowsNeedApproval')}
+    </SettingsRow>
+  </SettingsSection>;
+}
+
 export function DelegationPane() {
+  const { prefs } = usePrefs();
+  const [levelOpen, setLevelOpen] = useState(false);
+  return <>
+    <AgentSwitches hidden={levelOpen} />
+    {/* Off, the backend answers the policy's routes 404: nothing of it is read or shown. */}
+    {prefs.enableAgentRuns && <ScopedPolicy onLevel={setLevelOpen} />}
+  </>;
+}
+
+/** The policy of the scope picked under Applies to. */
+function ScopedPolicy({ onLevel }: { onLevel: (open: boolean) => void }) {
   const { activeProject } = useChatProjects();
   const { focusedNodeId } = useChatStore();
   const projectId = activeProject?.id ?? null;
@@ -718,5 +766,5 @@ export function DelegationPane() {
     {toggle}
   </SettingsSection>;
   return <PolicyEditor key={`${connectionId}:${scope}:${scopeRef.workspaceId}:${scopeRef.nodeId}`} connectionId={connectionId} scopeRef={scopeRef}
-    appliesTo={appliesTo} askAgent={askAgent} />;
+    appliesTo={appliesTo} askAgent={askAgent} onLevel={onLevel} />;
 }

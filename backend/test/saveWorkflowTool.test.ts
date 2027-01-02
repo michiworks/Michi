@@ -56,7 +56,7 @@ beforeEach(() => {
   getDb().prepare('UPDATE workspaces SET cwd = ? WHERE id = ?').run(repo, WORKSPACE);
   getDb().exec('DELETE FROM workflow_trust');
   getDb().prepare('UPDATE nodes SET memory_mode = NULL WHERE id = ?').run(CALLER);
-  scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+  scriptWorkflowsFeature.apply({ enableAgentRuns: true });
   userTurn();
   steps = new FakeSteps(() => 'done');
   ({ service, hub } = makeService(steps, {

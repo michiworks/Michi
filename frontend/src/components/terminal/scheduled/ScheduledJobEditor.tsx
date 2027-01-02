@@ -6,7 +6,8 @@ import type { ResolvedNodeBinding } from '../../../state/nodeBindingResolution';
 import { ComposerModelPicker } from '../ComposerModelPicker';
 import { effortFraction, resolveComposerReasoning } from '../composerReasoning';
 import type { PaneMenuAnchor } from '../PaneComposerToolbarLeft';
-import { RuntimeTargetButton, type RuntimeTarget } from '../pages/settings/RuntimeTarget';
+import { TargetParts, targetSummary, type RuntimeTarget } from '../pages/settings/RuntimeTarget';
+import { runtimeName } from '../workflows/RuntimeDot';
 import type {
   ChatPermissionMode,
   ScheduledJobDto,
@@ -18,7 +19,10 @@ import type {
 import { UNATTENDED_JOB_FIELDS, SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS, SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION } from 'michi-shared';
 import { ModalShell } from '../../ui/ModalShell';
 import { Button, Checkbox } from '../../ui/controls';
-import { Radio } from '../pages/settings/controls';
+import { MenuField } from '../../ui/FormRows';
+import { HoverTip } from '../../ui/Popover';
+import { Segmented } from '../../ui/Segmented';
+import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { createScheduledJob, previewScheduledJobSchedule, updateScheduledJob } from '../../../services/api/scheduledJobs';
 import { applyWorkspaceCommands, fetchPersistenceCapabilities, supportsWorkspaceWrites } from '../../../services/api/persistence';
 import { serializeWorkspaceRow } from '../../../state/workspacePersistenceRows';
@@ -27,11 +31,13 @@ import { PERMISSION_CHOICES } from '../ComposerPermissionControl';
 import { catalogKey, useRuntimeProfileChoices } from '../agents/AgentRuntimeProfileFields';
 import { useRuntimeFieldCatalog } from '../agents/useRuntimeFieldCatalog';
 import {
-  SCHEDULE_MODE_LABELS,
-  WEEKDAY_LABELS,
+  DAY_LETTER,
+  DAY_NAME,
+  WEEK_ORDER,
   defaultScheduleDraft,
   draftToSchedule,
-  formatDateTime,
+  formatUpcomingRuns,
+  normalizeTime,
   scheduleToDraft,
   timeZoneOptions,
   type ScheduleDraft,
@@ -136,7 +142,12 @@ export function validateJobForm(value: JobFormValue): { input?: ScheduledJobInpu
   };
 }
 
-const MODES: ScheduleMode[] = ['interval', 'daily', 'weekdays', 'weekly', 'once', 'cron'];
+const MODES: ReadonlyArray<{ value: ScheduleMode; label: string }> = [
+  { value: 'days', label: 'Days' },
+  { value: 'interval', label: 'Interval' },
+  { value: 'once', label: 'Once' },
+  { value: 'cron', label: 'Cron' },
+];
 
 const errorId = (fieldId: string) => `${fieldId}-error`;
 
@@ -144,26 +155,14 @@ const errorId = (fieldId: string) => `${fieldId}-error`;
 const invalidProps = (fieldId: string, error: string | undefined) =>
   error ? { 'aria-invalid': true, 'aria-describedby': errorId(fieldId) } as const : {};
 
-function Field({ label, htmlFor, error, hint, children }: {
-  label: string;
-  htmlFor?: string;
-  error?: string;
-  hint?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="sched-field">
-      <label className="sched-field-label" htmlFor={htmlFor}>{label}</label>
-      {children}
-      {error
-        ? <p className="sched-field-error" id={htmlFor && errorId(htmlFor)} role="alert">{error}</p>
-        : hint ? <p className="sched-field-hint">{hint}</p> : null}
-    </div>
-  );
+function FieldError({ fieldId, error }: { fieldId: string; error?: string }) {
+  return error ? <p className="sched-field-error" id={errorId(fieldId)} role="alert">{error}</p> : null;
 }
 
-/** Read by the machine that will run the job. */
-function SchedulePreview({ draft, connectionId }: { draft: ScheduleDraft; connectionId: string }) {
+const CATCH_UP = 'If Michi is off or asleep at run time, the job runs once when it is back.';
+
+/** The coming runs, read by the machine that will run the job. */
+function SchedulePreview({ draft, connectionId, phone }: { draft: ScheduleDraft; connectionId: string; phone: boolean }) {
   const compiled = draftToSchedule(draft);
   const key = compiled.schedule ? JSON.stringify(compiled.schedule) : '';
   const [preview, setPreview] = React.useState<{ key: string; runs: number[]; error?: string } | null>(null);
@@ -179,97 +178,143 @@ function SchedulePreview({ draft, connectionId }: { draft: ScheduleDraft; connec
     // `key` captures the compiled schedule.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, connectionId]);
-  if (compiled.error) return <p className="sched-field-hint">{compiled.error}</p>;
-  if (!preview || preview.key !== key) return <p className="sched-field-hint">&nbsp;</p>;
-  if (preview.error) return <p className="sched-field-error" role="alert">{preview.error}</p>;
+  const current = preview?.key === key ? preview : null;
+  // Days run at one time and Once runs once: the next run says it all.
+  const several = draft.mode === 'interval' || draft.mode === 'cron';
+  if (!compiled.error && current?.error) return <p className="sched-field-error" role="alert">{current.error}</p>;
+  return <>
+    <HoverTip label={CATCH_UP} disabled={phone}>
+      <p className="sched-coming" data-several={several || undefined} aria-live="polite">
+        {compiled.error ?? (!current ? null : current.runs.length === 0 ? 'No upcoming runs'
+          : <>Next <span>{formatUpcomingRuns(several ? current.runs : current.runs.slice(0, 1))}</span></>)}
+      </p>
+    </HoverTip>
+    {/* A phone has no hover; a screen reader reads it here either way. */}
+    <p className={phone ? 'sched-field-hint' : 'sr-only'}>{CATCH_UP}</p>
+  </>;
+}
+
+/** The time a job runs at, in 24 hours as Michi writes times; a phone's own control has its wheel. */
+function TimeField({ phone, value, onChange, ...aria }: {
+  phone: boolean;
+  value: string;
+  onChange: (next: string) => void;
+} & Pick<React.AriaAttributes, 'aria-invalid' | 'aria-describedby'>) {
   return (
-    <p className="sched-field-hint" aria-live="polite">
-      {preview.runs.length === 0 ? 'No upcoming runs' : `Next: ${preview.runs.map((run) => formatDateTime(run)).join(' · ')}`}
-    </p>
+    <input className="ui-input sched-time" type={phone ? 'time' : 'text'} aria-label="Time of day" placeholder={phone ? undefined : 'HH:MM'}
+      autoComplete="off" maxLength={5} {...aria} value={value} onChange={(event) => onChange(event.target.value)}
+      onBlur={() => { const time = normalizeTime(value); if (time && time !== value) onChange(time); }} />
   );
 }
 
 function ScheduleFields({ draft, connectionId, onChange, error }: { draft: ScheduleDraft; connectionId: string; onChange: (next: ScheduleDraft) => void; error?: string }) {
   const set = <K extends keyof ScheduleDraft>(key: K, next: ScheduleDraft[K]) => onChange({ ...draft, [key]: next });
+  const phone = usePhoneLayout();
   const zones = React.useMemo(() => timeZoneOptions(draft.timezone), [draft.timezone]);
-  const usesZone = draft.mode !== 'interval' && draft.mode !== 'once';
-  // A weekly job with a time but no day fails on its days (draftToSchedule
-  // checks the time first); any other error is about the mode's own input.
-  const daysError = draft.mode === 'weekly' && draft.time !== '' && draft.weekdays.length === 0 ? error : undefined;
+  // A job with a time but no day fails on its days (draftToSchedule checks
+  // the time first); any other error is about the mode's own input.
+  const daysError = draft.mode === 'days' && normalizeTime(draft.time) && draft.weekdays.length === 0 ? error : undefined;
   const inputError = invalidProps('sched-schedule', daysError ? undefined : error);
+  // About 420 zones: a native list finds one by typing.
+  const zone = (
+    <select className="ui-select sched-zone" aria-label="Timezone" value={draft.timezone}
+      onChange={(event) => set('timezone', event.target.value)}>
+      {zones.map((name) => <option key={name} value={name}>{name}</option>)}
+    </select>
+  );
   return (
-    <div className="sched-field">
-      <label className="sched-field-label" htmlFor="sched-mode">Schedule</label>
-      <select id="sched-mode" className="ui-select" value={draft.mode}
-        onChange={(event) => set('mode', event.target.value as ScheduleMode)}>
-        {MODES.map((mode) => <option key={mode} value={mode}>{SCHEDULE_MODE_LABELS[mode]}</option>)}
-      </select>
-      <div className="sched-schedule-body">
-        {draft.mode === 'interval' && (
-          <div className="sched-inline">
-            <span>Every</span>
-            <input className="ui-input sched-number" type="number" min={1} aria-label="Interval" {...inputError}
-              value={draft.intervalValue} onChange={(event) => set('intervalValue', Number(event.target.value))} />
-            <select className="ui-select sched-auto" aria-label="Interval unit" value={draft.intervalUnit}
-              onChange={(event) => set('intervalUnit', event.target.value as ScheduleDraft['intervalUnit'])}>
-              {draft.intervalUnit === 'seconds' && <option value="seconds">seconds</option>}
-              <option value="minutes">minutes</option>
-              <option value="hours">hours</option>
-              <option value="days">days</option>
-            </select>
-          </div>
-        )}
-        {draft.mode === 'weekly' && (
-          <div className="sched-days" role="group" aria-label="Days of the week"
-            aria-describedby={daysError && errorId('sched-schedule')}>
-            {WEEKDAY_LABELS.map((label, day) => {
-              const on = draft.weekdays.includes(day);
-              return (
-                <button key={label} type="button" className="sched-day" aria-pressed={on}
-                  onClick={() => set('weekdays', on ? draft.weekdays.filter((value) => value !== day) : [...draft.weekdays, day])}>
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {(draft.mode === 'daily' || draft.mode === 'weekdays' || draft.mode === 'weekly') && (
-          <div className="sched-inline">
-            <span>at</span>
-            <input className="ui-input sched-auto" type="time" aria-label="Time of day" {...inputError} value={draft.time}
-              onChange={(event) => set('time', event.target.value)} />
-          </div>
-        )}
-        {draft.mode === 'once' && (
-          <input className="ui-input" type="datetime-local" aria-label="Run at" {...inputError} value={draft.onceAt}
-            onChange={(event) => set('onceAt', event.target.value)} />
-        )}
-        {draft.mode === 'cron' && (
+    <div className="sched-block sched-timing">
+      <Segmented label="Schedule" opts={MODES} value={draft.mode} onChange={(mode) => set('mode', mode)} />
+      {draft.mode === 'days' && <>
+        <div className="sched-days" role="group" aria-label="Days of the week" aria-describedby={daysError && errorId('sched-schedule')}>
+          {WEEK_ORDER.map((day) => {
+            const on = draft.weekdays.includes(day);
+            return (
+              <button key={day} type="button" className="sched-day" aria-label={DAY_NAME[day]} aria-pressed={on}
+                onClick={() => set('weekdays', on ? draft.weekdays.filter((value) => value !== day) : [...draft.weekdays, day])}>
+                {DAY_LETTER[day]}
+              </button>
+            );
+          })}
+        </div>
+        <div className="sched-inline">
+          <TimeField phone={phone} value={draft.time} onChange={(time) => set('time', time)} {...inputError} />
+          {zone}
+        </div>
+      </>}
+      {draft.mode === 'interval' && (
+        <div className="sched-inline">
+          <span>Every</span>
+          <input className="ui-input sched-number" type="number" min={1} aria-label="Interval" {...inputError}
+            value={draft.intervalValue} onChange={(event) => set('intervalValue', Number(event.target.value))} />
+          <select className="ui-select sched-unit" aria-label="Interval unit" value={draft.intervalUnit}
+            onChange={(event) => set('intervalUnit', event.target.value as ScheduleDraft['intervalUnit'])}>
+            {draft.intervalUnit === 'seconds' && <option value="seconds">seconds</option>}
+            <option value="minutes">minutes</option>
+            <option value="hours">hours</option>
+            <option value="days">days</option>
+          </select>
+        </div>
+      )}
+      {draft.mode === 'once' && (
+        <input className="ui-input" type="datetime-local" aria-label="Run at" {...inputError} value={draft.onceAt}
+          onChange={(event) => set('onceAt', event.target.value)} />
+      )}
+      {draft.mode === 'cron' && <>
+        <div className="sched-inline">
           <input className="ui-input sched-mono" aria-label="Cron expression" placeholder="0 9 * * 1-5" spellCheck={false} {...inputError}
             value={draft.cron} onChange={(event) => set('cron', event.target.value)} />
-        )}
-        {usesZone && (
-          <select className="ui-select" aria-label="Timezone" value={draft.timezone}
-            onChange={(event) => set('timezone', event.target.value)}>
-            {zones.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
-          </select>
-        )}
-      </div>
-      {error ? <p className="sched-field-error" id={errorId('sched-schedule')} role="alert">{error}</p> : <SchedulePreview draft={draft} connectionId={connectionId} />}
-      {draft.mode === 'cron' && (
+          {zone}
+        </div>
         <p className="sched-field-hint">minute hour day-of-month month day-of-week</p>
-      )}
+      </>}
+      {error ? <FieldError fieldId="sched-schedule" error={error} /> : <SchedulePreview draft={draft} connectionId={connectionId} phone={phone} />}
     </div>
+  );
+}
+
+/** One setting: its name, its value at the row's end, and under them what is wrong with it. */
+function SettingRow({ label, labelId, htmlFor, error, children }: {
+  label: string;
+  /** Set for a value a <label> cannot name (a menu). */
+  labelId?: string;
+  htmlFor?: string;
+  error?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="sched-setting">
+      {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span id={labelId}>{label}</span>}
+      {children}
+      {error}
+    </div>
+  );
+}
+
+/** A setting picked from a menu, which says what each choice means. */
+function ChoiceRow<T extends string>({ label, value, options, disabled, onChange }: {
+  label: string;
+  value: T;
+  options: ReadonlyArray<{ value: T; label: string; description: string }>;
+  disabled?: boolean;
+  onChange: (next: T) => void;
+}) {
+  const labelId = React.useId();
+  return (
+    <SettingRow label={label} labelId={labelId}>
+      <MenuField quiet label={label} labelId={labelId} value={value} options={options} disabled={disabled}
+        onChange={(next) => onChange(next as T)} />
+    </SettingRow>
   );
 }
 
 /**
  * What the job runs on: Settings' default on the machine that runs it, or a
- * runtime, provider, model and reasoning of its own. Its own is the chip of
- * Settings › Runtime & model › New chats, which opens the composer's model
- * picker; a pick changes the form, which Save keeps.
+ * runtime, provider, model and reasoning of its own, drawn as New chats'
+ * chip draws them. Choosing a model opens the composer's model picker on the
+ * row; a pick changes the form, which Save keeps.
  */
-function AgentFields({ value, onChange }: { value: JobFormValue; onChange: (next: JobFormValue) => void }) {
+function AgentRow({ value, onChange }: { value: JobFormValue; onChange: (next: JobFormValue) => void }) {
   // The agents offered are those of the machine that runs the job.
   const connectionId = backendConnectionIdForWorkspace(value.workspaceId);
   const catalog = useRuntimeFieldCatalog(connectionId);
@@ -277,7 +322,8 @@ function AgentFields({ value, onChange }: { value: JobFormValue; onChange: (next
   const modelsError = retry ? catalog?.errorsFor?.[catalogKey(value.runtimeId, value.providerId)] ?? 'Unable to load runtime options' : null;
   const status = catalog?.status ?? null;
   const labelId = React.useId();
-  const [menu, setMenu] = React.useState<PaneMenuAnchor | null>(null);
+  const button = React.useRef<HTMLButtonElement>(null);
+  const [picker, setPicker] = React.useState<PaneMenuAnchor | null>(null);
   const custom = !!value.runtimeId;
   const capabilities = catalog?.capabilitiesFor?.[value.runtimeId] ?? null;
   const binding: ResolvedNodeBinding = {
@@ -292,60 +338,55 @@ function AgentFields({ value, onChange }: { value: JobFormValue; onChange: (next
     runtimeId: value.runtimeId, providerId: binding.provider, modelId: binding.model,
     ...(effort.adjustable && effort.value && { reasoning: effort.value as RuntimeTarget['reasoning'] }),
   };
-  // Custom starts from what Settings runs on that machine now, so choosing it changes nothing until a pick.
-  const chooseCustom = () => {
-    if (custom || !status) return;
-    onChange({ ...value, runtimeId: status.runtime, providerId: status.provider ?? '', modelId: status.model ?? '', reasoning: status.reasoning ?? '' });
+  const runtime = custom ? runtimeName(value.runtimeId) : '';
+  const model = custom ? modelDisplayLabel(value.runtimeId, binding.model, models ?? []) : '';
+  const summary = targetSummary(target, runtime, model);
+  const chooseModel = () => {
+    // Starts from what Settings runs on that machine now, so opening the picker changes nothing until a pick.
+    if (!custom) {
+      if (!status) return;
+      onChange({ ...value, runtimeId: status.runtime, providerId: status.provider ?? '', modelId: status.model ?? '', reasoning: status.reasoning ?? '' });
+    }
+    const trigger = button.current!;
+    const rect = trigger.getBoundingClientRect();
+    setPicker({ x: rect.right, y: rect.bottom + 6, anchorBottom: rect.top - 6, preferBelow: true, align: 'end', trigger });
   };
-  return (
-    <div className="sched-grid">
-      <Field label="Agent" htmlFor="sched-runtime">
-        <select id="sched-runtime" className="ui-select" value={custom ? 'custom' : 'default'}
-          onChange={(event) => { if (event.target.value === 'custom') chooseCustom(); else onChange({ ...value, runtimeId: '', providerId: '', modelId: '', reasoning: '' }); }}>
-          <option value="default">Default from Settings</option>
-          <option value="custom" disabled={!custom && !status}>Custom</option>
-        </select>
-      </Field>
-      {custom && (
-        <div className="sched-field sched-field--target">
-          <span className="sched-field-label" id={labelId}>Runs on</span>
-          <RuntimeTargetButton target={target} model={modelDisplayLabel(value.runtimeId, binding.model, models ?? [])}
-            effort={effort.adjustable ? effortFraction(effort.levels, effort.value) : undefined} open={!!menu} labelledBy={labelId}
-            emptyLabel="Pick a runtime" onToggle={(anchor) => setMenu((open) => open ? null : anchor)} />
-          <AnimatePresence>{menu && (
-            <ComposerModelPicker anchor={menu} connectionId={connectionId} agentStatus={status} resolvedBinding={binding} catalogCapabilities={capabilities}
-              providerModels={models ?? []} providers={providers ?? []} modelsLoading={models === undefined && !retry} modelsError={modelsError}
-              onRetryModels={() => retry?.()} onClose={() => setMenu(null)}
-              // A model belongs to one runtime: switching starts from the new runtime's defaults.
-              onSwitchRuntime={(runtimeId) => onChange(changeRuntimeProfile(value, 'runtimeId', runtimeId))}
-              onSaveProvider={(providerId) => onChange(changeRuntimeProfile(value, 'providerId', providerId))}
-              onSaveModel={(modelId) => onChange(changeRuntimeProfile(value, 'modelId', modelId))}
-              onSaveReasoning={(reasoning) => onChange({ ...value, reasoning })} />
-          )}</AnimatePresence>
-        </div>
-      )}
+  return <>
+    {/* The picker leaves presses on its trigger alone, and this one opens a menu: it takes the picker's place. */}
+    <div onClickCapture={() => setPicker(null)}>
+      <SettingRow label="Runs on" labelId={labelId}>
+        <MenuField quiet buttonRef={button} label="Runs on" labelId={labelId} value={custom ? 'own' : 'default'}
+          options={[{ value: 'default', label: 'Default from Settings' }, ...(custom ? [{ value: 'own', label: summary }] : [])]}
+          current={custom ? <>
+            <span className="sched-target" aria-hidden>
+              <TargetParts profile={target} runtime={runtime} model={model} effort={effort.adjustable ? effortFraction(effort.levels, effort.value) : undefined} level />
+            </span>
+            <span className="sr-only">{summary}</span>
+          </> : undefined}
+          onChange={(next) => { if (next === 'default') onChange({ ...value, runtimeId: '', providerId: '', modelId: '', reasoning: '' }); }}
+          extra={[{ id: 'choose', label: <span className="michi-menu-label">Choose a model…</span>, icon: <span aria-hidden className="ui-form-menu-mark" />,
+            dividerBefore: true, disabled: !custom && !status, onSelect: chooseModel }]} />
+      </SettingRow>
     </div>
-  );
-}
-
-function ChoiceList<T extends string>({ label, value, options, onChange }: {
-  label: string;
-  value: T;
-  options: ReadonlyArray<{ value: T; label: string; description: string }>;
-  onChange: (next: T) => void;
-}) {
-  return (
-    <div className="sched-field">
-      <span className="sched-field-label">{label}</span>
-      <Radio label={label} opts={options} value={value} onChange={onChange} />
-    </div>
-  );
+    <AnimatePresence>{picker && (
+      <ComposerModelPicker anchor={picker} connectionId={connectionId} agentStatus={status} resolvedBinding={binding} catalogCapabilities={capabilities}
+        providerModels={models ?? []} providers={providers ?? []} modelsLoading={models === undefined && !retry} modelsError={modelsError}
+        onRetryModels={() => retry?.()} onClose={() => setPicker(null)}
+        // A model belongs to one runtime: switching starts from the new runtime's defaults.
+        onSwitchRuntime={(runtimeId) => onChange(changeRuntimeProfile(value, 'runtimeId', runtimeId))}
+        onSaveProvider={(providerId) => onChange(changeRuntimeProfile(value, 'providerId', providerId))}
+        onSaveModel={(modelId) => onChange(changeRuntimeProfile(value, 'modelId', modelId))}
+        onSaveReasoning={(reasoning) => onChange({ ...value, reasoning })} />
+    )}</AnimatePresence>
+  </>;
 }
 
 const RUN_MODE_OPTIONS: ReadonlyArray<{ value: ScheduledJobRunMode; label: string; description: string }> = [
   { value: 'interactive', label: 'Interactive', description: 'Can ask you for input and approvals.' },
   { value: 'unattended', label: 'Unattended', description: 'Questions and approvals are refused.' },
 ];
+
+const PERMISSION_OPTIONS = PERMISSION_CHOICES.map((choice) => ({ value: choice.mode, label: choice.label, description: choice.description }));
 
 const SESSION_OPTIONS: ReadonlyArray<{ value: ScheduledJobSessionMode; label: string; description: string }> = [
   { value: 'fresh', label: 'New thread each run', description: 'Every run starts clean in its own thread.' },
@@ -392,10 +433,13 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
   const chooseWorkspace = (workspaceId: string) => setValue(backendConnectionIdForWorkspace(workspaceId) === connectionId
     ? { ...value, workspaceId }
     : { ...value, workspaceId, runtimeId: '', providerId: '', modelId: '', reasoning: '' });
-  const permissionOptions = React.useMemo(
-    () => PERMISSION_CHOICES.map((choice) => ({ value: choice.mode, label: choice.label, description: choice.description })),
-    [],
-  );
+  const workspaceOptions = machines.flatMap(([machine, list]) => list.map((project) => ({
+    value: project.id, label: project.name, group: machines.length > 1 ? workspaceMachineLabel(machine, connections) : undefined,
+  })));
+  const workspaceLabelId = React.useId();
+  const unattended = value.runMode === 'unattended';
+  // What Unattended fixes stays in view, and cannot be changed.
+  const fixed = unattended ? UNATTENDED_JOB_FIELDS : value;
 
   const save = async () => {
     const result = validateJobForm(value);
@@ -431,61 +475,46 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
 
   return (
     // A window: the model picker it opens sits over it.
-    <ModalShell open onClose={onClose} title={job ? 'Edit scheduled job' : 'New scheduled job'} width={640} maxHeight="min(88vh, 860px)" layer="window">
+    <ModalShell open onClose={onClose} title={job ? 'Edit scheduled job' : 'New scheduled job'} width={980} maxHeight="min(88vh, 660px)" layer="window">
       <form className="sched-editor" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-        <div className="sched-editor-scroll term-scrollbar">
-          <Field label="Name" htmlFor="sched-name" error={errors.name}>
-            <input id="sched-name" className="ui-input" autoFocus maxLength={SCHEDULED_JOB_LIMITS.name} {...invalidProps('sched-name', errors.name)}
+        <div className="sched-editor-body term-scrollbar">
+          <div className="sched-editor-main">
+            <input id="sched-name" className="ui-input sched-name" aria-label="Name" autoFocus maxLength={SCHEDULED_JOB_LIMITS.name} {...invalidProps('sched-name', errors.name)}
               placeholder="Morning briefing" value={value.name} onChange={(event) => setValue({ ...value, name: event.target.value })} />
-          </Field>
-          <Field label="Workspace" htmlFor="sched-workspace" error={errors.workspaceId}
-            hint="The agent works in this workspace’s folder.">
-            <select id="sched-workspace" className="ui-select" value={value.workspaceId} {...invalidProps('sched-workspace', errors.workspaceId)}
-              onChange={(event) => chooseWorkspace(event.target.value)}>
-              {!value.workspaceId && <option value="">Choose a workspace…</option>}
-              {machines.length > 1
-                ? machines.map(([machine, list]) => (
-                  <optgroup key={machine} label={workspaceMachineLabel(machine, connections)}>
-                    {list.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-                  </optgroup>
-                ))
-                : projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Prompt" htmlFor="sched-prompt" error={errors.prompt}>
-            <textarea id="sched-prompt" className="ui-input sched-textarea" rows={6} maxLength={SCHEDULED_JOB_LIMITS.prompt} {...invalidProps('sched-prompt', errors.prompt)}
+            <FieldError fieldId="sched-name" error={errors.name} />
+            <textarea id="sched-prompt" className="ui-input sched-prompt term-scrollbar" aria-label="Prompt" maxLength={SCHEDULED_JOB_LIMITS.prompt} {...invalidProps('sched-prompt', errors.prompt)}
               placeholder="Summarize what changed in this repository since yesterday and flag anything risky."
               value={value.prompt} onChange={(event) => setValue({ ...value, prompt: event.target.value })} />
-          </Field>
-          <ScheduleFields draft={value.schedule} connectionId={connectionId} error={errors.schedule}
-            onChange={(schedule) => { setValue({ ...value, schedule }); setErrors((current) => ({ ...current, schedule: undefined })); }} />
-          <p className="sched-field-hint sched-catchup">If Michi is off or asleep at run time, the job runs once when it is back.</p>
-          <AgentFields value={value} onChange={setValue} />
-          <ChoiceList label="Run mode" value={value.runMode} options={RUN_MODE_OPTIONS}
-            onChange={(mode) => setValue(changeJobRunMode(value, mode))} />
-          {value.runMode === 'unattended' ? (
-            <p className="sched-field-hint">Trust · New thread each run · Only in Scheduled</p>
-          ) : (
-            <>
-              <ChoiceList label="Permissions" value={value.permissionMode} options={permissionOptions}
+            <FieldError fieldId="sched-prompt" error={errors.prompt} />
+          </div>
+          <div className="sched-editor-side term-scrollbar">
+            <ScheduleFields draft={value.schedule} connectionId={connectionId} error={errors.schedule}
+              onChange={(schedule) => { setValue({ ...value, schedule }); setErrors((current) => ({ ...current, schedule: undefined })); }} />
+            <div className="sched-block sched-settings">
+              <SettingRow label="Workspace" labelId={workspaceLabelId} error={<FieldError fieldId="sched-workspace" error={errors.workspaceId} />}>
+                <MenuField quiet label="Workspace" labelId={workspaceLabelId} value={value.workspaceId} options={workspaceOptions}
+                  placeholder="Choose a workspace…" onChange={chooseWorkspace} {...invalidProps('sched-workspace', errors.workspaceId)} />
+              </SettingRow>
+              <AgentRow value={value} onChange={setValue} />
+              <ChoiceRow label="Run mode" value={value.runMode} options={RUN_MODE_OPTIONS}
+                onChange={(mode) => setValue(changeJobRunMode(value, mode))} />
+              <ChoiceRow label="Permissions" value={fixed.permissionMode} options={PERMISSION_OPTIONS} disabled={unattended}
                 onChange={(permissionMode) => setValue({ ...value, permissionMode })} />
-              <ChoiceList label="Thread" value={value.sessionMode} options={SESSION_OPTIONS}
+              <ChoiceRow label="Thread" value={fixed.sessionMode} options={SESSION_OPTIONS} disabled={unattended}
                 onChange={(sessionMode) => setValue({ ...value, sessionMode })} />
-              <ChoiceList label="Runs show" value={value.visibility} options={VISIBILITY_OPTIONS}
+              <ChoiceRow label="Runs show" value={fixed.visibility} options={VISIBILITY_OPTIONS} disabled={unattended}
                 onChange={(visibility) => setValue({ ...value, visibility })} />
-            </>
-          )}
-          <div className="sched-grid">
-            <Field label="Time limit (minutes)" htmlFor="sched-timeout" error={errors.timeout}>
-              <input id="sched-timeout" className="ui-input" type="number" min={MIN_TIMEOUT_MINUTES} max={MAX_TIMEOUT_MINUTES} value={value.timeoutMinutes}
-                {...invalidProps('sched-timeout', errors.timeout)}
-                onChange={(event) => setValue({ ...value, timeoutMinutes: Number(event.target.value) })} />
-            </Field>
-            <div className="sched-field">
-              <span className="sched-field-label">Notifications</span>
-              <label className="sched-toggle">
-                <Checkbox checked={value.notify} onChange={(notify) => setValue({ ...value, notify })} />
-                <span>Notify me when a run finishes</span>
+              <SettingRow label="Time limit" htmlFor="sched-timeout" error={<FieldError fieldId="sched-timeout" error={errors.timeout} />}>
+                <span className="sched-inline">
+                  <input id="sched-timeout" className="ui-input sched-number" type="number" aria-label="Time limit (minutes)" min={MIN_TIMEOUT_MINUTES} max={MAX_TIMEOUT_MINUTES}
+                    value={value.timeoutMinutes} {...invalidProps('sched-timeout', errors.timeout)}
+                    onChange={(event) => setValue({ ...value, timeoutMinutes: Number(event.target.value) })} />
+                  <span>min</span>
+                </span>
+              </SettingRow>
+              <label className="sched-setting sched-notify">
+                <span>Notify</span>
+                <Checkbox aria-label="Notify me when a run finishes" checked={value.notify} onChange={(notify) => setValue({ ...value, notify })} />
               </label>
             </div>
           </div>
@@ -494,7 +523,7 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
           {saveError ? <p className="sched-field-error" role="alert">{saveError}</p> : <span />}
           <div className="sched-editor-actions">
             <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button busy={saving} busyLabel="Saving…" variant="primary" type="submit">{job ? 'Save changes' : 'Create job'}</Button>
+            <Button busy={saving} busyLabel="Saving…" variant="primary" type="submit">{job ? 'Save' : 'Create job'}</Button>
           </div>
         </footer>
       </form>

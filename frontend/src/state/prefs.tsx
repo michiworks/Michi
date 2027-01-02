@@ -143,10 +143,9 @@ export interface Prefs {
   followUpCount: number;
   /** On a phone, follow-ups start open; folded otherwise. */
   expandFollowUpsOnPhone: boolean;
-  /** Settings › Experimental: chats may hand work to Agent Runs. */
+  /** Settings › Agents › Use agents: chats may hand work to Agent Runs and run workflows. Only the Michi app changes it (UI_ONLY_SERVER_PREFS). */
   enableAgentRuns: boolean;
-  /** Settings › Experimental: script workflows; on only with Agent Runs. Only the Michi app changes it (UI_ONLY_SERVER_PREFS). */
-  enableScriptWorkflows: boolean;
+  /** Settings › Agents › Ask before multi-step work: a workflow waits for Start. Only the Michi app changes it. */
   workflowsNeedApproval: boolean;
   /** Michi reads a new revision of a CR waiting on the user's review by itself (off by default). */
   reviewAutoRead: boolean;
@@ -281,7 +280,6 @@ export const PREF_STORAGE = {
   followUpCount: 'server',
   expandFollowUpsOnPhone: 'server',
   enableAgentRuns: 'server',
-  enableScriptWorkflows: 'server',
   workflowsNeedApproval: 'server',
   reviewAutoRead: 'server',
   userInstructions: 'server',
@@ -470,7 +468,6 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
     merged.singlePageMode = DEFAULT_PREFS.singlePageMode;
   }
   if (typeof merged.enableAgentRuns !== 'boolean') merged.enableAgentRuns = DEFAULT_PREFS.enableAgentRuns;
-  if (typeof merged.enableScriptWorkflows !== 'boolean') merged.enableScriptWorkflows = DEFAULT_PREFS.enableScriptWorkflows;
   if (typeof merged.workflowsNeedApproval !== 'boolean') merged.workflowsNeedApproval = DEFAULT_PREFS.workflowsNeedApproval;
   if (typeof merged.reviewAutoRead !== 'boolean') merged.reviewAutoRead = DEFAULT_PREFS.reviewAutoRead;
   if (typeof merged.userInstructions !== 'string') merged.userInstructions = DEFAULT_PREFS.userInstructions;

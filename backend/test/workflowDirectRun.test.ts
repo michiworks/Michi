@@ -69,7 +69,7 @@ describe('directRunDecision with approval required: the existing six cases', () 
   });
 
   test('1. a script that is not a saved recipe waits for Start, with nothing to explain', () => {
-    assert.match((directRunDecision(input({ recipe: null })) as { needsStart: string }).needsStart, /Workflows need approval/);
+    assert.match((directRunDecision(input({ recipe: null })) as { needsStart: string }).needsStart, /Ask before multi-step work/);
   });
 
   test('2. a built-in template waits for Start, even trusted', () => {

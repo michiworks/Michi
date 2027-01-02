@@ -35,7 +35,7 @@ import { getElectron } from '../../lib/electronBridge';
 import { useCommandContext } from './useCommandContext';
 import { openCompanionPanel } from '../../state/companion/companionPanel';
 import { useKeymap } from '../../state/keymap';
-import { useWorkflowsSettingsShown } from '../../state/workflowScriptsAvailability';
+import { usePrefs } from '../../state/prefs';
 import { findTreeIdForNode } from '../../state/tree';
 import { nodeAttention, nodeOpenState, subtreeAttention, subtreeOpenState } from '../../state/sidebarSelectors';
 import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
@@ -317,16 +317,15 @@ export default function CommandPalette({
   // Settings by name or by the words Settings' own search knows (its index,
   // settingsSearch.ts), over the pages this window lists. Picking one opens
   // Settings there and points at the setting, as a pick in Settings does.
-  const scriptWorkflows = useWorkflowsSettingsShown();
-  const customAgents = agentStatus?.customAgentsEnabled === true;
+  const agents = usePrefs().prefs.enableAgentRuns === true;
   const settingRows = useMemo<Command[]>(() => {
     const words = query.trim();
     if (words.length < 2) return [];
     const letters = words.split(/\s+/).filter((word) => word.length === 1).join(' ');
     const electron = getElectron();
     // Keyboard shortcuts lists commands, and their own rows here show their keys.
-    const pages = shownSettingsPages({ app: !!electron, customAgents, scriptWorkflows }).filter((page) => page !== 'shortcuts');
-    return searchSettings(words, pages, settingsGroupTitle, { name, vibrancy: !!electron?.hasVibrancy, runtime: agentStatus?.runtime })
+    const pages = shownSettingsPages({ app: !!electron }).filter((page) => page !== 'shortcuts');
+    return searchSettings(words, pages, settingsGroupTitle, { name, vibrancy: !!electron?.hasVibrancy, runtime: agentStatus?.runtime, agents })
       .map((result): Command => {
         // Where it is, less the group the Settings window lists its page under; nothing when that is its name.
         const where = result.path.split(' › ').slice(1).join(' › ');
@@ -345,7 +344,7 @@ export default function CommandPalette({
       .filter((row) => commandScore(row, words) !== null && (!letters || commandScore({ ...row, meta: undefined, where: undefined }, letters) !== null))
       .slice(0, SETTING_ROWS)
       .map(({ meta: _words, ...row }) => row);
-  }, [query, customAgents, scriptWorkflows, name, agentStatus?.runtime]);
+  }, [query, agents, name, agentStatus?.runtime]);
   // Typing also finds the open workspace's pages (the page directory the page picker and @ read, matched
   // as they match: pageMatchesQuery) and scheduled jobs by name (owner 2026-12-23). Neither is read or
   // listed while the box is empty.

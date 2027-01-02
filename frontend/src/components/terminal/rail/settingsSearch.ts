@@ -1,7 +1,7 @@
 import { DEFAULT_COMPANION_NAME } from 'michi-shared';
 import { shortcutGroups } from '../pages/settings/ShortcutsPane';
 import { HIDE_DOCK_LABEL, KEEP_RUNNING_LABEL, OPEN_AT_LOGIN_LABEL, TRAY_LABEL, TRAY_SECTION_TITLE } from '../pages/settings/residencyCopy';
-import { PAGES_UPKEEP_TITLE, isSettingsPage, settingsPageLabel, type SettingsPage } from './settingsPages';
+import { PAGES_UPKEEP_TITLE, WORKFLOWS_TITLE, isSettingsPage, settingsPageLabel, type SettingsPage } from './settingsPages';
 
 /**
  * One setting the Settings window can find. `label` is the setting's name as
@@ -19,6 +19,8 @@ export interface SettingsSearchEntry {
   vibrancy?: true;
   /** Only shown when this runtime is selected for new chats. */
   runtime?: string;
+  /** Shown only while Settings › Agents › Use agents is on. */
+  agents?: true;
 }
 
 const entries = (page: SettingsPage, group: string | undefined, items: ReadonlyArray<Omit<SettingsSearchEntry, 'page' | 'group'>>) =>
@@ -88,7 +90,20 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Your memories', description: 'What agents remember, by topic: search, add, edit, move or delete memories.', keywords: ['remember', 'preferences', 'conventions', 'forget', 'topics', 'about the user', 'profile', 'summary', 'rebuild', 'global', 'workspace', 'imported'] },
       { label: 'Delete all memories', description: 'Every saved memory and About the user. Conversations stay.', keywords: ['reset', 'clear', 'erase', 'forget everything'] },
     ]),
+    ...entries('delegation', undefined, [
+      { label: 'Use agents', description: 'Whether chats hand work to agents and run workflows.',
+        keywords: ['delegation', 'delegate tasks', 'agent runs', 'workflows', 'subagents', 'experimental', 'turn on', 'turn off', '委派'] },
+      { label: 'Ask before multi-step work', description: 'Each workflow waits for Start, except ones you trust.',
+        keywords: ['workflows need approval', 'plan card', 'experimental'] },
+      { label: 'Applies to', agents: true, description: 'Your defaults, this workspace’s policy or this chat’s.', keywords: ['delegation', 'delegate tasks', 'use these routes', 'subagent', 'policy', 'scope', '委派'] },
+      { label: 'Routes', agents: true, description: 'Which runtime and model each kind of task goes to, and what it may change.', keywords: ['delegation', 'rules', 'profiles', 'task class', 'research', 'execution', 'worktree', 'read-only', 'codex', 'ultrafast', 'speed', 'tier', 'subagent', '委派'] },
+      { label: 'Built-in subagents', agents: true, description: 'Allow each runtime’s own subagents, or have agents use the routes.', keywords: ['delegation', 'claude subagents', 'task tool', 'agent tool', 'redirect', 'native', 'spawn agent'] },
+      { label: 'Limits', agents: true, description: 'Agents at once, and the time, attempts and tokens each may use.', keywords: ['delegation', 'agent runs', 'concurrency', 'timeout', 'tokens', 'attempts', 'budget'] },
+      { label: 'Notes for the agent', agents: true, description: 'How to tell one kind of task from another.', keywords: ['delegation', 'guidance', 'instructions'] },
+    ]),
     ...entries('skills', undefined, [
+      { label: WORKFLOWS_TITLE, agents: true, description: 'Steps several agents take, from this repo, your folder and Michi; run one with /name.',
+        keywords: ['workflow', 'library', 'template', 'recipe', 'script', 'slash', 'trust', 'revoke', 'plan card'] },
       { label: 'Library', description: 'Create, edit, rename, turn off or delete your own skills.',
         keywords: ['skill', 'SKILL.md', 'slash', 'commands', 'new skill', 'instructions', 'enabled'] },
       { label: 'Runtime skills', description: 'The skills each runtime finds on its own, read only.', keywords: ['skill', 'plugin', 'project skills'] },
@@ -98,7 +113,7 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: KEEP_RUNNING_LABEL, description: 'Scheduled jobs, phone access and notifications go on after you quit.', keywords: ['background', 'service', 'login', 'launchagent', 'scheduled', 'quit', 'local'] },
     ]),
     ...entries('machines', 'Requests from other machines', [
-      { label: 'Ask before other machines start tasks', description: 'Approve new chats, Agent Runs and scheduled jobs on this machine.', keywords: ['cross-machine', 'approval', 'remote requests', '跨机器', '审批'] },
+      { label: 'Ask before other machines start tasks', description: 'Approve new chats, agents and scheduled jobs on this machine.', keywords: ['cross-machine', 'approval', 'remote requests', '跨机器', '审批'] },
     ]),
     ...entries('machines', 'Phone access', [
       { label: 'Phone access', keywords: ['phone access', 'web access', 'open in a browser', 'open on your phone', 'mobile', 'qr', 'tunnel', 'tailscale', 'sign-in link', 'connect phone'] },
@@ -156,7 +171,7 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
     ]),
     ...entries('scheduled', 'Background', [
       { label: 'Default scheduled job thread', description: 'One ongoing thread, or a new thread each run.', keywords: ['scheduled', 'jobs', 'cron'] },
-      { label: 'Agent Runs in scheduled runs', keywords: ['jobs', 'subagents'] },
+      { label: 'Agents in scheduled runs', keywords: ['jobs', 'agent runs', 'subagents'] },
     ]),
     ...entries('time', undefined, [
       { label: 'Time spent', description: 'How long each thread, Page or mock was in front of you.', keywords: ['time', 'hours', 'tracking', 'focus'] },
@@ -169,17 +184,6 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       page: 'shortcuts' as const, group: group.title, label: binding.label, description: binding.keys, keywords: ['shortcut', 'keyboard'],
     }))),
     ...entries('account', undefined, [{ label: 'Account', description: 'Who is signed in, and Sign out.', keywords: ['sign out', 'email'] }]),
-    ...entries('delegation', undefined, [
-      { label: 'Applies to', description: 'Your defaults, this workspace’s policy or this chat’s.', keywords: ['delegation', 'subagent', 'policy', 'scope'] },
-      { label: 'Routes', description: 'Which runtime and model each kind of task goes to, and what it may change.', keywords: ['rules', 'profiles', 'task class', 'research', 'execution', 'worktree', 'read-only', 'codex', 'ultrafast', 'speed', 'tier', 'subagent'] },
-      { label: 'Built-in subagents', description: 'Allow each runtime’s own subagents, or have agents use the routes.', keywords: ['claude subagents', 'task tool', 'agent tool', 'redirect', 'native', 'spawn agent'] },
-      { label: 'Limits', description: 'Runs at once, and the time, attempts and tokens each Run may use.', keywords: ['concurrency', 'timeout', 'tokens', 'attempts', 'budget'] },
-      { label: 'Notes for the agent', description: 'How to tell one kind of task from another.', keywords: ['guidance', 'instructions'] },
-    ]),
-    ...entries('workflows', undefined, [
-      { label: 'Library', description: 'Workflow templates from this repo, your folder and Michi; run one with /name.', keywords: ['workflow', 'template', 'recipe', 'script', 'slash'] },
-      { label: 'Trust', description: 'Which workflows run without a plan card.', keywords: ['trust', 'revoke', 'plan card', 'recipe'] },
-    ]),
     ...entries('experimental', undefined, [
     ]),
   ];
@@ -202,17 +206,17 @@ const SINGLE_GROUP_PAGES: ReadonlySet<SettingsPage> = (() => {
 /**
  * Settings whose name, description, page or keywords contain every word of
  * the query, names first: a name that starts with the query, then one that
- * contains it, then the rest. Settings that need the window's vibrancy are
- * left out where there is none, as their pages leave them out.
+ * contains it, then the rest. Settings that need the window's vibrancy, or
+ * agents turned on, are left out without it, as their pages leave them out.
  */
 export function searchSettings(query: string, pages: readonly SettingsPage[], groupOf: (page: SettingsPage) => string,
-  { name = DEFAULT_COMPANION_NAME, vibrancy = false, runtime }: { name?: string; vibrancy?: boolean; runtime?: string } = {}): SettingsSearchResult[] {
+  { name = DEFAULT_COMPANION_NAME, vibrancy = false, runtime, agents = false }: { name?: string; vibrancy?: boolean; runtime?: string; agents?: boolean } = {}): SettingsSearchResult[] {
   const words = normalize(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
   const allowed = new Set(pages);
   const scored: Array<{ result: SettingsSearchResult; score: number; order: number }> = [];
   settingsSearchIndex(name).forEach((entry, order) => {
-    if (!isSettingsPage(entry.page) || !allowed.has(entry.page) || (entry.vibrancy && !vibrancy)) return;
+    if (!isSettingsPage(entry.page) || !allowed.has(entry.page) || (entry.vibrancy && !vibrancy) || (entry.agents && !agents)) return;
     if (entry.runtime && entry.runtime !== runtime) return;
     const page = settingsPageLabel(entry.page, name);
     const label = normalize(entry.label);

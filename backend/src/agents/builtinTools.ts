@@ -40,10 +40,10 @@ import {
  *     only (agents/artifactTools.ts).
  *   - update_workspace_instructions: BOTH, chat threads only, on the user's
  *     single-use approval (agents/workspaceInstructionsTool.ts).
- *   - list_workflows: BOTH, chat threads only, while Settings › Experimental ›
- *     Workflows is on (services/workflows/listWorkflowsTool.ts).
+ *   - list_workflows: BOTH, chat threads only, while Settings › Agents › Use
+ *     agents is on (services/workflows/listWorkflowsTool.ts).
  *   - propose_workflow / run_workflow: BOTH, chat threads only, appended by
- *     listEnabledBuiltinTools while Workflows is on (agents/workflowScriptTool.ts).
+ *     listEnabledBuiltinTools while it is on (agents/workflowScriptTool.ts).
  *
  * Two-tier param model:
  *   ParamSpec is the simplified element shape (string / number / boolean /
@@ -1214,7 +1214,7 @@ export const CHAT_ONLY_BUILTIN_TOOLS: ReadonlySet<BuiltinToolName> = new Set<Bui
 ]);
 
 /**
- * propose_workflow, only while Settings › Experimental › Workflows is on
+ * propose_workflow, only while Settings › Agents › Use agents is on
  * (services/workflows/featureGate.ts): a workflow script for the plan card.
  * Off, no tool surface lists it. The script API lives here, not in the preamble.
  */
@@ -1264,7 +1264,7 @@ const RUN_WORKFLOW: BuiltinTool = {
         "{tokens, wallMin, agents}. The file does not change, and the run card says how this run differs. It starts at once (status " +
         "workflow_started) unless approval is needed: Ask mode, a turn that read outside content or did not come from the user, an " +
         "untrusted or changed repo template (including nested ones), a dynamic nested name, more than the recipe allows, or an unavailable model. " +
-        "Settings › Experimental › Workflows need approval restores plan cards except for trusted recipes. " +
+        "Settings › Agents › Ask before multi-step work restores plan cards except for trusted recipes. " +
         "The result says whether it started or why it waits for Start. Tell the user and end your turn; its result comes back when it ends. " +
         "Calling it again, or propose_workflow, updates the same card. Once it runs, inspect_pane { workflowRunId: runId } shows its " +
         "progress. Not available in an Agent Run.",
@@ -1351,10 +1351,10 @@ export function listEnabledBuiltinTools(): readonly BuiltinTool[] {
     // Cloud mode keeps no skill library.
     const skills = skillsAvailable();
     const multiModel = multiModelToolsEnabled();
-    // Settings › Experimental › Workflows, read at call time: the MCP catalogs follow it at their next tools/list.
+    // Settings › Agents › Use agents, read at call time: the MCP catalogs follow it at their next tools/list.
     // BUILTIN_TOOLS carries list_workflows and save_workflow, so with it off the list is always filtered, and with it on extended.
     const scripts = scriptWorkflowsFeature.isEnabled();
-    // Settings › Experimental › Agent Runs, read at call time like Workflows.
+    // Settings › Agents › Use agents, read at call time like Workflows.
     const customAgents = customAgentsFeature.isEnabled();
     // Settings › Experimental › Bots.
     const bots = botModeFeature.isEnabled();
@@ -1461,7 +1461,7 @@ export const AGENT_RUN_TOOL_DEFINITIONS: Record<AgentRunToolName, SharedToolDefi
         description: 'When the user says which work to keep handing to another agent, propose one rule change at a time; the other rules stay. '
             + 'Nothing applies until the user confirms the card. After confirmation, spawn_agent takes {taskClass, task} for each rule. '
             + 'The taskClass review is also used by conversations Today opens to review a CR: "from now on use model X for reviews" means upsert the review rule. '
-            + 'End your turn after proposing. Built-in subagent mode and limits are set only in Settings › Delegation. Use runtime and model ids from list_ready_models.',
+            + 'End your turn after proposing. Built-in subagent mode and limits are set only in Settings › Agents. Use runtime and model ids from list_ready_models.',
         parameters: { object: {
             scope: f('string', { optional: true, enum: ['workspace', 'user', 'chat'], description: "default: the layer this chat's policy comes from; workspace: this workspace; user: every workspace; chat: only this chat." }),
             change: f({ anyOf: [
@@ -1476,7 +1476,7 @@ export const AGENT_RUN_TOOL_DEFINITIONS: Record<AgentRunToolName, SharedToolDefi
                     worktreeBase: f('string', { optional: true, enum: ['checkout', 'head'], description: 'checkout includes uncommitted changes (default); head starts from the last commit.' }),
                     when: f('string', { optional: true, description: "When work belongs to this class, in the user's words." }),
                 }, additionalProperties: false }) }, additionalProperties: false },
-                { object: { remove: f('string', { description: 'An existing taskClass. To remove the last rule, turn delegation off in Settings › Delegation.' }) }, additionalProperties: false },
+                { object: { remove: f('string', { description: 'An existing taskClass. The last rule goes with its policy: the user deletes that in Settings › Agents.' }) }, additionalProperties: false },
             ] }, { description: 'Exactly one upsert or remove. An upsert replaces the matching taskClass or adds it; other rules and layer settings stay.' }),
         } },
     },

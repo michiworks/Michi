@@ -64,7 +64,7 @@ before(async () => {
     savedEnv.set('MICHI_DATA_DIR', process.env.MICHI_DATA_DIR);
     for (const key of Object.keys(PINNED_ENV)) savedEnv.set(key, process.env[key]);
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-mcp-golden-'));
-    // Settings › Experimental › Agent Runs on, so the catalog includes the tools it adds (edit_custom_agent).
+    // Settings › Agents › Use agents on, so the catalog includes the tools it adds (edit_custom_agent).
     customAgentsFeature.apply({ enableAgentRuns: true });
     process.env.MICHI_DATA_DIR = dataDir;
     for (const [key, value] of Object.entries(PINNED_ENV)) {

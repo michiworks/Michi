@@ -6,8 +6,8 @@ const SYNTHETIC = ['scheduledJobId', 'threadMessage', 'companionSend', 'autoCont
 export const isTyped = (metadata: object | null | undefined): boolean =>
   !SYNTHETIC.some(key => (metadata as Record<string, unknown> | null | undefined)?.[key] != null);
 
-/** What they said later is kept to the last few; the message it came from always stays. */
-const LATER = 6;
+/** What they said later is kept to the last ones; the message it came from always stays. The goal is rewritten only when it changes, so nothing else repeats an older one. */
+const LATER = 20;
 
 export interface Asked { text: string; at: number; attachments: WorkAttachment[] }
 

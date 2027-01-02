@@ -6,6 +6,7 @@
 .skills-section .settings-history__group { margin-top: 14px; }
 .skills-path { min-width: 0; overflow: hidden; font-family: var(--message-code-font); text-overflow: ellipsis; }
 .skills-note { margin: 0 0 4px; }
+.skills-note + .settings-history__card { margin-top: 14px; }
 .skills-problem { color: var(--term-danger-text); }
 .skills-workspace { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--term-muted); font-size: var(--fs-md); }
 .skills-workspace .ui-select { width: auto; max-width: 240px; }
@@ -125,7 +126,7 @@
 .skills-rendered h1 { font-size: var(--fs-3xl); }
 .skills-rendered h2 { font-size: var(--fs-xl); }
 .skills-location { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-.terminal-settings-content:has(.skills-instructions), .skills-settings:has(.skills-instructions), .skills-settings .settings-history__detail:has(.skills-instructions) { flex: 1; display: flex; flex-direction: column; }
+.terminal-settings-content:has(.skills-instructions, .wf-detail), .skills-settings:has(.skills-instructions, .wf-detail), .skills-settings .settings-history__detail:has(.skills-instructions, .wf-detail) { flex: 1; display: flex; flex-direction: column; }
 .skills-settings .settings-history__detail-actions { margin-top: auto; }
 .skills-settings .settings-history__toolbar { flex-wrap: wrap; }
 .skills-settings .skills-problem { display: flex; gap: 6px; align-items: center; color: var(--term-waiting-text); }

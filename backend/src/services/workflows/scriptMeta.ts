@@ -548,7 +548,7 @@ export function readMetaArgs(source: string): WorkflowScriptMetaV1['args'] | nul
 }
 
 /**
- * What Settings › Workflows draws (WorkflowTemplateShapeV1): meta's steps
+ * What Settings › Skills draws (WorkflowTemplateShapeV1): meta's steps
  * with the roles each names, each role's written runtime and write access,
  * meta.uses and limits, and the argument names; null when meta is not a
  * plain literal. The body is never run.

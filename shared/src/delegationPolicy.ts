@@ -6,7 +6,7 @@ import { WRITABLE_FOLDER_LIMITS, foldersWithin, readWritableFolders } from './wr
 /**
  * Delegation policies: which work a chat agent hands to an Agent Run, on
  * which runtime and model, with what access. Behind the Agent Runs gate
- * (Settings › Experimental › Agent Runs); every route answers 404 custom_agents_disabled
+ * (Settings › Agents › Use agents); every route answers 404 custom_agents_disabled
  * while it is off.
  *
  * A policy belongs to one owner and one scope: the user (every workspace),
@@ -28,7 +28,7 @@ import { WRITABLE_FOLDER_LIMITS, foldersWithin, readWritableFolders } from './wr
  *   GET    /delegation-policies-usage/:scope[/:id]  -> { version: 1, days: 7, byTaskClass: Record<string, number[]> }
  *          Counts Runs in rolling 24-hour windows, oldest first, using the delegation recorded at spawn.
  *   GET    /delegation-policies-view/:scope[/:id]   -> { version: 1, policy, usage, inherited: { scope, policy, usage } | null, workspaceIsGit? }
- *          Settings › Delegation in one read: the scope's policy and usage and, while it has no policy,
+ *          Settings › Agents in one read: the scope's policy and usage and, while it has no policy,
  *          the nearest one it follows (a chat's workspace's, else the user's).
  *
  * The agent never writes a policy. Its tool propose_delegation_policy
@@ -42,7 +42,7 @@ import { WRITABLE_FOLDER_LIMITS, foldersWithin, readWritableFolders } from './wr
  *   POST   /delegation-policy-drafts/:draftId/discard  -> 200 { draft } | 409 { error: 'draft_not_pending', draft }
  * A newer proposal from the same chat supersedes its pending ones.
  *
- * While Settings › Experimental › Workflows is on, the writes above (PUT,
+ * While Settings › Agents › Use agents is on, the writes above (PUT,
  * DELETE, confirm, discard) need the UI. On the backend the Michi app forked,
  * that is a request carrying the UI token (UI_TOKEN_HEADER) or a signed-in
  * browser session; anything else, an agent's shell included, gets

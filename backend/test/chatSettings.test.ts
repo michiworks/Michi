@@ -116,23 +116,22 @@ test('new free prefs validate their own types and ranges and run the shared pref
   setPrefsWrittenHandler(() => {});
 });
 
-test('one single-use card covers a batch, enables Agent Runs, and rechecks values after the wait', async () => {
-  const { CustomAgentsFeatureGate } = await import('../src/services/customAgentsFeatureGate');
+test('one single-use card covers a batch, applies it, and rechecks values after the wait', async () => {
   const { setPrefsWrittenHandler } = await import('../src/services/prefsApply');
-  const gate = new CustomAgentsFeatureGate();
-  setPrefsWrittenHandler(() => { gate.apply(readPrefs()); });
-  writePrefs({ enableAgentRuns: false, trashTTLDays: 30 });
+  let applied: unknown;
+  setPrefsWrittenHandler(() => { applied = readPrefs()?.reviewAutoRead; });
+  writePrefs({ reviewAutoRead: false, trashTTLDays: 30 });
   let cards = 0;
   const result = await chatSettingsTool('update_settings', caller, { changes: [
-    change('enableAgentRuns', 'false', 'true'), change('trashTTLDays', '30', '7'),
+    change('reviewAutoRead', 'false', 'true'), change('trashTTLDays', '30', '7'),
   ] }, async (request) => {
     cards += 1;
-    assert.deepEqual(request.lines, ['Agent Runs: “false” → “true”', 'Trash retention in days: “30” → “7”']);
+    assert.deepEqual(request.lines, ['Read new CR revisions automatically: “false” → “true”', 'Trash retention in days: “30” → “7”']);
     return { approved: true };
   });
   assert.equal(result.isError, undefined);
   assert.equal(cards, 1);
-  assert.equal(gate.isEnabled(), true);
+  assert.equal(applied, true);
   const conflict = await chatSettingsTool('update_settings', caller, { changes: [change('trashTTLDays', '7', '90')] }, async () => {
     writePrefs({ trashTTLDays: 14 });
     return { approved: true };
@@ -149,7 +148,7 @@ test('declined or unavailable cards write nothing, and UI-only prefs name Settin
     assert.match(result.content[0]!.text, reason === 'unavailable' ? /APPROVAL_UNAVAILABLE/ : /declined/);
     assert.equal(readPrefs()?.trashTTLDays, 30);
   }
-  for (const key of ['enableScriptWorkflows', 'workflowsNeedApproval', 'claudeCodeMode', 'enableBotMode']) {
+  for (const key of ['enableAgentRuns', 'workflowsNeedApproval', 'claudeCodeMode', 'enableBotMode']) {
     const result = await update([change(key, 'false', 'true')]);
     assert.equal(result.isError, true);
     assert.match(result.content[0]!.text, /Settings/);

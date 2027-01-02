@@ -1,6 +1,6 @@
 import type { ServerPrefKey } from 'michi-shared';
 
-/** The server pref behind Settings › Experimental › Agent Runs. */
+/** The server pref behind Settings › Agents › Use agents. */
 export const AGENT_RUNS_PREF: ServerPrefKey = 'enableAgentRuns';
 
 /** The one switch for Custom Agents — Agent definitions, Agent Runs, the
@@ -10,7 +10,7 @@ export interface CustomAgentsFeatureControl {
 }
 
 /**
- * Settings › Experimental turns the feature on and off without a restart, as
+ * Settings › Agents turns the feature on and off without a restart, as
  * other server preferences. Off until the server
  * pref is exactly true.
  */

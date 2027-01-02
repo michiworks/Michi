@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 
@@ -73,6 +75,9 @@ const onGlobalObject = (name) => {
 const EVENT_SOURCE = 'Open the feed with openSseFeed (services/api/sseFeed.ts) or a subscribe helper in services/api/stream.ts: they use fetchStream.';
 
 const michi = {
+  // ESLint's cache knows a plugin by name and version, not by its rules' code: without this, an edited rule
+  // would keep the results of the old one.
+  meta: { name: 'michi', version: createHash('sha256').update(readFileSync(import.meta.filename)).digest('hex') },
   rules: {
     'no-inline-svg': noInlineSvg,
     'no-hex-colour': restrict(

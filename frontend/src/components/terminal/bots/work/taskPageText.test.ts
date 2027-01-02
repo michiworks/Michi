@@ -1,33 +1,11 @@
 import type { WorkWord } from 'michi-shared';
 import { describe, expect, it } from 'vitest';
-import { changedSteps, freshRuns, saidWords, type HeardWord } from './taskPageText';
+import { saidWords, touchedSteps, type HeardWord } from './taskPageText';
 import { NOW, fixtureSnapshot } from './workFixtures';
 
 const home = fixtureSnapshot().tasks.find((task) => task.id === 'home')!;
 const word = (id: string, text: string, over: Partial<WorkWord> = {}): WorkWord => ({ id, text, at: NOW, by: 'user', turnId: null, ...over });
 const heard = (text: string, how: HeardWord['how'] = null): HeardWord => ({ id: 'sent', text, at: NOW, how });
-const fresh = (was: string, text: string) => freshRuns(was, text).filter((run) => run.fresh).map((run) => run.text);
-
-describe('freshRuns', () => {
-  it('finds the words that are new and loses none of the text', () => {
-    const was = 'Six nights in Hokkaido from February 8. Hot springs first, then food.';
-    const text = 'Four nights in Hokkaido from February 8, one of them in Otaru. Hot springs first, then food.';
-    expect(fresh(was, text)).toEqual(['Four nights in Hokkaido from February 8, one of them in Otaru.']);
-    expect(freshRuns(was, text).map((run) => run.text).join('')).toBe(text);
-  });
-
-  it('takes Chinese by the clause, never by the character, and keeps every space and line', () => {
-    expect(fresh('在北海道住六晚，先泡温泉。', '在北海道住四晚，先泡温泉。')).toEqual(['在北海道住四晚，']);
-    expect(fresh('Costs 3.5 a day.', 'Costs 3.6 a day.')).toEqual(['Costs 3.6 a day.']);
-    const text = '  One.\n\nTwo  three ';
-    expect(freshRuns('One. three', text).map((run) => run.text).join('')).toBe(text);
-  });
-
-  it('tints nothing in a text that did not change', () => {
-    expect(fresh('Same.', 'Same.')).toEqual([]);
-    expect(freshRuns(null, 'New.')).toEqual([{ text: 'New.', fresh: false }]);
-  });
-});
 
 describe('saidWords', () => {
   it('shows a word the moment it is sent, before the task has it', () => {
@@ -51,13 +29,13 @@ describe('saidWords', () => {
   });
 });
 
-describe('changedSteps', () => {
-  it('names the steps the last word added, sent back or dropped, only while the text is tinted', () => {
-    const { tasks } = fixtureSnapshot();
-    const task = { ...home, words: [word('w2', 'Three of us', { turnId: 't2', at: NOW - 1000 })] };
-    const steps = tasks.filter((step) => step.parentId === 'home').map((step) => (
-      step.id === 'pickup' ? { ...step, why: 'three of you' } : step.id === 'gifts' ? { ...step, createdAt: NOW } : step));
-    expect([...changedSteps(task, steps, true)]).toEqual(['pickup', 'gifts']);
-    expect(changedSteps(task, steps, false).size).toBe(0);
+describe('touchedSteps', () => {
+  it('names the steps that are new, have new words, or got a reason, not one that only moved on', () => {
+    const before = fixtureSnapshot().tasks.filter((step) => step.parentId === 'home');
+    const after = before.map((step) => (
+      step.id === 'pickup' ? { ...step, why: 'three of you' } : step.id === 'gifts' ? { ...step, title: 'Gifts for three' }
+        : step.id === 'flights' ? { ...step, outcome: 'done' as const, result: 'Booked', updatedAt: NOW } : step));
+    expect([...touchedSteps(before, [...after, { ...before[0], id: 'seats', title: 'Seats' }])].sort()).toEqual(['gifts', 'pickup', 'seats']);
+    expect(touchedSteps(after, after.map((step) => ({ ...step, updatedAt: NOW }))).size).toBe(0);
   });
 });

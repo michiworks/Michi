@@ -179,7 +179,7 @@ test('ask_user rejects blank questions and options as a tool error without askin
 });
 
 test('with Workflows on, the pane tools keep workflowRunId, stepId and part through their schema to their handler', async (t) => {
-    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+    scriptWorkflowsFeature.apply({ enableAgentRuns: true });
     const tools = paneInspectionTools as unknown as Record<string, unknown>;
     const originals = { inspectPaneTool: tools.inspectPaneTool, readPaneOutputTool: tools.readPaneOutputTool, waitPaneTool: tools.waitPaneTool };
     const seen: Record<string, Record<string, unknown>> = {};

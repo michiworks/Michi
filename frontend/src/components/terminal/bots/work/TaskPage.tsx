@@ -9,7 +9,7 @@ import { BranchIcon, ChevronLeftIcon, CloseIcon, PlayIcon, StopIcon, TurningChev
 import { BotFace, type BotMood } from './BotFace';
 import { DecisionCard } from './DecisionCard';
 import { MadePreview, MadeRow } from './MadeRow';
-import { changedSteps, freshRuns, saidWords, type HeardWord, type SaidWord } from './taskPageText';
+import { saidWords, touchedSteps, type HeardWord, type SaidWord } from './taskPageText';
 import { anchorQuote } from '../../../../lib/noteAnchors';
 import { spotLabel } from '../../pageview/noteModel';
 import { AttachmentPills } from '../../AttachmentPills';
@@ -72,9 +72,8 @@ function Page({ task, focusStepId = null, heard = [], messages, made = [], compo
   const stopped = task.state === 'stopped';
   const rows = useStepRows(view, steps, focusStepId);
   const words = saidWords(subtree(view.tasks, task.id), heard, nowOf(view, task)?.text ?? null);
-  const was = useTextBefore(task.detail, words);
-  const list = { view, taskId: task.id, rows, changed: changedSteps(task, steps, was !== null) };
-  const goal = { text: task.detail, was, words: saidWords(subtree(view.tasks, task.id), heard, nowOf(view, task)?.text ?? null), at: view.at, workspaceId: task.workspaceId, onOpenMade };
+  const list = { view, taskId: task.id, rows, changed: useJustTouched(steps, words) };
+  const goal = { text: task.detail, words, at: view.at, workspaceId: task.workspaceId, onOpenMade };
   const course = steps.length > 0 && (room ? <TaskRoom {...list} messages={messages} /> : <TaskSteps {...list} />);
   const ended = answerOf(task, steps.length > 0);
   return (
@@ -109,7 +108,7 @@ function Page({ task, focusStepId = null, heard = [], messages, made = [], compo
               <Made pages={made} onOpen={onOpenMade} />
               {(steps.length > 0 || task.detail) && <Course state={task.state} count={steps.length} startOpen={focusStepId !== null && focusStepId !== task.id}><Goal {...goal} part="text" />{course}</Course>}
             </>
-          ) : <><Goal {...goal} />{course}</>}
+          ) : <><Goal {...goal} part="live" />{course}</>}
           <OwnWork view={view} task={task} alone={!steps.length} answered={ended !== null} focused={focusStepId === task.id} />
           {!ended && <Made pages={made} at={task.outcome === null ? view.at : null} onOpen={onOpenMade} />}
         </div>
@@ -122,26 +121,28 @@ function Page({ task, focusStepId = null, heard = [], messages, made = [], compo
 /** Just past the end of the flash in TaskPage.css (1380ms). */
 const FLASH_MS = 1400;
 
+const NO_STEPS: ReadonlySet<string> = new Set();
+
 /**
- * The text before, for a moment after words said on this open page changed it;
- * null otherwise, so a text rewritten while nobody asked reads as plain text.
- * Each thing said flashes once.
+ * The steps that words said on this open page changed, for a moment; steps
+ * changed while nobody asked stay as they are. Each thing said flashes once.
  */
-function useTextBefore(detail: string, words: readonly SaidWord[]): string | null {
-  const [held, setHeld] = useState<{ detail: string; was: string | null; flashed: string | null }>({ detail, was: null, flashed: null });
-  let { was } = held;
-  if (detail !== held.detail) {
-    const said = words.filter((word) => word.here && word.reads === null).at(-1)?.id ?? null;
-    const asked = said !== null && said !== held.flashed;
-    was = held.was ?? (asked ? held.detail : null);
-    setHeld({ detail, was, flashed: asked ? said : held.flashed });
+function useJustTouched(steps: readonly WorkTaskDto[], words: readonly SaidWord[]): ReadonlySet<string> {
+  const [held, setHeld] = useState<{ steps: readonly WorkTaskDto[]; tinted: ReadonlySet<string>; flashed: string | null }>({ steps, tinted: NO_STEPS, flashed: null });
+  let { tinted } = held;
+  const touched = touchedSteps(held.steps, steps);
+  if (touched.size > 0) {
+    const read = words.filter((word) => word.reads === null).at(-1);
+    const said = read?.here && read.id !== held.flashed ? read.id : null;
+    if (said !== null) tinted = touched;
+    setHeld({ steps, tinted, flashed: said ?? held.flashed });
   }
   useEffect(() => {
-    if (was === null) return;
-    const timer = setTimeout(() => setHeld((now) => ({ ...now, was: null })), FLASH_MS);
+    if (!tinted.size) return;
+    const timer = setTimeout(() => setHeld((now) => ({ ...now, tinted: NO_STEPS })), FLASH_MS);
     return () => clearTimeout(timer);
-  }, [was]);
-  return was;
+  }, [tinted]);
+  return tinted;
 }
 
 /** What a finished task's page opens with; null while the steps are what there is to read. A short task's one line stays with its mark (OwnWork). */
@@ -207,26 +208,27 @@ function Standing({ task }: { task: WorkTaskDto }) {
 }
 
 /**
- * The task's text, which is its goal; a click opens what the person said, in
- * their words. Closed, it shows what is not read yet, and what was answered
- * rather than put into the text: the last thing said, and what was said here.
- * On a finished task those (`news`) stand over the answer, and the text goes
- * with the steps.
+ * What the person said, and the task's text, which its Bot wrote for the
+ * conversation that does the work. Under the name of a task at work (`live`)
+ * and over a finished one's answer (`news`) stands what is not read yet and
+ * what was answered: the last thing said, and what was said here. Live, a word
+ * said here also stays once it was read, for nothing else shows that it
+ * arrived. The text goes with a finished task's steps (`text`), where a click
+ * opens everything that was said.
  */
-function Goal({ part = 'all', text, was, words, at, workspaceId, onOpenMade }: { part?: 'all' | 'news' | 'text'; text: string; was: string | null; words: readonly SaidWord[]; at: number; workspaceId: string; onOpenMade: (pageId: string) => void }) {
+function Goal({ part, text, words, at, workspaceId, onOpenMade }: { part: 'live' | 'news' | 'text'; text: string; words: readonly SaidWord[]; at: number; workspaceId: string; onOpenMade: (pageId: string) => void }) {
   const [open, setOpen] = useState(false);
   const wordsId = useId();
-  const all = part !== 'news' && (open || !text);
-  const shown = all ? words : part === 'text' ? [] : words.filter((word, i) => word.reads !== null || (word.reply !== null && (word.here || i === words.length - 1)));
-  const runs = freshRuns(was, text).map((run, i) => (run.fresh ? <mark key={i}>{run.text}</mark> : run.text));
+  const all = part === 'text' && (open || !text);
+  const shown = all ? words : part === 'text' ? [] : words.filter((word, i) => word.reads !== null || (part === 'live' && word.here) || (word.reply !== null && (word.here || i === words.length - 1)));
   return (
-    <div className="task-goal" data-quiet={(part === 'news' && !shown.length) || undefined}>
-      {text && part !== 'news' && (words.length > 0 ? (
+    <div className="task-goal" data-quiet={(part !== 'text' && !shown.length) || undefined}>
+      {text && part === 'text' && (words.length > 0 ? (
         <button type="button" className="task-goal__text" aria-expanded={open} aria-controls={shown.length ? wordsId : undefined} onClick={() => setOpen(!open)}>
-          <span>{runs}</span>
+          <span>{text}</span>
           <TurningChevronRightIcon size="lg" className="task-goal__chev" groupClassName="task-goal__chev-g" />
         </button>
-      ) : <p className="task-goal__text">{runs}</p>)}
+      ) : <p className="task-goal__text">{text}</p>)}
       {shown.length > 0 && (
         <ul id={wordsId} className="task-goal__words" aria-label="What you said">
           {shown.map((word) => (

@@ -135,8 +135,8 @@
   {
     "id": "custom-agents",
     "title": "Custom Agents, Runs and watches (experimental)",
-    "summary": "Feature gate, why there is no Agents page, Settings › Delegation routes and access tiers, Run detail in Background work, watches, results, retention and script workflows.",
-    "keywords": "custom agents runs watch delegate delegation experimental enableAgentRuns worker agent library removed 自定义Agent 实验功能 没有Agents页面 委派 后台任务 订阅 重试 workflows script plan card trust review-loop access tier read-only git worktree workspace folder full access routes 工作流 脚本 访问级别",
+    "summary": "Feature gate, why no page creates agents, Settings › Agents routes and access tiers, Run detail in Background work, watches, results, retention and script workflows.",
+    "keywords": "custom agents runs watch delegate delegation experimental enableAgentRuns worker agent library removed 自定义Agent 实验功能 没有新建Agent的页面 委派 后台任务 订阅 重试 workflows script plan card trust review-loop access tier read-only git worktree workspace folder full access routes 工作流 脚本 访问级别",
     "source": "docs/custom-agents.md"
   },
   {

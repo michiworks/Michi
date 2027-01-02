@@ -1,12 +1,12 @@
 import type { DelegationUsageV1 } from '../../../../services/api/delegationPolicies';
 import { largestParts, type SummaryPart } from './summaryParts';
 
-/** The routes Settings › Delegation names in its bar; the rest are Other. */
+/** The routes Settings › Agents names in its bar; the rest are Other. */
 const NAMED_ROUTES = 5;
 const sum = (counts: readonly number[]) => counts.reduce((total, count) => total + count, 0);
 
 /**
- * The last 7 days of Runs by route, for the bar on Settings › Delegation:
+ * The last 7 days of Runs by route, for the bar on Settings › Agents:
  * the busiest routes, then Other for the rest and for Runs of a route that
  * is gone. Null when there is nothing to draw: no usage, or no Runs.
  */

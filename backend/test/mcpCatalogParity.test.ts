@@ -108,7 +108,7 @@ test('real SDK catalogs and real TypeBox schemas share navigation, Agent Run and
 });
 
 test('with Workflows on, MCP and Pi give the pane tools the same workflow run fields', async t => {
-  scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+  scriptWorkflowsFeature.apply({ enableAgentRuns: true });
   configureRuntimeDeps({ historyStore: store as any, agentConfig: baseCfg, dataDir: '/tmp/mcp-parity' });
   t.after(() => {
     __resetRuntimeDeps();

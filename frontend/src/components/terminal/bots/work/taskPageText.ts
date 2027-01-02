@@ -1,32 +1,5 @@
 import type { SayOutcome, WorkAttachment, WorkSpot, WorkTaskDto } from 'michi-shared';
 
-/** A run of a task's text; `fresh` where its clause is not in the text before. */
-export interface TextRun { text: string; fresh: boolean }
-
-/** A clause with the space around it. A Latin mark ends one only before a space, so 3.5 stays whole. */
-const CLAUSE = /\s*(?:[^\s，。；：！？、,.;:!?]|[,.;:!?](?!\s|$)|[^\S\n]+(?=\S))+(?:[，。；：！？、]|[,.;:!?](?=\s|$))*|[\s\S]/gu;
-const bare = (clause: string) => clause.trim().toLowerCase().replace(/[，。；：！？、,.;:!?]+$/u, '');
-
-/** `text` by the clause, each new one fresh: a Bot rewrites the whole text, and single words would tint as confetti. The runs joined are `text`. */
-export function freshRuns(was: string | null, text: string): TextRun[] {
-  if (was === null || was === text) return text ? [{ text, fresh: false }] : [];
-  const before = new Set((was.match(CLAUSE) ?? []).map(bare));
-  const runs: TextRun[] = [];
-  const push = (part: string, fresh: boolean) => {
-    if (!part) return;
-    const last = runs.at(-1);
-    if (last?.fresh === fresh) last.text += part; else runs.push({ text: part, fresh });
-  };
-  for (const clause of text.match(CLAUSE) ?? []) {
-    const words = clause.trimStart();
-    const fresh = bare(words) !== '' && !before.has(bare(words));
-    // The space before a fresh run is not part of it.
-    push(clause.slice(0, clause.length - words.length), fresh && !!runs.at(-1)?.fresh);
-    push(words, fresh);
-  }
-  return runs;
-}
-
 /** Something just typed to the task, from the moment it is sent until the task's own words hold it. */
 export interface HeardWord {
   id: string;
@@ -81,9 +54,11 @@ export function saidWords(tasks: readonly WorkTaskDto[], heard: readonly HeardWo
     reply: null, attachments: sent.attachments ?? [], on: null, here: true }))];
 }
 
-/** The steps the last thing said added, dropped or sent back: tinted for as long as the text is. */
-export function changedSteps(task: WorkTaskDto, steps: readonly WorkTaskDto[], flashing: boolean): ReadonlySet<string> {
-  const said = task.words.filter((word) => word.by === 'user' && word.turnId !== null).at(-1);
-  if (!flashing || !said) return new Set();
-  return new Set(steps.filter((step) => step.createdAt >= said.at || (step.why !== null && step.updatedAt >= said.at)).map((step) => step.id));
+/** The steps task_change added, renamed, dropped or sent back since `before`; one that only moved on is not among them. */
+export function touchedSteps(before: readonly WorkTaskDto[], steps: readonly WorkTaskDto[]): ReadonlySet<string> {
+  const was = new Map(before.map((step) => [step.id, step]));
+  return new Set(steps.filter((step) => {
+    const old = was.get(step.id);
+    return !old || old.title !== step.title || (step.why !== null && step.why !== old.why);
+  }).map((step) => step.id));
 }

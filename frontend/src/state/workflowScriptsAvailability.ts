@@ -6,8 +6,8 @@ import { listWorkflowTemplates, WorkflowScriptsMissingError, WorkflowScriptsOffE
 /**
  * Whether a backend has script workflows (GET /workflows), asked once per
  * connection in this window: `missing` for a backend from before them (a
- * 404 without the Workflows-off code), which then shows neither Settings ›
- * Workflows nor plan cards; `present` otherwise, Workflows on or off. An
+ * 404 without the Workflows-off code), which then shows neither the
+ * Workflows of Settings › Skills nor plan cards; `present` otherwise, Workflows on or off. An
  * answer that says neither (a failed request, an unreadable body) leaves it
  * `unknown`, which hides nothing, and is asked again next time.
  */
@@ -57,11 +57,11 @@ export function useWorkflowScriptsAvailability(connectionId: string, enabled = t
 }
 
 /**
- * Whether Settings › Workflows is offered: Settings › Experimental ›
- * Workflows is on, and this window's backend has the library.
+ * Whether this window lists workflows: Settings › Agents › Use agents is
+ * on, and its backend has the library.
  */
 export function useWorkflowsSettingsShown(): boolean {
-  const on = usePrefs().prefs.enableScriptWorkflows === true;
+  const on = usePrefs().prefs.enableAgentRuns === true;
   return useWorkflowScriptsAvailability(LOCAL_BACKEND_CONNECTION_ID, on) !== 'missing' && on;
 }
 

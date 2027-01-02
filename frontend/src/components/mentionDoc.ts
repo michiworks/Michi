@@ -17,15 +17,14 @@ import type { MentionRecord } from '../lib/mentions';
  * them back into marks. The invariant that matters is wire stability: the
  * characters the user typed are the characters that get submitted, and
  * `docToDraft(draftToDoc(value, mentions)).value === value`, except that a
- * value ending in a newline right after a block (a fence, list or quote)
+ * value ending in a newline right after a block (a heading, fence, list or quote)
  * reads back without it: an empty last paragraph writes nothing. Mention offsets
  * are computed against the marker-bearing string in the same pass, so they
  * always index into the final `value`.
  *
- * Known limitation: a mark span that crosses a mention boundary (bold text on
- * both sides of an atomic mention) serializes fine but parses back as literal
- * marker characters — the value is unchanged, only the WYSIWYG styling is lost
- * on draft restore.
+ * Markdown the serializer would write another way stays literal: bold around a
+ * code span, ``a``, a `01. ` marker, bold across a mention. The value is
+ * unchanged; only the WYSIWYG styling is lost on draft restore.
  *
  * Canonical document shape we emit: a single `paragraph` whose inline content is
  * a run of `text`, `hardBreak` (one per `\n`) and `mention` nodes. TipTap may
@@ -296,20 +295,38 @@ const EMPHASIS: Array<[delim: string, mark: string]> = [
   ['*', 'italic'],
 ];
 
+const written = (...content: PMNode[]): string => docToDraft({ type: 'doc', content }).value;
+
 // Parse one line of markdown (no newlines) into text nodes with marks.
 // Deliberately CommonMark-lite: `**` `*` `~~` and backtick code spans, opener
-// hugging a non-space char, closer preceded by one. Anything unmatched stays
-// literal — the parser may only ever move characters between "literal text"
-// and "marked text", never add or drop them, so `value` round-trips exactly.
+// hugging a non-space char, closer preceded by one. A span is taken only when
+// it still writes back as typed beside the span before it; otherwise its
+// delimiter stays literal, so `value` round-trips exactly.
 function parseInline(text: string, marks: string[]): PMNode[] {
   const out: PMNode[] = [];
   let plain = '';
   let i = 0;
+  // The last span taken: its first node in `out`, and where it starts in `text`.
+  let lastNode = 0;
+  let lastStart = 0;
   const flush = () => {
     if (plain) {
       out.push(textNode(plain, marks));
       plain = '';
     }
+  };
+  const take = (nodes: PMNode[], end: number): boolean => {
+    // Inside a span, the outermost one checks the whole.
+    if (marks.length === 0) {
+      const content = [...out.slice(lastNode), ...(plain ? [textNode(plain, marks)] : []), ...nodes];
+      if (written({ type: 'paragraph', content }) !== text.slice(lastStart, end)) return false;
+    }
+    flush();
+    lastNode = out.length;
+    lastStart = i;
+    out.push(...nodes);
+    i = end;
+    return true;
   };
 
   while (i < text.length) {
@@ -325,11 +342,11 @@ function parseInline(text: string, marks: string[]): PMNode[] {
           const trimmed = inner.slice(1, -1);
           if (trimmed.startsWith('`') || trimmed.endsWith('`')) inner = trimmed;
         }
-        flush();
-        out.push(textNode(inner, [...marks, 'code']));
-        i = close + fence.length;
-        continue;
+        if (take([textNode(inner, [...marks, 'code'])], close + fence.length)) continue;
       }
+      plain += fence;
+      i = innerStart;
+      continue;
     } else {
       let matched = false;
       for (const [delim, mark] of EMPHASIS) {
@@ -341,9 +358,10 @@ function parseInline(text: string, marks: string[]): PMNode[] {
         if (mark === 'italic' && after === '*') continue;
         const close = findEmphasisClose(text, innerStart, delim);
         if (close === -1) continue;
-        flush();
-        out.push(...parseInline(text.slice(innerStart, close), [...marks, mark]));
-        i = close + delim.length;
+        if (!take(parseInline(text.slice(innerStart, close), [...marks, mark]), close + delim.length)) {
+          plain += delim;
+          i = innerStart;
+        }
         matched = true;
         break;
       }
@@ -411,7 +429,8 @@ export function draftToDoc(value: string, mentions: MentionRecord[]): PMNode {
   };
 
   // List item marker at an exact indent depth. Only the serializer's own
-  // forms count ("- ", "<n>. "); a star bullet or missing space stays literal.
+  // forms count ("- ", "<n>. "); a star bullet, a missing space or a leading
+  // zero stays literal.
   const itemMarker = (
     text: string,
     indent: number,
@@ -420,7 +439,7 @@ export function draftToDoc(value: string, mentions: MentionRecord[]): PMNode {
     const rest = text.slice(indent);
     if (rest.startsWith('- ')) return { marker: '- ', content: rest.slice(2) };
     const m = rest.match(/^(\d+)\. (.*)$/);
-    if (m) return { marker: `${m[1]}. `, num: Number(m[1]), content: m[2] };
+    if (m && String(Number(m[1])) === m[1]) return { marker: `${m[1]}. `, num: Number(m[1]), content: m[2] };
     return null;
   };
 
@@ -506,18 +525,20 @@ export function draftToDoc(value: string, mentions: MentionRecord[]): PMNode {
       if (fenceMatch) {
         const close = findFenceClose(ls, i + 1, fenceMatch[1]);
         if (close !== -1 && !mentionOverlaps(line.start, ls[close].start + ls[close].text.length)) {
-          flushPara();
-          const text = ls
-            .slice(i + 1, close)
-            .map((l) => l.text)
-            .join('\n');
-          blocks.push({
+          const fenced = ls.slice(i, close + 1).map((l) => l.text);
+          const text = fenced.slice(1, -1).join('\n');
+          const block: PMNode = {
             type: 'codeBlock',
             attrs: { language: fenceMatch[2] || null },
             content: text ? [{ type: 'text', text }] : [],
-          });
-          i = close + 1;
-          continue;
+          };
+          // A fence longer than its code needs, or with no line in it, is written another way.
+          if (written(block) === fenced.join('\n')) {
+            flushPara();
+            blocks.push(block);
+            i = close + 1;
+            continue;
+          }
         }
       }
 

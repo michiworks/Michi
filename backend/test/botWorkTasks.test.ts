@@ -83,6 +83,19 @@ test('steps, atomic changes, unread words, and completion preserve history', asy
   assert.equal(workTasks.get('alice', task.id)!.detailWas, null);
 });
 
+test('a new goal can take a new name, and its conversation follows unless the person named it', async () => {
+  const task = await open();
+  const named = () => getDb().prepare('SELECT title FROM nodes WHERE id=?').get(task.nodeId!)!.title;
+  workTasks.change('alice', task.id, { title: 'Kanazawa', detail: 'Three days in Kanazawa' }, null);
+  assert.equal(workTasks.get('alice', task.id)!.title, 'Kanazawa');
+  assert.equal(named(), 'Kanazawa');
+  assert.throws(() => workTasks.change('alice', task.id, { title: 'x'.repeat(WORK_LIMITS.title + 1) }, null), /title/);
+  getDb().prepare('UPDATE nodes SET title=? WHERE id=?').run('My trip', task.nodeId!);
+  workTasks.change('alice', task.id, { title: 'Takayama' }, null);
+  assert.equal(workTasks.get('alice', task.id)!.title, 'Takayama');
+  assert.equal(named(), 'My trip');
+});
+
 test('halt and user close reach descendants, hooks and one work frame only after commit', async () => {
   const root = await open();
   const child = await open('child', { parentId: root.id });

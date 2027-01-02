@@ -85,7 +85,7 @@
     "typecheck": "npm --prefix .. run shared:build && npm run typecheck:raw",
     "typecheck:raw": "node ../node_modules/typescript7/bin/tsc --noEmit --incremental false",
     "check:unused": "npm --prefix .. run shared:build && node ../node_modules/typescript/bin/tsc -p tsconfig.unused.json",
-    "lint": "eslint src",
+    "lint": "eslint src --cache --cache-location node_modules/.cache/eslint/",
     "preview": "vite preview",
     "test": "vitest run",
     "test:raw": "vitest run",

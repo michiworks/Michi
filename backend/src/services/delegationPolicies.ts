@@ -158,7 +158,7 @@ export function readDelegationUsage(ownerUserId: string, target: DelegationTarge
 }
 
 /**
- * What Settings › Delegation shows for a target, in one read: its policy and
+ * What Settings › Agents shows for a target, in one read: its policy and
  * Runs, and while it has no policy the nearest one above it that it follows
  * (a chat's workspace's, else the user's) with that one's Runs. Undefined
  * when the target is not the owner's.
@@ -280,12 +280,12 @@ function applyRuleChange(current: DelegationPolicyV1 | null, change: unknown): R
     if (typeof raw.remove !== 'string' || !body.rules.some(rule => rule.taskClass === raw.remove)) {
       return problem('change.remove', 'No rule has that taskClass', 'Name an existing taskClass in the target layer');
     }
-    if (body.rules.length === 1) return problem('change.remove', 'The last rule cannot be removed from a chat', 'Turn delegation off in Settings › Delegation');
+    if (body.rules.length === 1) return problem('change.remove', 'The last rule cannot be removed from a chat', 'Ask the user to delete the policy in Settings › Agents');
     body.rules = body.rules.filter(rule => rule.taskClass !== raw.remove);
   } else {
     const rule = record(raw.upsert);
     if (!rule || Object.keys(rule).some(key => !['taskClass', 'profile', 'access', 'when', 'writable', 'worktreeBase'].includes(key))) {
-      return problem('change.upsert', 'Expected a rule', 'Set taskClass, profile and access, with optional when, writable and worktreeBase; change other settings in Settings › Delegation');
+      return problem('change.upsert', 'Expected a rule', 'Set taskClass, profile and access, with optional when, writable and worktreeBase; change other settings in Settings › Agents');
     }
     let profileName: string;
     if (typeof rule.profile === 'string') {

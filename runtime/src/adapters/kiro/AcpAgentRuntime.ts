@@ -272,7 +272,7 @@ export interface KiroAdapterOptions extends AcpProcessOptions {
     /** Maximum number of bound sessions (Michi: MICHI_KIRO_MAX_CONCURRENT). Default 100. */
     concurrencyCap?: number;
     /**
-     * Custom Agents are on (Michi: Settings › Experimental › Agent Runs), so a shared v3 MCP
+     * Custom Agents are on (Michi: Settings › Agents › Use agents), so a shared v3 MCP
      * catalog advertises the Agent Run tools the bridge can create. Read
      * per catalog. Default off.
      */

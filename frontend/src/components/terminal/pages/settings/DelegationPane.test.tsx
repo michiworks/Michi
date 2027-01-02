@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentCapabilities, AgentModelInfo } from '../../../../services/api/agentRuntime';
 import type { DelegationPolicyV1 } from '../../../../services/api/delegationPolicies';
 import { pickModel } from '../../modelPickerTestUtils';
+import { DEFAULT_PREFS } from '../../../../state/prefs';
+import { settingsSearchIndex } from '../../rail/settingsSearch';
 import { DelegationPane } from './DelegationPane';
 import { forgetDelegationViews } from './delegationViewCache';
 import { SettingsHeaderActionContext, type SettingsHeaderAction } from './settingsPhone';
@@ -37,12 +39,17 @@ vi.mock('../../../../services/api/modelPicker', async () => (await import('../..
 const store = vi.hoisted(() => ({
   nodes: { 'n-1': { nodeId: 'n-1', projectId: 'ws-1', title: 'Retry design' } } as Record<string, unknown>,
 }));
+const switches = vi.hoisted(() => ({ prefs: {} as Record<string, unknown>, saveServerPref: vi.fn(), saveUiOnlyServerPref: vi.fn(), refreshAgentStatus: vi.fn() }));
+vi.mock('../../../../state/prefs', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../../state/prefs')>(),
+  usePrefs: () => ({ prefs: switches.prefs, setPref: vi.fn(), saveServerPref: switches.saveServerPref, saveUiOnlyServerPref: switches.saveUiOnlyServerPref }),
+}));
 vi.mock('../../../../state/chatStore', () => ({
   useChatProjects: () => ({
     activeProject: { id: 'ws-1', name: 'Payments' },
     agentStatus: { runtime: 'claude', availableRuntimes: [{ id: 'codex', label: 'Codex', available: true }, { id: 'claude', label: 'Claude Code', available: true }] },
   }),
-  useChatStore: () => ({ focusedNodeId: 'n-1' }),
+  useChatStore: () => ({ focusedNodeId: 'n-1', refreshAgentStatus: switches.refreshAgentStatus }),
   useStructuralSelector: (select: (nodes: Record<string, unknown>) => unknown) => select(store.nodes),
 }));
 
@@ -59,7 +66,8 @@ const policies = (byScope: Partial<Record<'user' | 'workspace' | 'chat', Delegat
   api.fetch.mockImplementation(async (_connection, ref: { scope: 'user' | 'workspace' | 'chat' }) => byScope[ref.scope] ?? null);
 
 let header: SettingsHeaderAction | null = null;
-const renderPane = () => render(<SettingsHeaderActionContext.Provider value={(action) => { header = action; }}><DelegationPane /></SettingsHeaderActionContext.Provider>);
+const pane = () => <SettingsHeaderActionContext.Provider value={(action) => { header = action; }}><DelegationPane /></SettingsHeaderActionContext.Provider>;
+const renderPane = () => render(pane());
 const footerProblems = () => Array.from(document.querySelectorAll('.delegation-problems p')).map((line) => line.textContent);
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 /** Renames the open route in place: the name opens as a field, Enter keeps it. */
@@ -74,6 +82,7 @@ const openTarget = () => fireEvent.click(screen.getByRole('button', { name: /^Ru
 
 beforeEach(() => {
   vi.clearAllMocks();
+  switches.prefs = { ...DEFAULT_PREFS, enableAgentRuns: true };
   forgetDelegationViews('local');
   header = null;
   api.usage.mockResolvedValue({ days: 7, byTaskClass: { simple_research: [0, 2, 0, 1, 0, 3, 1] } });
@@ -87,7 +96,7 @@ beforeEach(() => {
   api.confirm.mockResolvedValue(true);
 });
 
-describe('Settings › Delegation', () => {
+describe('Settings › Agents', () => {
   it('opens again with what it read last time, then shows the scope as it is now and keeps edits made meanwhile', async () => {
     policies({ user: policy() });
     const first = renderPane();
@@ -287,7 +296,7 @@ describe('Settings › Delegation', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Small change' }));
       expect((screen.getByRole('radio', { name: 'Workspace folder' }) as HTMLInputElement).checked).toBe(true);
       expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Limit to folders' }).checked).toBe(false);
-      click('Delegation');
+      click('Agents');
 
       fireEvent.click(await screen.findByRole('button', { name: 'Docs update' }));
       expect((screen.getByRole('radio', { name: 'Workspace folder' }) as HTMLInputElement).checked).toBe(true);
@@ -320,7 +329,7 @@ describe('Settings › Delegation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Simple research' }));
     // Your defaults reach every workspace: nothing is said there.
     expect(screen.getByRole('radiogroup', { name: 'Access' }).querySelector('[data-unavailable]')).toBeNull();
-    click('Delegation');
+    click('Agents');
 
     fireEvent.click(screen.getByRole('radio', { name: 'This workspace' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Code change' }));
@@ -338,7 +347,7 @@ describe('Settings › Delegation', () => {
     expect(row().disabled).toBe(false);
     fireEvent.click(row());
     expect(row().checked).toBe(true);
-    click('Delegation');
+    click('Agents');
 
     // A route on another tier cannot take it here.
     fireEvent.click(await screen.findByRole('button', { name: 'Simple research' }));
@@ -354,7 +363,7 @@ describe('Settings › Delegation', () => {
     rename('Quick research');
     expect(screen.getByRole('heading', { level: 1, name: 'Quick research' })).toBeTruthy();
     expect(screen.getByText('quick_research')).toBeTruthy();
-    click('Delegation');
+    click('Agents');
     expect(await screen.findByRole('button', { name: 'Quick research' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Discard' })).toBeTruthy();
 
@@ -429,22 +438,48 @@ describe('Settings › Delegation', () => {
     await waitFor(() => expect(api.save).toHaveBeenCalledWith('local', WORKSPACE, expect.objectContaining({ rules: policy().rules }), null));
   });
 
-  it('Delegate tasks turns the policy off at once, keeping its routes and the page’s other edits', async () => {
-    policies({ user: policy() });
-    api.save.mockImplementation(async (_connection, _ref, body) => ({ ok: true, value: { ...policy(), ...body, revision: 3 } }));
+  it('Use these routes turns a workspace’s policy off at once, keeping its routes and the page’s other edits', async () => {
+    policies({ workspace: policy({ scope: 'workspace' }) });
+    api.save.mockImplementation(async (_connection, _ref, body) => ({ ok: true, value: { ...policy({ scope: 'workspace' }), ...body, revision: 3 } }));
     renderPane();
-    const toggle = await screen.findByRole('switch', { name: 'Delegate tasks' });
+    fireEvent.click(await screen.findByRole('radio', { name: 'This workspace' }));
+    const toggle = await screen.findByRole('switch', { name: 'Use these routes' });
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByRole('radio', { name: 'Use routes' }));
     fireEvent.click(toggle);
-    await waitFor(() => expect(api.save).toHaveBeenCalledWith('local', USER, expect.objectContaining({ enabled: false, nativeSubagents: 'prompt', rules: policy().rules }), 2));
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith('local', WORKSPACE, expect.objectContaining({ enabled: false, nativeSubagents: 'prompt', rules: policy().rules }), 2));
     expect((await screen.findByText('Routes are kept; tasks stay with the chat’s agent.'))).toBeTruthy();
-    expect(screen.getByRole('switch', { name: 'Delegate tasks' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('switch', { name: 'Use these routes' }).getAttribute('aria-checked')).toBe('false');
     expect(document.querySelector('.delegation-settings')?.hasAttribute('data-off')).toBe(true);
     expect(screen.getByRole('button', { name: 'Simple research' })).toBeTruthy();
     // The other edit is still the page's to save, now over the new revision.
     click('Save');
-    await waitFor(() => expect(api.save).toHaveBeenLastCalledWith('local', USER, expect.objectContaining({ enabled: false, nativeSubagents: 'redirect' }), 3));
+    await waitFor(() => expect(api.save).toHaveBeenLastCalledWith('local', WORKSPACE, expect.objectContaining({ enabled: false, nativeSubagents: 'redirect' }), 3));
+  });
+
+  it('shows Use these routes for a workspace and a chat, and for your defaults only while they are saved as off', async () => {
+    policies({ user: policy() });
+    const first = renderPane();
+    await screen.findByRole('button', { name: 'Simple research' });
+    const row = () => screen.queryByRole('switch', { name: 'Use these routes' });
+    expect(row()).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'This workspace' }));
+    await screen.findByText('Payments · Follows your defaults.');
+    expect(row()).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'This chat' }));
+    await waitFor(() => expect(row()).toBeTruthy());
+    first.unmount();
+    forgetDelegationViews('local');
+
+    policies({ user: policy({ enabled: false }) });
+    api.save.mockImplementation(async (_connection, _ref, body) => ({ ok: true, value: { ...policy(), ...body, revision: 3 } }));
+    renderPane();
+    await screen.findByRole('button', { name: 'Simple research' });
+    expect(row()!.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(row()!);
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith('local', USER, expect.objectContaining({ rules: policy().rules }), 2));
+    // On again, Use agents is their only switch.
+    await waitFor(() => expect(row()).toBeNull());
   });
 
   it('turning off a policy a workspace follows saves a copy of it here, off', async () => {
@@ -454,7 +489,7 @@ describe('Settings › Delegation', () => {
     await screen.findByRole('button', { name: 'Simple research' });
     fireEvent.click(screen.getByRole('radio', { name: 'This workspace' }));
     expect(await screen.findByText('Payments · Follows your defaults.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('switch', { name: 'Delegate tasks' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Use these routes' }));
     await waitFor(() => expect(api.save).toHaveBeenCalledWith('local', WORKSPACE, expect.objectContaining({ enabled: false, rules: policy().rules }), null));
     expect(await screen.findByText('Payments')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Simple research' })).toBeTruthy();
@@ -474,9 +509,9 @@ describe('Settings › Delegation', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Limits' })).toBeTruthy();
     // A saved time between the choices stays one of them.
     expect((screen.getByLabelText('Time per run') as HTMLSelectElement).selectedOptions[0].textContent).toBe('1.5 min');
-    fireEvent.change(screen.getByLabelText('Runs at once'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('Agents at once'), { target: { value: '4' } });
     fireEvent.change(screen.getByLabelText('Tokens per run'), { target: { value: '400000' } });
-    click('Delegation');
+    click('Agents');
     expect(await screen.findByText('4 at once · 1.5 min · 400k tokens')).toBeTruthy();
 
     click('Notes for the agent');
@@ -512,7 +547,7 @@ describe('Settings › Delegation', () => {
     }));
   });
 
-  it('while Workflows is on, says why the backend did not take a save or a delete as the Michi app’s', async () => {
+  it('says why the backend did not take a save or a delete as the Michi app’s', async () => {
     policies({ user: policy() });
     api.save.mockResolvedValue({ ok: false, refusal: { uiOnly: true } });
     api.remove.mockResolvedValue({ ok: false, refusal: { uiOnly: true } });
@@ -545,5 +580,82 @@ describe('Settings › Delegation', () => {
     // The page's Add route opens a new route.
     header!.onClick();
     expect(await screen.findByRole('textbox', { name: 'Name' })).toBeTruthy();
+  });
+
+  it('with agents off shows its two switches alone and reads no policy', async () => {
+    switches.prefs = { ...DEFAULT_PREFS };
+    renderPane();
+    expect(screen.getAllByRole('switch').map((item) => [item.getAttribute('aria-label'), item.getAttribute('aria-checked'), (item as HTMLButtonElement).disabled]))
+      .toEqual([['Use agents', 'false', false], ['Ask before multi-step work', 'false', true]]);
+    expect(screen.getByText('Needs Use agents')).toBeTruthy();
+    expect(document.querySelectorAll('.settings-row')).toHaveLength(2);
+    expect(screen.queryByText('Applies to')).toBeNull();
+    await act(async () => {});
+    expect(api.view).not.toHaveBeenCalled();
+    expect(header).toBeNull();
+  });
+
+  it('keeps its switches in place while the policy appears, loads and lands, and hides them while a level is open', async () => {
+    policies({ user: policy() });
+    switches.prefs = { ...DEFAULT_PREFS };
+    const { rerender } = renderPane();
+    const use = screen.getByRole('switch', { name: 'Use agents' });
+    const ask = screen.getByRole('switch', { name: 'Ask before multi-step work' });
+    use.focus();
+    let answer!: () => void;
+    api.view.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ saved: policy(), usage: null, inherited: null }); }));
+    switches.prefs = { ...DEFAULT_PREFS, enableAgentRuns: true };
+    rerender(pane());
+    expect(await screen.findByRole('status', { name: 'Loading' })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Use agents' })).toBe(use);
+    await act(async () => { answer(); });
+    const route = await screen.findByRole('button', { name: 'Simple research' });
+    expect(screen.getByRole('switch', { name: 'Use agents' })).toBe(use);
+    expect(document.activeElement).toBe(use);
+    expect(use.getAttribute('aria-checked')).toBe('true');
+    expect((ask as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(route);
+    expect(screen.queryByRole('switch', { name: 'Use agents' })).toBeNull();
+    click('Agents');
+    expect(await screen.findByRole('switch', { name: 'Use agents' })).toBeTruthy();
+  });
+
+  it('saves each switch as one only the Michi app may change, then reads the agent status again', async () => {
+    policies({ user: policy() });
+    switches.saveUiOnlyServerPref.mockResolvedValue('saved');
+    renderPane();
+    fireEvent.click(screen.getByRole('switch', { name: 'Ask before multi-step work' }));
+    await waitFor(() => expect(switches.refreshAgentStatus).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('switch', { name: 'Use agents' }));
+    await waitFor(() => expect(switches.refreshAgentStatus).toHaveBeenCalledTimes(2));
+    expect(switches.saveUiOnlyServerPref.mock.calls).toEqual([['workflowsNeedApproval', true], ['enableAgentRuns', false]]);
+    expect(switches.saveServerPref).not.toHaveBeenCalled();
+  });
+
+  it('says under its row why a switch was refused or not saved, and Retry saves it again', async () => {
+    switches.prefs = { ...DEFAULT_PREFS };
+    switches.saveUiOnlyServerPref.mockResolvedValueOnce('refused').mockResolvedValueOnce('failed').mockResolvedValueOnce('saved');
+    renderPane();
+    fireEvent.click(screen.getByRole('switch', { name: 'Use agents' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Only the Michi app can change this. Open Michi on the computer that runs this backend.');
+    expect(alert.closest('.settings-row')?.textContent).toContain('Use agents');
+    click('Retry');
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Couldn’t save.'));
+    expect(switches.refreshAgentStatus).not.toHaveBeenCalled();
+    click('Retry');
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(switches.saveUiOnlyServerPref.mock.calls).toEqual([['enableAgentRuns', true], ['enableAgentRuns', true], ['enableAgentRuns', true]]);
+  });
+
+  it('shows every setting Settings search finds here, by the name it finds it', async () => {
+    policies({ user: policy() });
+    renderPane();
+    await screen.findByRole('button', { name: 'Simple research' });
+    // As SettingsMain finds them: a row's label, a section's title, or a list's title before its count.
+    const shown = Array.from(document.querySelectorAll('.settings-row__label, .settings-section__title, .settings-history__group-title'))
+      .map((item) => (item.matches('.settings-history__group-title') ? item.firstChild : item)?.textContent?.trim());
+    const entries = settingsSearchIndex('Michi').filter((entry) => entry.page === 'delegation').map((entry) => entry.label);
+    expect(entries.filter((label) => !shown.includes(label))).toEqual([]);
   });
 });

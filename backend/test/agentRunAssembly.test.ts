@@ -71,7 +71,7 @@ describe('AgentRunAssembly', () => {
     assert.deepEqual(await assembly.start(), { launched: 0, reclaimed: 0, waiting: 0, watchesEvaluated: 0, deliveriesRetried: 0, failures: [] });
     assert.equal(clock.timers.size, 0);
     const disabledInvoker = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: 'owner-1', workspaceId: 'workspace-1', parentNodeId: 'node-1' });
-    await assert.rejects(() => disabledInvoker.invoke('list_agents', {}), /Agent Runs are off\. Turn them on in Settings › Experimental\./);
+    await assert.rejects(() => disabledInvoker.invoke('list_agents', {}), /Agent Runs are off\. Turn on Use agents in Settings › Agents\./);
     await assert.rejects(() => assembly.routeService.spawn('owner-1', {} as any, 'operation-1'), /Agent Runs are off/);
     await assembly.runMaintenance();
     assert.equal(clock.timers.size, 0);

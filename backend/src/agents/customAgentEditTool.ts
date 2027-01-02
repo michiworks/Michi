@@ -28,7 +28,7 @@ export const EDIT_CUSTOM_AGENT_TOOL = 'edit_custom_agent';
 
 export interface CustomAgentEditDeps {
   definitions: AgentDefinitionService;
-  /** Settings › Experimental › Agent Runs (services/customAgentsFeatureGate.ts). */
+  /** Settings › Agents › Use agents (services/customAgentsFeatureGate.ts). */
   isEnabled: () => boolean;
 }
 
@@ -69,7 +69,7 @@ export function unaskedByHandCategories(policy: AgentPermissionPolicyV1 | null):
 
 function deps(): CustomAgentEditDeps {
   if (!configured || !configured.isEnabled()) {
-    throw new CodedToolError('UNAVAILABLE', 'Custom Agents are off. They are turned on in Settings › Experimental › Agent Runs.');
+    throw new CodedToolError('UNAVAILABLE', 'Custom Agents are off. They are turned on in Settings › Agents › Use agents.');
   }
   return configured;
 }

@@ -42,9 +42,10 @@ export interface StepWrite {
   did?: string[];
 }
 
-/** task_change: the whole task after something was said. A step it names nowhere is kept. */
+/** task_change: what something that was said changes. A step it names nowhere is kept. */
 export interface WorkChange {
-  /** The task's new text; left out when only a question was asked. */
+  /** The task's new name and text, only when its goal is another one now. */
+  title?: string;
   detail?: string;
   redo?: Array<{ id: string; title?: string; because: string }>;
   drop?: Array<{ id: string; because: string }>;

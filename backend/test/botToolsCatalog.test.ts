@@ -121,7 +121,7 @@ test('edit_bot is there while Bots is on, for the user’s conversations and not
 });
 
 test('script workflows are for ordinary conversations only', () => {
-  scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+  scriptWorkflowsFeature.apply({ enableAgentRuns: true });
   try {
     for (const role of ['main', 'task', 'plain']) {
       for (const [where, names] of Object.entries(both(nodeOf(role)))) assert.equal(names.includes('save_workflow'), role === 'plain', `${where} ${role}`);

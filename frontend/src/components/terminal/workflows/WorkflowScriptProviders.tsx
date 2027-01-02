@@ -15,7 +15,7 @@ import {
 
 /**
  * The script-workflow commands the cards offer (WorkflowScriptCommandsContext)
- * and Settings › Workflows' library (WorkflowLibraryContext), carried out
+ * and Settings › Skills' library (WorkflowLibraryContext), carried out
  * through the workflow domain: Save as /name (POST /workflows/save), Apply
  * and Discard of an ended run's worktrees, a wait's Check now and Stop
  * waiting, Review diff opening the Review pane on this checkout; the

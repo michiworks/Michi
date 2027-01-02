@@ -308,7 +308,7 @@ export type PeerApprovalKind = 'thread' | 'agent_run' | 'scheduled_job';
 /**
  * Something new another machine asks to create here, as this machine's user
  * sees it (GET /api/peer-approvals). The card's head is by kind: "Start a
- * thread in <workspace>", "Start an Agent Run in <workspace>", "Create a
+ * thread in <workspace>", "Start an agent in <workspace>", "Create a
  * scheduled job in <workspace>"; its detail is `text` (after `lead` when
  * there is one); its chip is `traits` joined with " · ".
  */

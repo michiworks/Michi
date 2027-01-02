@@ -4,7 +4,7 @@ import { runtimeName } from '../../workflows/RuntimeDot';
 import { BranchIcon, ChevronRightIcon, UserIcon } from '../../icons';
 
 /**
- * What Settings › Workflows draws of a template (WorkflowTemplateShapeV1):
+ * What Settings › Skills draws of a template (WorkflowTemplateShapeV1):
  * each `meta.phases` step with a mark per role it names, the
  * runtime's letter (ModelAvatar) when meta names one and a dashed ring
  * when the run chooses it, and a diamond where you decide. Only meta is

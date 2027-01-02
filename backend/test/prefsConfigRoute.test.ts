@@ -58,13 +58,13 @@ test('a backend no app forked turns Workflows on and off from what it lets in; a
   });
   const saved = () => JSON.parse(fs.readFileSync(configPath, 'utf8')).prefs as Record<string, unknown>;
   // The background service, or a backend started from a terminal.
-  assert.equal((await put({ enableScriptWorkflows: true })).status, 200);
-  assert.equal(saved().enableScriptWorkflows, true);
+  assert.equal((await put({ enableAgentRuns: true })).status, 200);
+  assert.equal(saved().enableAgentRuns, true);
   // A remote machine: its own UI through the phone gateway, or the desktop proxy, sends the bearer token.
   process.env.MICHI_REMOTE_ACCESS = '1';
-  assert.equal((await put({ enableScriptWorkflows: false })).status, 403);
-  assert.equal((await put({ enableScriptWorkflows: false }, { 'x-test-bearer': 'ok' })).status, 200);
-  assert.equal(saved().enableScriptWorkflows, false);
+  assert.equal((await put({ enableAgentRuns: false })).status, 403);
+  assert.equal((await put({ enableAgentRuns: false }, { 'x-test-bearer': 'ok' })).status, 200);
+  assert.equal(saved().enableAgentRuns, false);
 });
 
 test('prefs HTTP keeps the Settings prefs a new browser starts from and drops this browser\'s own', async () => {
@@ -89,16 +89,16 @@ test('on the backend the app forked, only its UI token turns Workflows on or off
   });
   const saved = () => JSON.parse(fs.readFileSync(configPath, 'utf8')).prefs as Record<string, unknown>;
   const token = uiToken();
-  const refused = await put({ enableScriptWorkflows: true, uiFont: 'Geist' }, { origin: base.replace(/\/api$/, '') });
+  const refused = await put({ enableAgentRuns: true, uiFont: 'Geist' }, { origin: base.replace(/\/api$/, '') });
   assert.equal(refused.status, 403);
   assert.deepEqual(await refused.json(), { error: 'ui_token_required', message: 'Only the Michi app can make this change' });
   assert.deepEqual(saved(), { uiFont: 'Inter' }, 'nothing of a refused write is kept');
-  assert.equal((await put({ enableScriptWorkflows: false, uiFont: 'Geist' })).status, 200, 'the value it has already');
-  assert.equal((await put({ enableScriptWorkflows: true }, { 'x-test-bearer': 'ok' })).status, 403, 'the bearer token counts for nothing here');
-  assert.equal((await put({ enableScriptWorkflows: true }, { 'x-michi-ui-token': token })).status, 200);
-  assert.equal(saved().enableScriptWorkflows, true);
-  assert.equal((await put({ enableScriptWorkflows: false })).status, 403, 'nor off');
-  assert.equal((await put({ enableScriptWorkflows: true, uiFont: 'Inter' })).status, 200);
+  assert.equal((await put({ enableAgentRuns: false, uiFont: 'Geist' })).status, 200, 'the value it has already');
+  assert.equal((await put({ enableAgentRuns: true }, { 'x-test-bearer': 'ok' })).status, 403, 'the bearer token counts for nothing here');
+  assert.equal((await put({ enableAgentRuns: true }, { 'x-michi-ui-token': token })).status, 200);
+  assert.equal(saved().enableAgentRuns, true);
+  assert.equal((await put({ enableAgentRuns: false })).status, 403, 'nor off');
+  assert.equal((await put({ enableAgentRuns: true, uiFont: 'Inter' })).status, 200);
 });
 
 test('a UI-only pref that is an object counts as unchanged when its value is, whatever object carries it', async () => {
@@ -172,6 +172,6 @@ test('a PrefsWrite writes edits, an automatic resend only over its base, a seed 
 
   // Pref keys outside SERVER_PREF_KEYS are dropped as before; a UI-only one still needs the app.
   assert.deepEqual((await put({ edits: { sidebarCollapsed: true } })).body, { ok: true, applied: [], conflicts: {} });
-  assert.equal((await put({ edits: { enableScriptWorkflows: true } })).status, 403);
+  assert.equal((await put({ edits: { enableAgentRuns: true } })).status, 403);
   assert.equal(saved().userInstructions, 'Be brief.');
 });

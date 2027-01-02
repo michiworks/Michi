@@ -20,8 +20,8 @@ const store = vi.hoisted(() => ({
   agentStatus: null as null | { runtime: string; label: string; model?: string; customAgentsEnabled?: boolean },
   newSkill: vi.fn(),
   listPageTrash: vi.fn(),
-  /** Settings › Experimental › Workflows. */
-  scriptWorkflows: false,
+  /** Settings › Agents › Use agents. */
+  agents: false,
 }));
 vi.mock('../../../services/api/pages', async importOriginal => ({
   ...await importOriginal<typeof import('../../../services/api/pages')>(), listPageTrash: store.listPageTrash,
@@ -73,7 +73,7 @@ vi.mock('../../../services/api/skills', async (importOriginal) => ({
 vi.mock('../../../state/prefs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../state/prefs')>();
   const prefs = { ...actual.DEFAULT_PREFS, terminalPalette: 'bone' as const, terminalAccentOverrides: {}, notifications: 'approval-only' as const };
-  return { ...actual, usePrefs: () => ({ prefs: { ...prefs, enableScriptWorkflows: store.scriptWorkflows }, setPref: () => {} }) };
+  return { ...actual, usePrefs: () => ({ prefs: { ...prefs, enableAgentRuns: store.agents }, setPref: () => {} }) };
 });
 vi.mock('../../../state/chatStore', async () => {
   const actual = await vi.importActual<any>('../../../state/chatStore');
@@ -125,7 +125,7 @@ beforeEach(() => {
   store.listPageTrash.mockReset().mockResolvedValue([]);
   store.metaAgentAlert = false;
   store.memoryStatus = null;
-  store.scriptWorkflows = false;
+  store.agents = false;
   store.projects = [
     { id: 'ws-1', trees: [{ id: 't-live', rootNodeId: 'root' }, { id: 't-arch', rootNodeId: 'kept', archivedAt: 4 }, { id: 't-arch-trashed', rootNodeId: 'a', archivedAt: 3 }] },
     { id: 'ws-gone', deletedAt: 5, trees: [] },
@@ -157,7 +157,7 @@ describe('Settings window', () => {
     render(<Host stacked={stacked} />);
     expect(within(sections()).queryByRole('button', { name: 'Usage reporting' })).toBeNull();
     if (!stacked) {
-      expect(searchSettings('telemetry', shownSettingsPages({ app: false, customAgents: false, scriptWorkflows: false }), () => 'Data')).toEqual([]);
+      expect(searchSettings('telemetry', shownSettingsPages({ app: false }), () => 'Data')).toEqual([]);
       fireEvent.change(screen.getByRole('searchbox', { name: 'Search settings' }), { target: { value: 'telemetry' } });
       expect(await screen.findByText('No settings match “telemetry”.')).toBeTruthy();
     }
@@ -176,7 +176,7 @@ describe('Settings window', () => {
     expect(within(sections()).getAllByRole('group').map((group) => group.getAttribute('aria-labelledby') && document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent))
       .toEqual(['Agent', 'App', 'Data']);
     const pagesIn = (name: string) => within(within(sections()).getByRole('group', { name })).getAllByRole('button').map((item) => item.querySelector('span')?.textContent);
-    expect(pagesIn('Agent')).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Scheduled jobs']);
+    expect(pagesIn('Agent')).toEqual(['Runtime & model', 'Michi', 'Memory', 'Agents', 'Skills', 'Scheduled jobs']);
     // Links is the desktop app's: a browser tab has no browser pane to open them in.
     expect(pagesIn('App')).toEqual(['Machines', 'Appearance', 'Notifications', 'Keyboard shortcuts', 'Update', 'Experimental']);
     expect(pagesIn('Data')).toEqual(['Trash', 'Archived', 'Backup & restore', 'Time']);
@@ -210,38 +210,30 @@ describe('Settings window', () => {
     }
   });
 
-  it('lists Delegation, and finds its settings, only while this backend runs Agent Runs', () => {
+  it('always lists Agents, and finds what its switch turns on only while it is on', () => {
     const find = (query: string) => {
       fireEvent.change(screen.getByRole('searchbox', { name: 'Search settings' }), { target: { value: query } });
       return Array.from(document.querySelectorAll('.settings-window__hit')).map((hit) => hit.querySelector('.settings-window__path')?.textContent);
     };
-    const agentPages = () => within(within(sections()).getByRole('group', { name: 'Agent' })).getAllByRole('button').map((item) => item.querySelector('span')?.textContent);
     const { unmount } = render(<Host />);
-    expect(agentPages()).not.toContain('Delegation');
-    // Runtime & model's Claude subagent defaults match too; Delegation's settings do not show.
-    expect(find('Claude subagents')).not.toContain('Agent › Delegation');
+    expect(find('use agents')).toContain('Agent › Agents');
+    expect(find('notes for the agent')).not.toContain('Agent › Agents');
+    expect(find('plan card')).not.toContain('Agent › Skills');
     unmount();
-    store.agentStatus = { ...store.agentStatus!, customAgentsEnabled: true };
+    store.agents = true;
     render(<Host />);
-    expect(agentPages()).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Delegation', 'Scheduled jobs']);
-    expect(find('Claude subagents')).toContain('Agent › Delegation');
+    expect(find('notes for the agent')).toContain('Agent › Agents');
+    expect(find('plan card')).toContain('Agent › Skills');
   });
 
-  it('lists Workflows, and finds its settings, only while Experimental › Workflows is on with Agent Runs', () => {
-    const find = (query: string) => {
-      fireEvent.change(screen.getByRole('searchbox', { name: 'Search settings' }), { target: { value: query } });
-      return Array.from(document.querySelectorAll('.settings-window__hit')).map((hit) => hit.querySelector('.settings-window__path')?.textContent);
-    };
-    const agentPages = () => within(within(sections()).getByRole('group', { name: 'Agent' })).getAllByRole('button').map((item) => item.querySelector('span')?.textContent);
-    store.agentStatus = { runtime: 'claude', label: 'Claude', customAgentsEnabled: true };
-    const { unmount } = render(<Host />);
-    expect(agentPages()).not.toContain('Workflows');
-    expect(find('plan card')).not.toContain('Agent › Workflows');
+  it('opens Skills for the Workflows page it replaced, remembered or asked for', async () => {
+    const { unmount } = render(<Host initial={'workflows' as SettingsPage} initialView="section" />);
+    expect(await screen.findByText('Skills pane')).toBeTruthy();
+    expect(button('Skills').getAttribute('aria-current')).toBe('page');
     unmount();
-    store.scriptWorkflows = true;
     render(<Host />);
-    expect(agentPages()).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Delegation', 'Workflows', 'Scheduled jobs']);
-    expect(find('plan card')).toContain('Agent › Workflows');
+    act(() => { window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_SECTION_EVENT, { detail: { section: 'workflows' } })); });
+    expect(await screen.findByText('Skills pane')).toBeTruthy();
   });
 
   it('opens a page from its group, Trash and Archived included', async () => {
@@ -449,7 +441,7 @@ describe('Settings list on a phone', () => {
     render(<Host stacked />);
     expect(root().getAttribute('data-view')).toBe('menu');
     const agent = within(sections()).getByRole('group', { name: 'Agent' });
-    expect(within(agent).getAllByRole('button').map((item) => item.getAttribute('aria-label'))).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Scheduled jobs']);
+    expect(within(agent).getAllByRole('button').map((item) => item.getAttribute('aria-label'))).toEqual(['Runtime & model', 'Michi', 'Memory', 'Agents', 'Skills', 'Scheduled jobs']);
     expect(description(row('Runtime & model'))).toBe('Claude · Opus 5.5');
     expect(description(row('Appearance'))).toBe('Bone · Rust');
     expect(description(row('Notifications'))).toBe('Only when something needs me');

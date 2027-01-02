@@ -15,12 +15,12 @@ import {
  * marks the changed line (U15); Cancel sends .../cancel; a change in words
  * makes the agent propose again, the earlier reply folds to one line; Start
  * sends .../start with the revision the card shows and the run card takes
- * the plan's place, while the earlier reply keeps its one line. Settings ›
- * Workflows (mock page 11) lists GET /workflows with each source, a
+ * the plan's place, while the earlier reply keeps its one line. The Workflows
+ * of Settings › Skills (mock page 11) list GET /workflows with each source, a
  * shadowed entry and the trust states; Review changes shows the script and
  * Trust this version sends POST /workflows/trust, Revoke DELETE
  * /workflows/trust/:id. Every moment runs on a desk and on a phone. The
- * page is there only with the toggle on, and not on a backend from before
+ * group is there only with Use agents on, and not on a backend from before
  * workflows.
  */
 
@@ -206,7 +206,7 @@ const AGENT_STATUS = {
 async function openLibrary(page: Page, opts: { on?: boolean; library?: WorkflowTemplateSummaryV1[] | 'missing' } = {}) {
   let library = opts.library ?? LIBRARY;
   const writes: Array<{ method: string; path: string; body: unknown }> = [];
-  await installMockApi(page, { prefs: { enableAgentRuns: true, enableScriptWorkflows: opts.on ?? true }, custom: async (route: Route) => {
+  await installMockApi(page, { prefs: { enableAgentRuns: opts.on ?? true }, custom: async (route: Route) => {
     const path = new URL(route.request().url()).pathname.replace(/^.*\/api/, '');
     const method = route.request().method();
     if (path === '/agent/status') { await route.fulfill({ json: AGENT_STATUS }); return true; }
@@ -240,30 +240,31 @@ async function openLibrary(page: Page, opts: { on?: boolean; library?: WorkflowT
   await page.goto('/');
   await openSettings(page);
   const nav = settingsMain(page).getByRole('navigation', { name: 'Settings sections' });
-  await expect(nav.getByRole('button', { name: /^Delegation/ })).toBeVisible();
-  return { nav, writes };
+  await expect(nav.getByRole('button', { name: /^Skills/ })).toBeVisible();
+  await nav.getByRole('button', { name: /^Skills/ }).click();
+  await expect(settingsMain(page).getByRole('heading', { level: 1, name: 'Skills', exact: true })).toBeVisible();
+  return { writes };
 }
 
 for (const layout of LAYOUTS) {
-  test.describe(`${layout} Settings › Workflows`, () => {
+  test.describe(`${layout} Settings › Skills`, () => {
     useLayout(layout);
 
     test('lists the library with each source and trust; Review changes, Trust this version and Revoke go to the backend (mock page 11)', async ({ page }, info) => {
-      const { nav, writes } = await openLibrary(page);
-      await nav.getByRole('button', { name: /^Workflows/ }).click();
+      const { writes } = await openLibrary(page);
       const list = settingsMain(page).getByTestId('workflow-library');
       const rows = list.getByTestId('workflow-library-entry');
       await expect(rows).toHaveCount(6);
       const trust = async () => rows.evaluateAll((items) => items.map((item) => [
-        item.querySelector('.wf-lib-name')?.textContent, item.getAttribute('data-source'), item.getAttribute('data-trust'), item.hasAttribute('data-shadowed'),
+        item.querySelector('.settings-history__title')?.textContent, item.getAttribute('data-source'), item.getAttribute('data-trust'), item.hasAttribute('data-shadowed'),
       ]));
       expect(await trust()).toEqual([
-        ['compare-abc', 'personal', 'trusted', false],
-        ['compare', 'builtin', 'untrusted', false],
-        ['review-loop', 'repo', 'trusted', false],
-        ['review-loop', 'personal', 'untrusted', true],
-        ['migrate-callers', 'personal', 'changed', false],
-        ['triage-then-fix', 'repo', 'untrusted', false],
+        ['/compare-abc', 'personal', 'trusted', false],
+        ['/compare', 'builtin', 'untrusted', false],
+        ['/review-loop', 'repo', 'trusted', false],
+        ['/review-loop', 'personal', 'untrusted', true],
+        ['/migrate-callers', 'personal', 'changed', false],
+        ['/triage-then-fix', 'repo', 'untrusted', false],
       ]);
       // A built-in says nothing about trust; each card draws its steps from meta.
       await expect(rows.nth(1).locator('.wf-card-top .wf-lib-tag')).toHaveText(['Built-in']);
@@ -286,14 +287,14 @@ for (const layout of LAYOUTS) {
       expect(writes).toEqual([{ method: 'POST', path: '/workflows/trust', body: { workspaceId: 'chats-default', source: 'personal', name: 'migrate-callers', sha256: LIBRARY[4].sha256 } }]);
       await expect(rows.nth(4)).toHaveAttribute('data-trust', 'trusted');
 
-      await rows.nth(5).getByRole('button', { name: 'triage-then-fix' }).click();
+      await rows.nth(5).getByRole('button', { name: '/triage-then-fix' }).click();
       const steps = settingsMain(page).getByTestId('workflow-steps');
       await expect(steps.locator('.wf-step')).toHaveCount(4);
       await page.screenshot({ path: info.outputPath(`${layout}-library-detail.png`), animations: 'disabled' });
       await page.keyboard.press('Escape');
       await expect(list).toBeVisible();
 
-      await rows.nth(0).getByRole('button', { name: 'compare-abc' }).click();
+      await rows.nth(0).getByRole('button', { name: '/compare-abc' }).click();
       await settingsMain(page).getByRole('button', { name: 'Revoke' }).click();
       await expect(settingsMain(page).getByText('Personal workflow · Not trusted')).toBeVisible();
       expect(writes.at(-1)).toEqual({ method: 'DELETE', path: '/workflows/trust/wt_abc', body: null });
@@ -302,12 +303,20 @@ for (const layout of LAYOUTS) {
   });
 }
 
-test('Settings › Workflows is not listed while Workflows is off', async ({ page }) => {
-  const { nav } = await openLibrary(page, { on: false });
-  await expect(nav.getByRole('button', { name: /^Workflows/ })).toHaveCount(0);
+/** The page has answered for its skills, and shows nothing of workflows. */
+async function expectNoWorkflows(page: Page) {
+  const settings = settingsMain(page);
+  await expect(settings.getByRole('region', { name: /^Library/ })).toBeVisible();
+  await expect(settings.getByRole('region', { name: 'Workflows' })).toHaveCount(0);
+  await expect(settings.getByRole('combobox', { name: 'Source' }).locator('option', { hasText: 'Workflows' })).toHaveCount(0);
+}
+
+test('Settings › Skills has no Workflows while Use agents is off', async ({ page }) => {
+  await openLibrary(page, { on: false });
+  await expectNoWorkflows(page);
 });
 
-test('Settings › Workflows is not listed on a backend from before workflows', async ({ page }) => {
-  const { nav } = await openLibrary(page, { library: 'missing' });
-  await expect(nav.getByRole('button', { name: /^Workflows/ })).toHaveCount(0);
+test('Settings › Skills has no Workflows on a backend from before them', async ({ page }) => {
+  await openLibrary(page, { library: 'missing' });
+  await expectNoWorkflows(page);
 });

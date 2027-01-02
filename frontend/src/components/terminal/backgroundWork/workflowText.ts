@@ -63,10 +63,10 @@ export function jsonResult(text: string | undefined): string | undefined {
   }
 }
 
-/** A script step's runtime, model and how it runs, for its detail's meta line (U1): "Codex · GPT-6.1 · Agent Run". */
+/** A script step's runtime, model and how it runs, for its detail's meta line (U1): "Codex · GPT-6.1 · agent". */
 export function scriptStepMeta(node: WorkflowNodeDto): string[] {
   if (!node.runtime) return [];
-  const how = node.kind === 'watch' ? 'watch' : node.open ? ('thread' in node.open ? 'branch thread' : 'Agent Run') : undefined;
+  const how = node.kind === 'watch' ? 'watch' : node.open ? ('thread' in node.open ? 'branch thread' : 'agent') : undefined;
   return [runtimeName(node.runtime), node.model ? modelDisplayLabel(node.runtime, node.model, []) : undefined, how].filter((part): part is string => !!part);
 }
 

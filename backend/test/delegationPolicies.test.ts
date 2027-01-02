@@ -194,7 +194,7 @@ describe('delegation policy storage', () => {
     assert.equal(collision.result.policy.rules[1].profile, 'codex-new-model-2');
     const last = proposeDelegationPolicy(LOCAL, 'n-a1', 'user', { remove: 'simple_research' });
     assert.ok(!last.ok && last.code === 'invalid_policy');
-    assert.match(last.problems[0].fix, /Settings › Delegation/);
+    assert.match(last.problems[0].fix, /delete the policy in Settings › Agents/);
     for (const change of [{ ...CHANGE, remove: 'simple_research' }, { ...CHANGE, limits: {} }, { upsert: { ...CHANGE.upsert, profile: { runtimeId: 'codex' } } }]) {
       assert.equal(proposeDelegationPolicy(LOCAL, 'n-a1', 'user', change).ok, false);
     }

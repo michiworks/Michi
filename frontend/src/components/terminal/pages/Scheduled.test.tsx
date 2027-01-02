@@ -653,9 +653,9 @@ describe('Scheduled page', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Nightly CI' } });
     fireEvent.change(within(dialog).getByLabelText('Prompt'), { target: { value: 'Check the CI dashboard' } });
-    fireEvent.change(within(dialog).getByLabelText('Schedule'), { target: { value: 'interval' } });
-    fireEvent.change(within(dialog).getByLabelText('Interval'), { target: { value: '2' } });
-    expect((within(dialog).getByRole('radio', { name: /One ongoing thread/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Interval' }));
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Interval' }), { target: { value: '2' } });
+    expect(within(dialog).getByRole('button', { name: 'Thread One ongoing thread' })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create job' }));
     await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
     expect(state.create.mock.calls[0][0]).toMatchObject({
@@ -665,22 +665,23 @@ describe('Scheduled page', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('chooses Unattended, hides fixed controls, and keeps those settings when switched back', async () => {
+  it('chooses Unattended, fixes three settings in place, and keeps those settings when switched back', async () => {
     state.create.mockImplementation(async (input: Record<string, unknown>) => job({ id: 'job-u', ...input } as Partial<ScheduledJobDto>));
     render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
     openNewJobForm();
     const dialog = within(await screen.findByRole('dialog'));
-    expect((dialog.getByRole('radio', { name: 'Interactive' }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(dialog.getByRole('radio', { name: 'Unattended' }));
-    expect(dialog.queryByRole('radiogroup', { name: 'Permissions' })).toBeNull();
-    expect(dialog.queryByRole('radiogroup', { name: 'Thread' })).toBeNull();
-    expect(dialog.queryByRole('radiogroup', { name: 'Runs show' })).toBeNull();
-    expect(dialog.getByText('Trust · New thread each run · Only in Scheduled')).toBeTruthy();
-    fireEvent.click(dialog.getByRole('radio', { name: 'Interactive' }));
-    expect((dialog.getByRole('radio', { name: 'New thread each run' }) as HTMLInputElement).checked).toBe(true);
-    expect((dialog.getByRole('radio', { name: 'Only in Scheduled' }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(dialog.getByRole('radio', { name: 'Unattended' }));
+    const row = (name: string) => dialog.getByRole<HTMLButtonElement>('button', { name });
+    const fixed = () => ['Permissions Trust', 'Thread New thread each run', 'Runs show Only in Scheduled'].map((name) => row(name).disabled);
+    const pick = (from: string, to: RegExp) => {
+      fireEvent.click(row(`Run mode ${from}`));
+      fireEvent.click(screen.getByRole('menuitemradio', { name: to }));
+    };
+    pick('Interactive', /^Unattended/);
+    expect(fixed()).toEqual([true, true, true]);
+    pick('Unattended', /^Interactive/);
+    expect(fixed()).toEqual([false, false, false]);
+    pick('Interactive', /^Unattended/);
     fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Nightly check' } });
     fireEvent.change(dialog.getByLabelText('Prompt'), { target: { value: 'Check the build' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Create job' }));
@@ -694,7 +695,7 @@ describe('Scheduled page', () => {
     await screen.findByText('Morning digest');
     openNewJobForm();
     const dialog = await screen.findByRole('dialog');
-    expect((within(dialog).getByRole('radio', { name: /New thread each run/ }) as HTMLInputElement).checked).toBe(true);
+    expect(within(dialog).getByRole('button', { name: 'Thread New thread each run' })).toBeTruthy();
   });
 
   it("never offers the assistant's hidden workspace, even when it is the active one", async () => {
@@ -704,8 +705,10 @@ describe('Scheduled page', () => {
     await screen.findByText('Morning digest');
     openNewJobForm();
     const dialog = await screen.findByRole('dialog');
-    const workspaces = within(dialog).getByLabelText('Workspace') as HTMLSelectElement;
-    expect([...workspaces.options].map((option) => option.value)).toEqual(['ws-1', 'ws-2']);
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Workspace / }));
+    const offered = within(screen.getByRole('menu', { name: 'Workspace' })).getAllByRole('menuitemradio');
+    expect(offered.map((item) => item.textContent)).toEqual(state.projects.filter((item) => item.id !== 'ws-assistant').map((item) => item.name));
+    expect(offered).toHaveLength(2);
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Elsewhere' } });
     fireEvent.change(within(dialog).getByLabelText('Prompt'), { target: { value: 'Say hi' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create job' }));
@@ -868,8 +871,8 @@ describe('Scheduled page: remote machines', () => {
     await waitFor(() => expect(state.runNow).toHaveBeenCalledWith('remote:devbox:job-r'));
 
     openNewJobForm();
-    const workspace = await screen.findByLabelText('Workspace');
-    expect([...workspace.querySelectorAll('optgroup')].map((group) => group.label)).toEqual(['Local', 'Remote · devbox']);
+    fireEvent.click(await screen.findByRole('button', { name: /^Workspace / }));
+    expect(within(screen.getByRole('menu', { name: 'Workspace' })).getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Local', 'Remote · devbox']);
   });
 
   it('a remote machine’s job opens with Edit and no line to change it: Michi changes this computer’s jobs only', async () => {

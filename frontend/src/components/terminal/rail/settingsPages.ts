@@ -3,7 +3,7 @@ import { SETTINGS_AREA_SECTIONS, type SettingsAreaSection } from '../../../state
 import { CompanionGlyph } from '../companion/CompanionGlyph';
 import {
   ArchiveIcon, BackupIcon, BellIcon, BrainIcon, ChartIcon, ClockIcon, CpuIcon, ExternalLinkIcon, FlagIcon, HourglassIcon, KeyboardIcon, PaletteIcon, ServerIcon,
-  SkillIcon, SubagentIcon, TrashIcon, UpdateIcon, UserIcon, WorkflowIcon, type IconComponent,
+  SkillIcon, SubagentIcon, TrashIcon, UpdateIcon, UserIcon, type IconComponent,
 } from '../icons';
 
 /**
@@ -12,7 +12,7 @@ import {
  * tests still name (General holds several pages).
  */
 export type SettingsPage =
-  | 'account' | 'runtime' | 'companion' | 'memory' | 'skills' | 'delegation' | 'workflows' | 'machines' | 'appearance'
+  | 'account' | 'runtime' | 'companion' | 'memory' | 'delegation' | 'skills' | 'machines' | 'appearance'
   | 'notifications' | 'links' | 'trash' | 'archived' | 'backup' | 'scheduled' | 'time' | 'shortcuts' | 'update' | 'experimental';
 
 export interface SettingsPageInfo {
@@ -24,10 +24,6 @@ export interface SettingsPageInfo {
    * and Links configures the desktop app's built-in browser.
    */
   only?: 'window' | 'web' | 'app';
-  /** Only while this backend runs Agent Runs (agentStatus.customAgentsEnabled). */
-  customAgents?: true;
-  /** Only while Settings › Experimental › Workflows is on (server pref enableScriptWorkflows). */
-  scriptWorkflows?: true;
 }
 
 export const SETTINGS_PAGES: Readonly<Record<SettingsPage, SettingsPageInfo>> = {
@@ -40,12 +36,10 @@ export const SETTINGS_PAGES: Readonly<Record<SettingsPage, SettingsPageInfo>> = 
   companion: { label: DEFAULT_COMPANION_NAME, icon: CompanionGlyph, section: 'meta-agent' },
   /** Memory on or off, and what agents remember across runtimes. */
   memory: { label: 'Memory', icon: BrainIcon, section: 'general' },
-  /** The Michi skill library, and the skills each runtime finds on its own. */
+  /** Whether chats hand work to agents, and which one each kind of task goes to: your defaults, a workspace's, a chat's. */
+  delegation: { label: 'Agents', icon: SubagentIcon, section: 'general' },
+  /** Workflows, the Michi skill library, and the skills each runtime finds on its own. */
   skills: { label: 'Skills', icon: SkillIcon, section: 'general' },
-  /** Which subagent each kind of task goes to: your defaults, a workspace's, a chat's. */
-  delegation: { label: 'Delegation', icon: SubagentIcon, section: 'general', customAgents: true },
-  /** Workflow templates from the repo, the user and Michi, and which ones run without a plan card. */
-  workflows: { label: 'Workflows', icon: WorkflowIcon, section: 'general', customAgents: true, scriptWorkflows: true },
   /** Connected machines, and phone access, which opens one of them in a browser. */
   machines: { label: 'Machines', icon: ServerIcon, section: 'general' },
   appearance: { label: 'Appearance', icon: PaletteIcon, section: 'appearance' },
@@ -74,7 +68,7 @@ export function settingsPageLabel(page: SettingsPage, name: string): string {
 
 /** The groups both layouts list, in order. The phone lists the account above them. */
 export const SETTINGS_GROUPS: ReadonlyArray<{ title: string; pages: readonly SettingsPage[] }> = [
-  { title: 'Agent', pages: ['runtime', 'companion', 'memory', 'skills', 'delegation', 'workflows', 'scheduled'] },
+  { title: 'Agent', pages: ['runtime', 'companion', 'memory', 'delegation', 'skills', 'scheduled'] },
   { title: 'App', pages: ['machines', 'links', 'appearance', 'notifications', 'shortcuts', 'update', 'account', 'experimental'] },
   { title: 'Data', pages: ['trash', 'archived', 'backup', 'time'] },
 ];
@@ -84,19 +78,13 @@ export function settingsGroupTitle(page: SettingsPage): string {
   return SETTINGS_GROUPS.find((group) => group.pages.includes(page))?.title ?? '';
 }
 
-/**
- * The pages this window lists, in order: the app's or the browser's own, and
- * Delegation and Workflows only while this backend runs them.
- */
-export function shownSettingsPages({ app, customAgents, scriptWorkflows }: {
-  app: boolean; customAgents: boolean; scriptWorkflows: boolean;
-}): SettingsPage[] {
+/** The pages this window lists, in order: the app's or the browser's own. */
+export function shownSettingsPages({ app }: { app: boolean }): SettingsPage[] {
   return SETTINGS_GROUPS.flatMap((group) => group.pages).filter((id) => {
     if (!isSettingsPage(id)) return false;
     const info = SETTINGS_PAGES[id];
     if (info.only === 'web' && app) return false;
-    if (info.only === 'app' && !app) return false;
-    return (!info.customAgents || customAgents) && (!info.scriptWorkflows || scriptWorkflows);
+    return info.only !== 'app' || app;
   });
 }
 
@@ -116,9 +104,16 @@ export function pageForSection(section: SettingsAreaSection): SettingsPage {
   }
 }
 
-/** A request names a page, or one of the older sections ('meta-agent' opens Settings › <name>). */
+/** The group of Settings › Skills that was a page of its own, 'workflows'. */
+export const WORKFLOWS_TITLE = 'Workflows';
+
+/**
+ * A request names a page, or one of the older sections ('meta-agent' opens
+ * Settings › <name>) or pages ('workflows' opens Skills, which has them now).
+ */
 export function settingsPageForRequest(value: unknown): SettingsPage | null {
   if (isSettingsPage(value)) return value;
+  if (value === 'workflows') return 'skills';
   const section = SETTINGS_AREA_SECTIONS.find((item) => item.id === value);
   return section ? pageForSection(section.id) : null;
 }
@@ -132,10 +127,11 @@ export const BACKGROUND_WORK_LABEL = 'Check-ins and Pages upkeep';
 /**
  * The setting a request points at on its page, by the name the page shows
  * it under: the request's own `setting`, or, for the old Meta agent page
- * (asked for from Pages to change the runtime), that row. Null when
- * it names none.
+ * (asked for from Pages to change the runtime), that row, and for the old
+ * Workflows page, that group. Null when it names none.
  */
 export function settingsRevealForRequest(section: unknown, setting?: unknown): string | null {
   if (typeof setting === 'string' && setting.trim()) return setting.trim();
+  if (section === 'workflows') return WORKFLOWS_TITLE;
   return section === 'meta-agent' ? BACKGROUND_WORK_LABEL : null;
 }

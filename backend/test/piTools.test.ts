@@ -243,7 +243,7 @@ describe("Pi submit_result", () => {
     branches.add("branch-1");
     const owner = chatOwner("branch-1");
     assert.equal(submitOf({ owner }), undefined, "the feature is off");
-    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+    scriptWorkflowsFeature.apply({ enableAgentRuns: true });
     const tool = submitOf({ owner });
     assert.ok(tool);
     assert.equal(submitOf({ owner: chatOwner("plain-chat") }), undefined);
@@ -264,7 +264,7 @@ describe("Pi submit_result", () => {
 
   test("the assistant and maintenance catalogs never carry it", () => {
     setup();
-    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+    scriptWorkflowsFeature.apply({ enableAgentRuns: true });
     branches.add("branch-1");
     const owner = chatOwner("branch-1");
     assert.equal(submitOf({ owner, toolProfile: assistantToolProfile("main") }), undefined);

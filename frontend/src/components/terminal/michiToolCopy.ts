@@ -220,14 +220,14 @@ const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   // Under a delegation policy the call names its task class: "Start a simple research agent".
   spawn_agent: {
     verb: 'start', object: 'an agent', many: 'agents',
-    verbOf: (i) => (elsewhere(i) ? 'hand' : undefined), from: (i) => handedTo(i, [], 'Agent Run'),
+    verbOf: (i) => (elsewhere(i) ? 'hand' : undefined), from: (i) => handedTo(i, [], 'agent'),
     kind: (i) => { const task = text(i, 'taskClass')?.replace(/[_-]+/g, ' ').trim(); return task ? `${article(task)} ${clip(task, 40)} agent` : undefined; },
   },
   check_agent: { verb: 'check', object: 'an agent', many: 'agents' },
   wait_agent: { verb: 'wait', object: 'for an agent', many: 'for agents # times' },
   send_agent_input: { verb: 'send', object: 'input to an agent', many: 'inputs to agents' },
   cancel_agent: { verb: 'cancel', object: 'an agent', many: 'agents' },
-  watch_agent_runs: { verb: 'watch', object: 'agent runs', many: 'agent runs # times' },
+  watch_agent_runs: { verb: 'watch', object: 'agents', many: 'agents # times' },
   update_agent_watch: { verb: 'update', object: 'an agent watch', many: 'agent watches' },
   // A draft on a card: nothing applies until the user confirms it there.
   propose_delegation_policy: { verb: 'create', object: 'a delegation policy draft', many: 'delegation policy drafts' },

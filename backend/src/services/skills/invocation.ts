@@ -58,7 +58,7 @@ function readSkillBody(file: string): string | undefined {
 }
 
 /**
- * A workflow template (Settings › Experimental › Workflows) runs as a
+ * A workflow template (Settings › Agents › Use agents) runs as a
  * built-in skill too, whose body has the agent run it with run_workflow:
  * a recipe the user trusted starts at once, any other shows its plan card.
  * Its other arguments are named here, since a trusted recipe starts with

@@ -722,7 +722,7 @@ describe("Michi's own tools", () => {
   });
 
   it.each([
-    ['spawn_agent', 'Agent Run'],
+    ['spawn_agent', 'agent'],
     ['create_scheduled_job', 'Scheduled job'],
   ])('keeps a remote %s handoff named by its launch input through every result', (tool, kind) => {
     setKnownBackendConnections([{ id: 'conn-dev', name: 'devbox', transport: 'ssh', sshHost: 'dev', hasToken: true, createdAt: 1, updatedAt: 1 }]);

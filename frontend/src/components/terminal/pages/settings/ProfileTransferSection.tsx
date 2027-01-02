@@ -25,7 +25,7 @@ export const PROFILE_SECTION_LABELS: Record<ProfileSectionId, string> = {
   agent: 'Runtime & model',
   memory: 'Memory',
   skills: 'Skills',
-  delegation: 'Delegation',
+  delegation: 'Agents',
   instructions: 'Workspace instructions',
   scheduledJobs: 'Scheduled jobs',
   companion: 'Companion',

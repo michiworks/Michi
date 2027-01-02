@@ -75,7 +75,7 @@ describe('WorkflowScriptProviders', () => {
     }
   });
 
-  it('gives Settings › Workflows the library: entries with their trust, the whole script to review, trust of that version, revoke', async () => {
+  it('gives Settings › Skills the library: entries with their trust, the whole script to review, trust of that version, revoke', async () => {
     const template = (patch: Partial<WorkflowTemplateSummaryV1>): WorkflowTemplateSummaryV1 => ({
       name: 'review-loop', source: 'repo', relPath: 'review-loop.js', sha256: 'a'.repeat(64), bytes: 10, trusted: false, ...patch,
     });

@@ -549,7 +549,7 @@ describe('Claude assistant session', () => {
   });
 
   test("the assistant's system prompt offers no AskUserQuestion and none of the ordinary chat tools", async (t) => {
-    // Ordinary chats name spawn_agent only while Settings › Experimental › Agent Runs is on.
+    // Ordinary chats name spawn_agent only while Settings › Agents › Use agents is on.
     customAgentsFeature.apply({ enableAgentRuns: true });
     t.after(() => { customAgentsFeature.apply(null); });
     await firstClaudeMessage('n-assistant-prompt', { toolProfile: restrictedChatProfile(), bootstrapInstructions: ASSISTANT_INSTRUCTIONS });
